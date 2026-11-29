@@ -139,8 +139,28 @@ def merge(run, a_csv, picks_files):
     print(json.dumps(summ, indent=1))
 
 
+# Renewal data-source decision (segments/renewal-data-sources-2026-11-29.md): FMCSA usable with conditions -> trucking
+# renewal list; CSLB usable -> CA contractors renewal list; Florida has no usable bulk route yet -> hiring_growth.
+FINAL_HOOK = {"A_TX": "renewal_list_tx", "A_OR": "renewal_list_or", "B_trucking": "renewal_list_trucking",
+              "B_CA_contractors": "renewal_list_ca", "B_FL": "hiring_growth", "B_hiring": "hiring_growth"}
+
+
+def hooks(ab_csv):
+    rows = list(csv.DictReader(open(ab_csv)))
+    cols = list(rows[0].keys()) + (["final_hook"] if "final_hook" not in rows[0] else [])
+    for r in rows:
+        r["final_hook"] = FINAL_HOOK[r["hook_segment"]] if r["cohort"] == "B" else FINAL_HOOK[r["cohort"]]
+    with open(ab_csv, "w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=cols)
+        w.writeheader()
+        w.writerows(rows)
+    print(json.dumps(dict(collections.Counter(r["final_hook"] for r in rows)), indent=1), len(rows))
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "rank":
+    if sys.argv[1] == "hooks":
+        hooks(sys.argv[2])
+    elif sys.argv[1] == "rank":
         rank(sys.argv[2])
     else:
         merge(sys.argv[2], sys.argv[3], sys.argv[4:])
