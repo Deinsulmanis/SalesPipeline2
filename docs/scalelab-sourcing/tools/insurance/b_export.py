@@ -1,4 +1,4 @@
-"""Cohort B: GetLeads contact exports for ranked agencies through the REST API (proxy-injected credentials), with a hard
+"""Cohort B: GetLeads contact exports for ranked agencies through the REST API (key from the GETLEADS_API_KEY env var), with a hard
 credit guard. Saves typing hundreds of domains into tool calls; same filters as the MCP export_contacts tool.
 
 Usage: python3 -I b_export.py <b_run_dir> <pass> <start> <end> <credit_cap>
@@ -13,7 +13,12 @@ Writes <run>/gl/<pass>_<start>_<end>.csv and appends a receipt line (rows_export
 import csv, json, os, sys, time, urllib.error, urllib.request
 
 API = "https://app.getleads.io/api/v1/contacts/search"
-HDR = {"Authorization": "Bearer proxy-injected", "Content-Type": "application/json"}
+# The API key comes only from the environment (GETLEADS_API_KEY); nothing is stored in code. In a cloud session the
+# network proxy injects the real key, so the variable can hold a placeholder there. Missing -> fail closed.
+KEY = os.environ.get("GETLEADS_API_KEY")
+if not KEY:
+    raise SystemExit("GETLEADS_API_KEY is not set (fail closed)")
+HDR = {"Authorization": f"Bearer {KEY}", "Content-Type": "application/json"}
 T1 = ["owner", "principal", "president", "ceo", "chief executive", "founder", "managing partner", "managing director"]
 T2 = ["commercial lines", "sales manager", "partner", "director of commercial", "vice president of commercial", "vp of commercial",
       "vp commercial", "senior commercial", "senior producer", "lead producer"]
