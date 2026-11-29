@@ -423,3 +423,63 @@ The cohort holds all 52 Apollo catch-all agencies, one contact per agency, `hold
 | Campaign 3 queued Email 1s (219) | 12-11 → 12-16 | 12-14 → 12-22 | 12-18 → 12-25 |
 
 - The cron has no holiday calendar, so Dec 24, 25 and 31 count as send days.
+
+## Deploy, import and queue (2026-11-29, owner go-ahead)
+
+### Code: deployed `041e6d8` (production branch `fix/send-throughput-20261020`, pinned)
+
+- **Send priority (all ScaleLab campaigns):**
+  - every follow-up due today from any ScaleLab campaign is sent before any new Email 1;
+  - the cap (170) minus today's follow-ups is the Email 1 budget, split 100/70 (the configured ratio) with rollover
+    both ways.
+- **Holiday calendar (all clients and campaigns), configurable with `SEND_BLACKOUT_DAYS` and `SEND_EMAIL1_FREEZE`:**
+  - **No sends:** Dec 24, Dec 25, Dec 31, Jan 1, Thanksgiving and the Friday after, Memorial Day, July 4, Labor Day.
+  - **No new Email 1s:** Dec 22 to Jan 2. Follow-ups continue on business days; one that falls due on a blackout day
+    goes out on the next business day.
+  - **Logging:** skipped days log `[send-calendar] … SKIPPED`, and freeze days log `[send-calendar] … EMAIL 1 FREEZE`.
+  - Enforced in the agent run and in the final gate. A bad config entry holds every prospecting send (fail closed).
+- **Tests:** full suite 3,748: 3,737 pass, 4 fail (the known date/timezone tests, the same on base).
+- **Renders:** Campaign 3 is byte-identical (68 renders, digest `7c912b63`). Campaign 4 renders are identical for all
+  four payloads.
+- **Deploy (runbook §6):**
+  - outside the send window; no pass running; live SHA equal to the base (`6f6b2a3`); fast-forward push;
+  - boot clean, with the cron line and caps unchanged (ScaleLab 170);
+  - send lock ok, with 0 unresolved reservations;
+  - Calendar sync complete;
+  - check-only pass exit 0, with a single corpus read (5,830 leads);
+  - Gmail observers unchanged (the `access_not_configured` set was already failing).
+
+### Imported and queued (Campaign 4, send-ready)
+
+| Order | Cohort | sourcing_run_id | Imported | Refused | Variants |
+|---|---|---|---|---|---|
+| 1 | hold_test wave 2 | hold-test-2026-11-29-wave2 | 225 | 0 | COPY_G 213, COPY_C 12 |
+| 1 | pass_control_copyg | pass-control-copyg-2026-11-29 | 18 | 0 | COPY_G 18 |
+| 2 (last) | hold_test_catchall | hold-test-catchall-2026-11-29 | 52 | 0 | COPY_G 46, COPY_C 6 |
+| 2 (last) | pass_control_copyg (catch-all) | pass-control-copyg-catchall-2026-11-29 | 7 | 0 | COPY_G 7 |
+| | **Total new** | | **302** | **0** | |
+
+- **Process:** dry runs first (302 accepted, 0 refused), then the live imports and two queue calls: 243, then 59
+  queued, 0 refused.
+- **Production now:** 636 Campaign 4 leads, all Queued and SEND_READY.
+- **Not imported:** the 34 archived Campaign 3 leads are skipped (owner decision).
+
+### Updated projection
+
+Assumes weekdays, cap 170, the new priority and the calendar, every slot used, and no replies or bounces.
+
+**Campaign 3 backlog:** 473 follow-ups are due Monday 11-30 and go at 170/day.
+- The existing backlog is clear on **Mon 12-07**, after 6 send days (11-30 to 12-07).
+- Before this change the projection was about 12-10/12-11.
+
+| Cohort | Email 1 | Email 2 | Email 3 |
+|---|---|---|---|
+| Campaign 3 existing (follow-ups) | | 11-30 → 12-02 | 11-30 → 12-07 |
+| Campaign 3 queued Email 1s (219) | 12-07 → 12-09 | 12-10 → 12-14 | 12-15 → 12-17 |
+| Campaign 4 wave 1 (334) | 12-07 → 12-18 | 12-10 → 12-21 | 12-15 → 12-28 |
+| Campaign 4 wave 2 + PASS control (243) | 12-18 → 01-05 | 12-21 → 01-08 | 12-28 → 01-12 |
+| Campaign 4 catch-alls, last (59) | 01-05 | 01-08 | 01-12 |
+
+- **11-30 to 12-04:** no Email 1 from either campaign (follow-ups fill the cap).
+- **Holiday period:** no sends on 12-24, 12-25, 12-31 and 01-01. No Email 1 from 12-22 to 01-02; Email 1s resume Mon
+  01-04.
