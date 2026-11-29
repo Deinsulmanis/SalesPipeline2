@@ -219,3 +219,125 @@ batch link was therefore not created.
 credits were not used by this run.
 
 **GetLeads spend for the whole test:** 632 (132 batch + 200 lookups + 300 export). **Jev:** $0.
+
+## Wave 2 top-up toward 1,000 (owner caps: Apollo 219, GetLeads 700, Jev $0.10; 2026-11-29)
+
+Same branch, workflow and rules. Apollo reveals first, until the balance reached 0; GetLeads only after that.
+**Nothing was imported, queued or sent.** The wave-2 Campaign 4 payload is built but not imported.
+
+### Pool: 598 agencies
+
+The pool starts from top-up 3's filtered HOLD pool (2,938). Every agency already in hold_test or ever contacted is out.
+
+| Removed | Agencies |
+|---|---|
+| Gate did not rate it a staffing agency (includes unreadable sites with no rating, and runs that stored no rating) | 1,697 |
+| Gate rated it excluded verticals only (healthcare, IT, office) | 247 |
+| Already in hold_test | 178 |
+| Gate reason "employer-facing staffing not established" / "not primarily staffing" | 105 |
+| "Possibly executive search" | 101 |
+| Manual gate note: IT-primary | 12 |
+
+- **Chains and franchises:** already excluded in the starting pool.
+- **Contact checks:** none of the 598 domains is in production (5,496+ leads), the V4 master, or any pending verification file.
+- **Ranking:** substantive industrial line first, then industrial wording.
+
+### Apollo phase
+
+| Step | Result |
+|---|---|
+| Free people search | 598 of 598 domains, 60 batches, no errors |
+| Tier 1/2 buyer visible with an email flag (`buyer_pick.py`) | 301 (249 Tier 1, 52 Tier 2). 8 reviewed name aliases were added |
+| Revealed | 219 (ids only), in industrial-wording order, none revealed before; all 219 matched, in request order |
+
+- **Apollo balance:** 219 → 0, exactly 219 credits.
+- **82 picked buyers were not revealed** (the credits ran out). Their agencies went to the GetLeads phase.
+
+| Contact QC (Apollo) | Contacts |
+|---|---|
+| **Verified, not catch-all (cohort)** | **131** |
+| Verified catch-all (listed separately, not in the cohort) | 52 |
+| Email domain unproven | 22 |
+| Person mismatch | 11 |
+| Proofpoint + catch-all | 3 |
+
+### GetLeads phase (agencies Apollo did not put in the cohort)
+
+| Step | Result |
+|---|---|
+| Domains | 460 (467, minus 7 whose rows top-up 3 had already exported) |
+| Free count (top-up 3 buyer titles, VALID email only) | 365 matching |
+| Export, max 2 per company, buyer-title and VALID filters, no personal-email or phone columns | 249 rows at 177 agencies |
+
+- **GetLeads balance:** 3,604 → 3,355, exactly 249 credits.
+- **About the starting balance:** GetLeads stood at 4,452 when top-up 3 finished, so about 848 were spent outside this work in between.
+
+| Buyer rule + contact QC (GetLeads), one per agency | Contacts |
+|---|---|
+| **Verified (VALID export rows; owner rule)** | **122** |
+| Stale organisation | 22 |
+| Person mismatch | 14 |
+| Role mailbox | 1 |
+
+### Removed after QC (3)
+
+- A contact whose email is on a shared franchise domain.
+- A first name with an accented character the copy rules reject.
+- One agency that may be the same company as a current Campaign 3 lead (a near-identical name on a different domain). Campaign 3 and Campaign 4 are kept separate, so it is out.
+
+### Email 1 (Campaign 4 rules)
+
+**How it was assigned:**
+- Campaign 3's selector runs on the stored first-party evidence, as of 2026-11-29.
+- Evidence used: site excerpts and every stored job-posting file.
+- No specialty lines qualified.
+- The one posting set is older than the ad-freshness window, so no COPY_B.
+
+**Fallback review:**
+- 67 companies had a regex-matched specialization (the gate also confirms a substantive industrial line).
+- Each was reviewed by hand. **13 are proven** on the company's own site; the other 53 move to COPY_G (search firms, IT/professional firms, gig apps, generalists).
+- The 67th belongs to the removed franchise-domain row.
+
+| Source | C3 COPY_C fallback | COPY_G | Total |
+|---|---|---|---|
+| Apollo | 11 | 118 | 129 |
+| GetLeads | 2 | 119 | 121 |
+| **Wave 2** | **13** | **237** | **250** |
+
+**By HOLD reason:**
+
+| HOLD reason | Contacts |
+|---|---|
+| Hands-on industrial placement not clearly shown | 81 |
+| Industrial line not established | 63 |
+| US operations not corroborated | 34 |
+| Both (industrial line + placement model) | 30 |
+| Placement model unclear | 18 |
+| Other HOLD reasons | 24 |
+
+### Spend and totals
+
+| Tool | Used | Cap |
+|---|---|---|
+| Apollo reveals | 219 (balance 219 → 0) | 219 |
+| GetLeads plan credits | 249 (3,604 → 3,355) | 700 |
+| Jev | $0 | $0.10 |
+
+**HOLD test total:** 334 (Campaign 4, queued) + 250 (wave 2) = **584**.
+
+**1,000 is not reachable.** Under these rules the pool is exhausted:
+- Apollo covered the 219 strongest agencies.
+- GetLeads returned every buyer-title VALID contact it has at the remaining 460 domains (365 matching rows at 177 agencies).
+- 451 GetLeads credits of the cap are unused.
+
+**Files** (git-ignored):
+
+| File | Contents |
+|---|---|
+| `runs-private/hold-test-2026-11-27/wave2/wave2_contacts.csv` | 253 contacts, before the 3 removals |
+| `wave2/campaign4_wave2_payload.json` | 250 records, `owner_approved_send_ready: false` |
+| `wave2/apollo_catch_all_not_in_cohort.csv` | 52 catch-all contacts |
+| `wave2/campaign4_wave2_removed_rows.csv` | The 3 removed rows |
+| `wave2/campaign4_wave2_example_renders.txt` | Example renders |
+
+No addresses need owner verification this wave: Apollo-verified and VALID-export only.
