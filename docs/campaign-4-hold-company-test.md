@@ -63,29 +63,42 @@ existing lead.
 
 ## Daily split of the unchanged cap
 
-`integrations/campaign-4-share.js` controls the split (owner decision 2026-11-27). ScaleLab's daily allocation (170)
-and every sender, window and per-run limit are unchanged.
+`integrations/campaign-4-share.js` controls the split (owner decisions 2026-11-27, priority rule 2026-11-29). ScaleLab's
+daily allocation (170) and every sender, window and per-run limit are unchanged.
 
-- **Base split:** Campaign 4 = `CAMPAIGN_4_DAILY_SENDS` (default 70); Campaign 3 = the rest of the 170 (100).
-  - "Campaign 3" here means every ScaleLab lead that is not Campaign 4, including any earlier ScaleLab lead still in
-    sequence.
-  - Managed clients (Jole) are outside the split and keep their own caps.
-  - An invalid value pauses Campaign 4 and leaves Campaign 3 the whole 170 (fail closed).
-- **Demand:** a campaign's demand today = sends so far + follow-ups due by the end of the Vancouver day + eligible queued
-  Email 1s.
-- **Rollover, Campaign 3 to Campaign 4:** when Campaign 3's demand is under its 100, the difference goes to Campaign 4.
-  Once Campaign 3 is done, Campaign 4 gets all 170.
-- **Rollover, Campaign 4 to Campaign 3:** unused Campaign 4 share goes to Campaign 3. So before any Campaign 4 lead
-  exists, Campaign 3 keeps the 170 it has today.
-- **Follow-ups first:** inside each campaign, a new Email 1 is sent only if it leaves room for every follow-up of that
-  campaign still due today. Within each run, sender lanes already send follow-ups before new Email 1s.
-- **How it runs:**
-  - the plan is made once per run from the ledger;
-  - each attempt takes a slot before any Gmail probe or reservation;
-  - Email 1 candidates of the two campaigns are interleaved in proportion to each one's remaining Email 1 room.
+- **Follow-ups first, across all ScaleLab campaigns:** every follow-up due today (Campaign 3, Campaign 4 and any earlier
+  ScaleLab campaign still in sequence) is sent before any new Email 1. Follow-ups use the shared cap.
+- **Email 1 budget:** the cap minus today's follow-ups (sent plus still due). It is split in the configured ratio:
+  - Campaign 4 = `CAMPAIGN_4_DAILY_SENDS` (default 70) of the cap; Campaign 3 = the rest (100).
+  - With no follow-ups due the split is exactly 100 / 70; with 85 follow-ups it is 50 / 35.
+  - With more follow-ups due than the cap, no Email 1 goes out that day.
+- **Rollover:** a campaign's Email 1 demand is its Email 1s sent today plus its eligible queued Email 1s. Share it cannot
+  use goes to the other campaign, both ways.
+- **Invalid value:** an invalid `CAMPAIGN_4_DAILY_SENDS` pauses Campaign 4 entirely (fail closed), and Campaign 3 keeps
+  the whole cap. Managed clients (Jole) are outside the split.
 - **Log line:** every run prints the split used, for example
-  `[campaign-split] day=2026-12-01 scalelabCap=170 base c3=100 c4=70 (default) | sentToday c3=… c4=… | dueToday c3
-  followUps=… email1=… c4 followUps=… email1=… | rollover toC4=… toC3=… | allowance c3=… c4=…`.
+  `[campaign-split] day=… scalelabCap=170 base c3=100 c4=70 (default) | followUps first: sentToday c3=… c4=… due c3=…
+  c4=… | email1 budget=… share c3=… c4=… | email1 sentToday … queued … | rollover toC4=… toC3=… | email1 allowance c3=…
+  c4=…`.
+
+## Holiday send calendar
+
+`integrations/send-calendar.js` (owner decision 2026-11-29) applies to all clients and campaigns. Warm replies are never
+blocked.
+
+- **Blackout days** (no prospecting send at all): Dec 24, Dec 25, Dec 31, Jan 1, Thanksgiving and the Friday after,
+  Memorial Day, July 4, Labor Day.
+  - A follow-up that falls due on a blackout day stays due and goes out on the next business day.
+  - The run logs `[send-calendar] day=… SKIPPED: blackout (…)`.
+- **Email 1 freeze, Dec 22 to Jan 2:** no new Email 1 is sent or enqueued. Follow-ups continue on business days.
+  - The run logs `[send-calendar] day=… EMAIL 1 FREEZE (…): N queued Email 1(s) held`.
+- **Configuration:** `SEND_BLACKOUT_DAYS` takes MM-DD, YYYY-MM-DD and the rules `thanksgiving`, `thanksgiving-friday`,
+  `memorial-day` and `labor-day`. `SEND_EMAIL1_FREEZE` takes MM-DD..MM-DD or YYYY-MM-DD..YYYY-MM-DD ranges. Absent
+  variables mean the defaults. An entry that does not parse holds every prospecting send (fail closed).
+- **Enforcement:**
+  - the agent run (skips the day, or empties the Email 1 batch);
+  - the final gate `guardProviderSend`, before the canonical read. It gets the step inside `sendEmail`, and Smartlead
+    enqueues count as Email 1s.
 
 ## Tests
 

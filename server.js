@@ -8239,7 +8239,7 @@ app.post('/api/integrations/smartlead/campaigns/:internalCampaignId/leads/:leadI
         return again ? again.lead : null;
       },
       loadSuppressedEmails: loadSuppressionEmails,
-    }, { purpose: 'cold' });
+    }, { purpose: 'cold', email1: true });
     if (!safety.allowed) return res.status(409).json({ error: safety.reason || safety.code });
     const sendAction = {
       actionId: smartleadEnqueueActionId(found.lead.id, mapping.externalCampaignId),

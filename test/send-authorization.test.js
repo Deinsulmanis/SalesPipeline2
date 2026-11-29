@@ -185,7 +185,7 @@ test('Smartlead enqueue and ordinary/sequence sends keep the authorization gate 
   assert.match(agent, /withOutboundReservation\(sendAction/);
   assert.match(agent, /async function enqueueSmartleadLead\(lead, mapping\) \{\n  assertSendAuthorized\(\);/);
   // Smartlead enqueue: fresh-state deps plus the recipient-provider classifier.
-  assert.match(agent, /const gate = await guardProviderSend\(lead, \{ \.\.\.freshSendSafetyDeps\(\),\n    classifyRecipient: email => recipientProviderClassifier\.classify\(email\) \}, \{ purpose: 'cold' \}\);/);
+  assert.match(agent, /const gate = await guardProviderSend\(lead, \{ \.\.\.freshSendSafetyDeps\(\),\n    classifyRecipient: email => recipientProviderClassifier\.classify\(email\) \}, \{ purpose: 'cold', email1: true \}\);/);
   // Gmail sends pass the sending inbox so the final gate enforces client isolation,
   // and the sender itself so the cold-delivery policy judges sender AND recipient.
   assert.match(agent, /const gate = await guardProviderSend\(lead, \{ \.\.\.freshSendSafetyDeps\(\),\n    classifyRecipient: email => recipientProviderClassifier\.peek\(email\) \},\n  \{ purpose: 'cold', senderInboxId: sender\.id, coldSender: sender \}\);/);

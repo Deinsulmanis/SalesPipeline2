@@ -344,47 +344,70 @@ test('C13. the split: Campaign 4 = 70, Campaign 3 = the rest of ScaleLab\'s 170;
   ];
   const known = { c4a: 'c4', c3a: 'c3', jole: null };
   const bucket = id => (id in known ? known[id] : 'unknown');
-  assert.deepEqual(share.campaignSendsToday(activities, '2026-11-27', bucket), { c3: 1, c4: 2 });
+  assert.deepEqual(share.campaignSendsToday(activities, '2026-11-27', bucket), { c3: 1, c4: 2, email1: { c3: 1, c4: 1 } });
 });
 
-test('C14. unused share rolls over both ways; once Campaign 3 is done Campaign 4 gets all 170; the plan is logged', () => {
+test('C14. Email 1 budget = cap minus today\'s follow-ups, split 100/70, unused share rolls over both ways; the plan is logged', () => {
   const split = share.campaignSplitFromEnv({}, 170);
-  const busy = share.planDailySplit(split, { c3: { sent: 0, followUpsDue: 40, queuedEmail1: 200 }, c4: { sent: 0, followUpsDue: 0, queuedEmail1: 383 } });
-  assert.deepEqual(busy.allowance, { c3: 100, c4: 70 });
-  // Campaign 3 has 30 sends due today in all: 70 of its 100 go to Campaign 4.
-  const thin = share.planDailySplit(split, { c3: { sent: 10, followUpsDue: 20, queuedEmail1: 0 }, c4: { sent: 0, followUpsDue: 5, queuedEmail1: 383 } });
+  // No follow-ups due: exactly 100 / 70.
+  const clear = share.planDailySplit(split, { c3: { queuedEmail1: 200 }, c4: { queuedEmail1: 383 } });
+  assert.equal(clear.email1Budget, 170);
+  assert.deepEqual(clear.email1Allowance, { c3: 100, c4: 70 });
+  // 85 follow-ups due across both campaigns: they go first, the 85 left split 50 / 35.
+  const busy = share.planDailySplit(split, { c3: { followUpsDue: 80, queuedEmail1: 200 }, c4: { followUpsDue: 5, queuedEmail1: 383 } });
+  assert.equal(busy.followUpsToday, 85);
+  assert.deepEqual(busy.email1Allowance, { c3: 50, c4: 35 });
+  // A follow-up backlog larger than the cap leaves no Email 1 room for either campaign.
+  const backlog = share.planDailySplit(split, { c3: { followUpsDue: 473, queuedEmail1: 219 }, c4: { queuedEmail1: 334 } });
+  assert.deepEqual(backlog.email1Allowance, { c3: 0, c4: 0 });
+  // Follow-ups already sent today count too; Email 1s sent today count toward the share.
+  const midday = share.planDailySplit(split, { c3: { sent: 60, email1Sent: 20, followUpsDue: 10, queuedEmail1: 200 }, c4: { sent: 30, email1Sent: 30, queuedEmail1: 300 } });
+  assert.equal(midday.followUpsToday, 50);
+  assert.deepEqual(midday.email1Allowance, { c3: 71, c4: 49 });
+  // Campaign 3 has only 10 Email 1s: the rest of its share rolls to Campaign 4.
+  const thin = share.planDailySplit(split, { c3: { sent: 10, email1Sent: 0, followUpsDue: 20, queuedEmail1: 10 }, c4: { followUpsDue: 5, queuedEmail1: 383 } });
+  assert.equal(thin.email1Budget, 135);
+  assert.deepEqual(thin.email1Base, { c3: 80, c4: 55 });
   assert.deepEqual(thin.rollover, { toC3: 0, toC4: 70 });
-  assert.deepEqual(thin.allowance, { c3: 100, c4: 140 });
-  // Campaign 3 finished: Campaign 4 gets the whole cap.
-  const done = share.planDailySplit(split, { c3: { sent: 0, followUpsDue: 0, queuedEmail1: 0 }, c4: { sent: 0, followUpsDue: 30, queuedEmail1: 383 } });
-  assert.equal(done.allowance.c4, 170);
-  // No Campaign 4 leads yet: Campaign 3 keeps all 170, as today.
-  const before = share.planDailySplit(split, { c3: { sent: 0, followUpsDue: 30, queuedEmail1: 269 }, c4: {} });
-  assert.equal(before.allowance.c3, 170);
-  // A paused Campaign 4 receives nothing.
-  const paused = share.planDailySplit(share.campaignSplitFromEnv({ CAMPAIGN_4_DAILY_SENDS: 'x' }, 170), { c3: {}, c4: { queuedEmail1: 383 } });
-  assert.deepEqual(paused.allowance, { c3: 170, c4: 0 });
+  assert.deepEqual(thin.email1Allowance, { c3: 80, c4: 125 });
+  // No Campaign 4 leads yet: Campaign 3 keeps the whole Email 1 budget.
+  const before = share.planDailySplit(split, { c3: { followUpsDue: 30, queuedEmail1: 269 }, c4: {} });
+  assert.equal(before.email1Allowance.c3, 140);
+  // A paused Campaign 4 receives nothing and its follow-ups claim no cap.
+  const paused = share.planDailySplit(share.campaignSplitFromEnv({ CAMPAIGN_4_DAILY_SENDS: 'x' }, 170), { c3: {}, c4: { followUpsDue: 9, queuedEmail1: 383 } });
+  assert.deepEqual(paused.email1Allowance, { c3: 170, c4: 0 });
   const line = share.splitLogLine(thin, '2026-11-27');
-  assert.match(line, /^\[campaign-split\] day=2026-11-27 scalelabCap=170 base c3=100 c4=70 \(default\)/);
-  assert.match(line, /rollover toC4=70 toC3=0 \| allowance c3=100 c4=140$/);
+  assert.match(line, /^\[campaign-split\] day=2026-11-27 scalelabCap=170 base c3=100 c4=70 \(default\) \| followUps first: sentToday c3=10 c4=0 due c3=20 c4=5/);
+  assert.match(line, /email1 budget=135 share c3=80 c4=55 .* rollover toC4=70 toC3=0 \| email1 allowance c3=80 c4=125$/);
 });
 
-test('C15a. follow-ups come first inside each campaign: Email 1s leave room for every follow-up still due today', () => {
+test('C15a. follow-ups of every ScaleLab campaign come before any new Email 1', () => {
+  // 160 sent (100 C3 incl. 40 Email 1s, 60 C4 incl. 40 Email 1s); 3 C3 and 4 C4 follow-ups still due.
   const plan = share.planDailySplit(share.campaignSplitFromEnv({}, 170),
-    { c3: { sent: 95, followUpsDue: 3, queuedEmail1: 50 }, c4: { sent: 68, followUpsDue: 2, queuedEmail1: 50 } });
+    { c3: { sent: 100, email1Sent: 40, followUpsDue: 3, queuedEmail1: 50 }, c4: { sent: 60, email1Sent: 40, followUpsDue: 4, queuedEmail1: 50 } });
   const throttle = share.createCampaignSplitThrottle({ plan, bucketOf: lead => lead.bucket });
-  // Campaign 4: 68 sent, 2 follow-ups due, allowance 70: no Email 1, both follow-ups go.
-  assert.match(throttle.reserve({ bucket: 'c4' }, 1).reason, /reserved for follow-ups due today/);
-  assert.equal(throttle.reserve({ bucket: 'c4' }, 2).ok, true);
-  assert.equal(throttle.reserve({ bucket: 'c4' }, 3).ok, true);
-  assert.match(throttle.reserve({ bucket: 'c4' }, 2).reason, /Campaign 4 daily split reached \(70\/70\)/);
-  // Campaign 3: 95 sent, 3 follow-ups due, allowance 100: two Email 1s fit, a third would eat a follow-up's slot.
+  // 10 slots left, 7 follow-ups pending: 3 Email 1s fit in all, not one more.
+  assert.equal(throttle.reserve({ bucket: 'c3' }, 1).ok, true);
+  assert.equal(throttle.reserve({ bucket: 'c4' }, 1).ok, false, 'Campaign 4 is over its Email 1 share already');
   assert.equal(throttle.reserve({ bucket: 'c3' }, 1).ok, true);
   assert.equal(throttle.reserve({ bucket: 'c3' }, 1).ok, true);
-  assert.equal(throttle.reserve({ bucket: 'c3' }, 1).ok, false);
-  for (const step of [2, 2, 3]) assert.equal(throttle.reserve({ bucket: 'c3' }, step).ok, true);
-  assert.equal(throttle.reserve({ bucket: 'c3' }, 2).ok, false);
-  // Managed clients are outside the split.
+  assert.match(throttle.reserve({ bucket: 'c3' }, 1).reason, /reserved for follow-ups due today \(all ScaleLab campaigns\)/);
+  // Every follow-up still goes, from either campaign, until the cap.
+  for (const [bucket, step] of [['c4', 2], ['c3', 2], ['c4', 3], ['c3', 3], ['c4', 2], ['c3', 2], ['c4', 2]]) {
+    assert.equal(throttle.reserve({ bucket }, step).ok, true, `${bucket} step ${step}`);
+  }
+  assert.match(throttle.reserve({ bucket: 'c4' }, 2).reason, /ScaleLab daily cap reached in the campaign split \(170\/170\)/);
+  // Monday's backlog: 473 Campaign 3 follow-ups due, no Email 1 for either campaign, and the follow-ups use the cap.
+  const monday = share.createCampaignSplitThrottle({ bucketOf: lead => lead.bucket, plan: share.planDailySplit(share.campaignSplitFromEnv({}, 170),
+    { c3: { followUpsDue: 473, queuedEmail1: 219 }, c4: { queuedEmail1: 334 } }) });
+  assert.match(monday.reserve({ bucket: 'c4' }, 1).reason, /Campaign 4 Email 1 share reached \(0\/0\)/);
+  let followUps = 0;
+  while (monday.reserve({ bucket: 'c3' }, 2).ok) followUps += 1;
+  assert.equal(followUps, 170);
+  // A paused Campaign 4 sends nothing at all; managed clients are outside the split.
+  const paused = share.createCampaignSplitThrottle({ bucketOf: lead => lead.bucket,
+    plan: share.planDailySplit(share.campaignSplitFromEnv({ CAMPAIGN_4_DAILY_SENDS: 'x' }, 170), { c4: { followUpsDue: 2 } }) });
+  assert.equal(paused.reserve({ bucket: 'c4' }, 2).ok, false);
   assert.equal(throttle.reserve({ bucket: null }, 1).ok, true);
 });
 
@@ -404,6 +427,7 @@ test('C15b. the agent plans once per run from the ledger, reserves before any pr
   assert.match(src, /const scalelabCap = Number\(SENDER_CAPACITY\.clientLimits\?\.\[DEFAULT_CLIENT_ID\]\?\.daily\) \|\| 0;/, 'the split is of ScaleLab\'s own allocation');
   assert.match(src, /selectFollowUps\(all, ownershipActivities, \{ now: endOfDay, quiet: true \}\)/, 'follow-ups due by the end of today are reserved');
   assert.match(src, /console\.log\(splitLogLine\(plan, senderDayKey\)\);/, 'the split used is logged');
+  assert.match(src, /email1Sent: sent\.email1\.c3, followUpsDue: count\(dueToday, 'c3'\)/, 'Email 1s sent today are counted toward the share');
   assert.match(src, /const DAILY_SEND_LIMIT = SENDER_CAPACITY\.globalDailyLimit;/, 'the global cap is still derived from sender capacity');
 });
 

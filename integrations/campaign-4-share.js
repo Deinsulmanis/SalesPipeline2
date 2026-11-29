@@ -2,33 +2,34 @@
 
 /**
  * Daily split of ScaleLab's send cap between Campaign 3 and Campaign 4
- * "HOLD Company Test" (owner decisions 2026-11-27).
+ * "HOLD Company Test" (owner decisions 2026-11-27, priority rule 2026-11-29).
  *
  * The cap itself (ScaleLab's daily allocation, 170 today) and every sender,
- * window and per-run limit are unchanged. This module only divides it:
+ * window and per-run limit are unchanged. This module only orders and divides it:
  *
- *   - Campaign 4 gets CAMPAIGN_4_DAILY_SENDS a day (default 70); Campaign 3
- *     gets the rest of the cap (170 - 70 = 100). "Campaign 3" here is every
- *     ScaleLab lead that is not Campaign 4 (Campaign 3 plus any earlier ScaleLab
- *     campaign still in sequence). Managed clients are outside the split.
- *   - Rollover: a campaign's demand today is its sends so far + its follow-ups
- *     due by the end of the Vancouver day + its eligible queued Email 1s. When
- *     Campaign 3's demand is below its 100, the difference goes to Campaign 4,
- *     so once Campaign 3 is done Campaign 4 gets all 170. The reverse also holds:
- *     unused Campaign 4 share goes to Campaign 3 (so before any Campaign 4 lead
- *     exists, Campaign 3 keeps the whole 170 it has today).
- *   - Follow-ups first: inside each campaign a new Email 1 is sent only if it
- *     leaves room for every follow-up still due today. Follow-ups are never
- *     held back to make room for an Email 1.
- *   - Every count is in successful sends, every step counted, per Vancouver day,
- *     re-planned from the ledger at the start of each run.
+ *   - Follow-ups first, across all ScaleLab campaigns: every follow-up due today
+ *     (Campaign 3, Campaign 4 and any earlier ScaleLab campaign still in
+ *     sequence) is sent before any new Email 1. Follow-ups use the shared cap
+ *     and are never held back for an Email 1.
+ *   - Email 1 budget: what the cap leaves after today's follow-ups (sent + still
+ *     due) is split between the campaigns' new Email 1s in the configured ratio:
+ *     Campaign 4 = CAMPAIGN_4_DAILY_SENDS (default 70) of the cap, Campaign 3 =
+ *     the rest (100). With no follow-ups due that is exactly 100 / 70; with 85
+ *     follow-ups it is 50 / 35. "Campaign 3" is every ScaleLab lead that is not
+ *     Campaign 4. Managed clients are outside the split.
+ *   - Rollover: a campaign's Email 1 demand today is its Email 1s sent so far +
+ *     its eligible queued Email 1s. Email 1 share it cannot use goes to the
+ *     other campaign, both ways (so once Campaign 3 has no Email 1s left,
+ *     Campaign 4 gets the whole Email 1 budget, and vice versa).
+ *   - Every count is in successful sends per Vancouver day, re-planned from the
+ *     ledger at the start of each run.
  *
  * CAMPAIGN_4_DAILY_SENDS must be a whole number from 0 to the cap. An invalid
- * value pauses Campaign 4 entirely (no share and no rollover) and Campaign 3
- * keeps the whole cap (fail closed). Each attempt takes a slot
- * synchronously before any Gmail probe or reservation, so parallel sender lanes
- * cannot overshoot. With no throttle initialised a Campaign 3 or Campaign 4
- * attempt is refused (fail closed).
+ * value pauses Campaign 4 entirely (no Email 1 share, no rollover, no
+ * follow-ups) and Campaign 3 keeps the whole cap (fail closed). Each attempt
+ * takes a slot synchronously before any Gmail probe or reservation, so
+ * parallel sender lanes cannot overshoot. With no throttle initialised a
+ * Campaign 3 or Campaign 4 attempt is refused (fail closed).
  */
 
 const { SUCCESSFUL_SEND_EVENTS } = require('./gmail-sender-routing');
@@ -59,13 +60,14 @@ function campaignSplitFromEnv(env = process.env, scalelabDailyCap) {
 }
 
 /**
- * Successful ScaleLab sends today (Vancouver day) per bucket, every step.
- * `bucketOfLeadId(bareId)` returns 'c3', 'c4', null (not ScaleLab) or
- * 'unknown' (no such lead); an unknown lead's row counts as Campaign 4 when its
- * attribution names it, else as Campaign 3 when it is ScaleLab's (conservative).
+ * Successful ScaleLab sends today (Vancouver day) per bucket, every step, plus
+ * the Email 1s among them (`email1`). `bucketOfLeadId(bareId)` returns 'c3',
+ * 'c4', null (not ScaleLab) or 'unknown' (no such lead); an unknown lead's row
+ * counts as Campaign 4 when its attribution names it, else as Campaign 3 when
+ * it is ScaleLab's (conservative).
  */
 function campaignSendsToday(activities = [], dayKey, bucketOfLeadId = () => null) {
-  const counts = { c3: 0, c4: 0 };
+  const counts = { c3: 0, c4: 0, email1: { c3: 0, c4: 0 } };
   const seen = new Set();
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
@@ -81,64 +83,87 @@ function campaignSendsToday(activities = [], dayKey, bucketOfLeadId = () => null
       else if (!meta.clientId || meta.clientId === 'scalelab') bucket = 'c3';
       else bucket = null;
     }
-    if (BUCKETS.includes(bucket)) counts[bucket] += 1;
+    if (!BUCKETS.includes(bucket)) continue;
+    counts[bucket] += 1;
+    if (row.eventType === 'initial_email_sent') counts.email1[bucket] += 1;
   }
   return counts;
 }
 
 /**
- * Today's allowance per campaign. `today[bucket]` = { sent, followUpsDue,
- * queuedEmail1 }: sends so far, follow-ups due by the end of the day and not yet
- * sent, and eligible queued Email 1s. Pure.
+ * Today's plan. `today[bucket]` = { sent, email1Sent, followUpsDue,
+ * queuedEmail1 }: successful sends so far (every step), the Email 1s among
+ * them, follow-ups due by the end of the day and not yet sent, and eligible
+ * queued Email 1s. Pure.
  */
 function planDailySplit(split, today = {}) {
-  const side = bucket => ({ sent: nonNegative(today[bucket]?.sent), followUpsDue: nonNegative(today[bucket]?.followUpsDue),
-    queuedEmail1: nonNegative(today[bucket]?.queuedEmail1) });
+  const side = bucket => {
+    const sent = nonNegative(today[bucket]?.sent);
+    const email1Sent = Math.min(sent, nonNegative(today[bucket]?.email1Sent));
+    return { sent, email1Sent, followUpsSent: sent - email1Sent,
+      followUpsDue: nonNegative(today[bucket]?.followUpsDue), queuedEmail1: nonNegative(today[bucket]?.queuedEmail1) };
+  };
   const c3 = side('c3');
   const c4 = side('c4');
-  const demand = { c3: c3.sent + c3.followUpsDue + c3.queuedEmail1, c4: c4.sent + c4.followUpsDue + c4.queuedEmail1 };
-  // A paused Campaign 4 neither receives nor gives a rollover.
-  const toC4 = split.paused ? 0 : Math.max(0, split.c3 - demand.c3);
-  const toC3 = Math.max(0, split.c4 - demand.c4);
-  const allowance = { c3: split.c3 + toC3, c4: split.paused ? 0 : split.c4 + toC4 };
-  return { cap: split.cap, base: { c3: split.c3, c4: split.c4 }, today: { c3, c4 }, demand, rollover: { toC3, toC4 }, allowance,
+  const cap = split.cap;
+  // A paused Campaign 4 sends nothing, so its follow-ups claim no cap.
+  const followUpsToday = c3.followUpsSent + c3.followUpsDue + (split.paused ? 0 : c4.followUpsSent + c4.followUpsDue);
+  const email1Budget = Math.max(0, cap - followUpsToday);
+  const c4Base = split.paused || !(cap > 0) ? 0 : Math.floor((email1Budget * split.c4) / cap);
+  const base = { c3: email1Budget - c4Base, c4: c4Base };
+  const email1Demand = { c3: c3.email1Sent + c3.queuedEmail1, c4: c4.email1Sent + c4.queuedEmail1 };
+  const toC4 = split.paused ? 0 : Math.max(0, base.c3 - email1Demand.c3);
+  const toC3 = Math.max(0, base.c4 - email1Demand.c4);
+  const email1Allowance = { c3: base.c3 + toC3, c4: split.paused ? 0 : base.c4 + toC4 };
+  return { cap, base: { c3: split.c3, c4: split.c4 }, today: { c3, c4 }, followUpsToday, email1Budget,
+    email1Base: base, email1Demand, rollover: { toC3, toC4 }, email1Allowance, paused: Boolean(split.paused),
     source: split.source, ...(split.reason ? { reason: split.reason } : {}) };
 }
 
 function splitLogLine(plan, dayKey) {
   const t = plan.today;
   return `[campaign-split] day=${dayKey} scalelabCap=${plan.cap} base c3=${plan.base.c3} c4=${plan.base.c4} (${plan.source})`
-    + ` | sentToday c3=${t.c3.sent} c4=${t.c4.sent}`
-    + ` | dueToday c3 followUps=${t.c3.followUpsDue} email1=${t.c3.queuedEmail1} c4 followUps=${t.c4.followUpsDue} email1=${t.c4.queuedEmail1}`
+    + ` | followUps first: sentToday c3=${t.c3.followUpsSent} c4=${t.c4.followUpsSent} due c3=${t.c3.followUpsDue} c4=${t.c4.followUpsDue}`
+    + ` | email1 budget=${plan.email1Budget} share c3=${plan.email1Base.c3} c4=${plan.email1Base.c4}`
+    + ` | email1 sentToday c3=${t.c3.email1Sent} c4=${t.c4.email1Sent} queued c3=${t.c3.queuedEmail1} c4=${t.c4.queuedEmail1}`
     + ` | rollover toC4=${plan.rollover.toC4} toC3=${plan.rollover.toC3}`
-    + ` | allowance c3=${plan.allowance.c3} c4=${plan.allowance.c4}${plan.reason ? ` | ${plan.reason}` : ''}`;
+    + ` | email1 allowance c3=${plan.email1Allowance.c3} c4=${plan.email1Allowance.c4}${plan.reason ? ` | ${plan.reason}` : ''}`;
 }
 
 /**
  * The per-run throttle. reserve(lead, step) is synchronous. A lead outside the
- * split (bucketOf returns null) always passes. A follow-up needs one slot of its
- * campaign's allowance; an Email 1 additionally leaves room for every follow-up
- * of its campaign still due today.
+ * split (bucketOf returns null) always passes. A follow-up of either campaign
+ * needs one slot of the shared cap. An Email 1 needs one slot of its
+ * campaign's Email 1 allowance and must leave room in the cap for every
+ * follow-up of any ScaleLab campaign still due today.
  */
 function createCampaignSplitThrottle({ plan, bucketOf = () => null } = {}) {
-  const used = { c3: plan.today.c3.sent, c4: plan.today.c4.sent };
-  const pendingFollowUps = { c3: plan.today.c3.followUpsDue, c4: plan.today.c4.followUpsDue };
+  let usedTotal = plan.today.c3.sent + plan.today.c4.sent;
+  let pendingFollowUps = plan.today.c3.followUpsDue + (plan.paused ? 0 : plan.today.c4.followUpsDue);
+  const email1Used = { c3: plan.today.c3.email1Sent, c4: plan.today.c4.email1Sent };
   const label = bucket => (bucket === 'c4' ? 'Campaign 4' : 'Campaign 3');
   return Object.freeze({
     plan,
-    used: bucket => used[bucket],
-    pendingFollowUps: bucket => pendingFollowUps[bucket],
+    usedTotal: () => usedTotal,
+    email1Used: bucket => email1Used[bucket],
+    pendingFollowUps: () => pendingFollowUps,
     reserve(lead, step = 1) {
       const bucket = bucketOf(lead);
       if (!BUCKETS.includes(bucket)) return { ok: true, bucket: null, release() {} };
-      const allowance = plan.allowance[bucket];
-      const followUp = Number(step) > 1;
-      if (used[bucket] >= allowance) return { ok: false, bucket, reason: `${label(bucket)} daily split reached (${used[bucket]}/${allowance})` };
-      if (!followUp && used[bucket] + pendingFollowUps[bucket] >= allowance) {
-        return { ok: false, bucket, reason: `${label(bucket)} daily split: remaining ${allowance - used[bucket]} slot(s) are reserved for follow-ups due today` };
+      if (bucket === 'c4' && plan.paused) return { ok: false, bucket, reason: `Campaign 4 is paused (${plan.reason || 'invalid split'})` };
+      if (usedTotal >= plan.cap) return { ok: false, bucket, reason: `ScaleLab daily cap reached in the campaign split (${usedTotal}/${plan.cap})` };
+      if (Number(step) > 1) {
+        usedTotal += 1;
+        pendingFollowUps = Math.max(0, pendingFollowUps - 1);
+        return { ok: true, bucket, release() {} };
       }
-      used[bucket] += 1;
-      if (followUp) pendingFollowUps[bucket] = Math.max(0, pendingFollowUps[bucket] - 1);
+      const allowance = plan.email1Allowance[bucket];
+      if (email1Used[bucket] >= allowance) return { ok: false, bucket, reason: `${label(bucket)} Email 1 share reached (${email1Used[bucket]}/${allowance})` };
+      if (usedTotal + pendingFollowUps >= plan.cap) {
+        return { ok: false, bucket, reason: `campaign split: remaining ${plan.cap - usedTotal} slot(s) are reserved for follow-ups due today (all ScaleLab campaigns)` };
+      }
+      usedTotal += 1;
+      email1Used[bucket] += 1;
       return { ok: true, bucket, release() {} };
     },
   });
@@ -167,7 +192,7 @@ function interleaveCampaign4Leads(leads = [], c4Fraction = 0, isCampaign4 = () =
 
 /** The fraction of today's remaining Email 1 room that is Campaign 4's (for interleaving). */
 function campaign4Email1Fraction(plan) {
-  const room = bucket => Math.max(0, plan.allowance[bucket] - plan.today[bucket].sent - plan.today[bucket].followUpsDue);
+  const room = bucket => Math.max(0, plan.email1Allowance[bucket] - plan.today[bucket].email1Sent);
   const total = room('c3') + room('c4');
   return total > 0 ? room('c4') / total : 0;
 }

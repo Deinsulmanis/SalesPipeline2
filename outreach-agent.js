@@ -234,6 +234,7 @@ const { findLiveBooking } = require('./integrations/live-booking-gate');
 const { hasUndeliveredDemoPair } = require('./integrations/demo-intent-state');
 const { oldestDueFirst, followUpSuccessTarget } = require('./integrations/scheduler-fairness');
 const { isFollowUpDue, FOLLOW_UP_STEP_COUNT, addVancouverDays, vancouverDayStart } = require('./integrations/sequence-timing');
+const { sendCalendarDay } = require('./integrations/send-calendar');
 const { unrecoveredTouchBlock } = require('./integrations/same-touch-recovery');
 const { planOooResume, buildOooResumeEvent, oooResumeCopy } = require('./integrations/ooo-pause');
 const { fairShareQueuedOrder } = require('./integrations/scheduled-slot-allocator');
@@ -1080,7 +1081,9 @@ async function sendEmail({ lead, to, subject, body, html, threadId, inReplyTo, r
           gate = await guardProviderSend(lead, {
             ...freshSendSafetyDeps(),
             classifyRecipient: email => recipientProviderClassifier.peek(email),
-          }, { purpose, senderInboxId: sender.id, coldSender: sender });
+          }, { purpose, senderInboxId: sender.id, coldSender: sender,
+            // The step lets the final gate apply the holiday Email 1 freeze (send-calendar.js).
+            ...(purpose === 'cold' ? { step: Number((/:step:(\d+)$/.exec(String(sendAction.actionId || '')) || [])[1]) || undefined } : {}) });
         } catch (error) {
           // This read is before the provider request; classify its failure as
           // definite pre-delivery for both the action and quota reservations.
@@ -1169,7 +1172,7 @@ async function enqueueSmartleadLead(lead, mapping) {
   }
   const names = String(lead.contactName || '').trim().split(/\s+/);
   const gate = await guardProviderSend(lead, { ...freshSendSafetyDeps(),
-    classifyRecipient: email => recipientProviderClassifier.classify(email) }, { purpose: 'cold' });
+    classifyRecipient: email => recipientProviderClassifier.classify(email) }, { purpose: 'cold', email1: true });
   if (!gate.allowed) throw new Error(gate.reason || gate.code);
   const sendAction = {
     actionId: smartleadEnqueueActionId(lead.id, mapping.externalCampaignId),
@@ -1938,10 +1941,11 @@ function franchiseSendSlot(lead) {
   return activeFranchiseThrottle.reserve(lead.email);
 }
 
-// Campaign 3 / Campaign 4 daily split (campaign-4-share.js): ScaleLab's daily
-// allocation (170) is divided, Campaign 4 = CAMPAIGN_4_DAILY_SENDS (default 70)
-// and Campaign 3 (every other ScaleLab lead) = the rest, with unused share
-// rolling over and follow-ups due today reserved ahead of new Email 1s. The
+// Campaign 3 / Campaign 4 daily split (campaign-4-share.js): every ScaleLab
+// follow-up due today goes before any new Email 1; what ScaleLab's daily
+// allocation (170) leaves is split between the campaigns' Email 1s, Campaign 4 =
+// CAMPAIGN_4_DAILY_SENDS (default 70) of the cap and Campaign 3 (every other
+// ScaleLab lead) = the rest, with unused Email 1 share rolling over. The
 // plan is made once per run from the ledger, after follow-ups and the queue are
 // known; each attempt takes a slot synchronously, before any Gmail probe or
 // reservation, like the franchise throttle above. With no plan a ScaleLab
@@ -5815,6 +5819,15 @@ async function runInner() {
     return;
   }
 
+  // Holiday send calendar (send-calendar.js): a blackout day sends nothing, all
+  // clients and campaigns; follow-ups falling due stay due for the next
+  // business day. During the Email 1 freeze only follow-ups go out.
+  const sendCalendar = sendCalendarDay(senderDayKey);
+  if (sendCalendar.blackout) {
+    console.log(`[send-calendar] day=${senderDayKey} SKIPPED: blackout (${sendCalendar.blackout}) — no prospecting sends; ${followUps.length} follow-up(s) and ${queued.length} queued Email 1(s) wait for the next business day`);
+    return;
+  }
+
   // Fairness is measured in successful provider sends, never candidates. A
   // normal five-send batch first scans oldest-due follow-ups until four have
   // actually succeeded, then gives initials their reserved position. Refused
@@ -5827,6 +5840,10 @@ async function runInner() {
   // Ordering only: eligibility was decided by selectQueued above, every
   // attempt-time guard below still runs, and slots are still consumed on
   // provider success rather than on attempt.
+  if (sendCalendar.email1Freeze) {
+    console.log(`[send-calendar] day=${senderDayKey} EMAIL 1 FREEZE (${sendCalendar.email1Freeze}): ${queued.length} queued Email 1(s) held; follow-ups only`);
+    queued.splice(0, queued.length);
+  }
   const newBatch    = fairShareQueuedOrder(queued,
     senderId => sendingWindowRemainingBySender(windowQuota).get(senderId) || 0);
   const followBatch = followUps;
@@ -5843,8 +5860,8 @@ async function runInner() {
     const dueToday = selectFollowUps(all, ownershipActivities, { now: endOfDay, quiet: true });
     const count = (list, bucket) => list.filter(lead => campaignSplitBucket(lead) === bucket).length;
     const plan = planDailySplit(split, {
-      c3: { sent: sent.c3, followUpsDue: count(dueToday, 'c3'), queuedEmail1: count(newBatch, 'c3') },
-      c4: { sent: sent.c4, followUpsDue: count(dueToday, 'c4'), queuedEmail1: count(newBatch, 'c4') },
+      c3: { sent: sent.c3, email1Sent: sent.email1.c3, followUpsDue: count(dueToday, 'c3'), queuedEmail1: count(newBatch, 'c3') },
+      c4: { sent: sent.c4, email1Sent: sent.email1.c4, followUpsDue: count(dueToday, 'c4'), queuedEmail1: count(newBatch, 'c4') },
     });
     activeCampaignSplit = createCampaignSplitThrottle({ plan, bucketOf: campaignSplitBucket });
     console.log(splitLogLine(plan, senderDayKey));

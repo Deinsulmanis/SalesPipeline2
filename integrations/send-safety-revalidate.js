@@ -1,6 +1,7 @@
 'use strict';
 
 const { sendSuppressionReason } = require('./pipeline-state');
+const { sendCalendarVerdict } = require('./send-calendar');
 const { staffingSendBlockReason } = require('./staffing-launch-gate');
 const { NON_COLD_STAGES } = require('./automation-ownership');
 const { sendAuthorization } = require('./send-authorization');
@@ -172,6 +173,10 @@ async function guardProviderSend(lead, deps = {}, options = {}) {
   const env = deps.env || options.env || process.env;
   const auth = sendAuthorization(env);
   if (!auth.allowed) return auth;
+  // Holiday send calendar (send-calendar.js): no prospecting send on a blackout
+  // day, and no new Email 1 during the Email 1 freeze. Warm replies pass.
+  const calendar = sendCalendarVerdict(typeof deps.now === 'function' ? deps.now() : Date.now(), options, env);
+  if (!calendar.allowed) return calendar;
   const safety = await revalidateFreshSendSafety(lead, { ...deps, env }, options);
   // Prospecting (cold + stage-sequence + unknown purpose) gets the recipient-
   // provider / sender-pool gate. Warm replies to an existing conversation do
