@@ -341,3 +341,85 @@ The pool starts from top-up 3's filtered HOLD pool (2,938). Every agency already
 | `wave2/campaign4_wave2_example_renders.txt` | Example renders |
 
 No addresses need owner verification this wave: Apollo-verified and VALID-export only.
+
+## Wave-2 import plan, catch-all cohort and PASS control (2026-11-29)
+
+Prepared only. **Nothing imported, queued or sent; no cap changed.** Counts only.
+
+### 1. Campaign 3 leads held at import for "no variant"
+
+Scope: the 14 Campaign 3 preview files, 838 distinct leads (latest record per address).
+
+- **HOLD: 70.**
+  - 69 are held because no copy variant could be assigned ("no variant has verified evidence and complete variables").
+  - 1 is held for contact status NEEDS_EVIDENCE.
+
+| Hold reason (the 69) | Leads |
+|---|---|
+| No specialty line, and specialization not verified | 40 |
+| Specialization not verified | 24 |
+| Variable problem (first name not plain 2, first name an initial 1, unsafe company character 2) | 5 |
+
+- **Contacts:**
+  - 68 are Tier 1/2 (61 Tier 1, 7 Tier 2); 1 is not a buyer.
+  - All 69 have a verified or VALID email; 13 of them are catch-all.
+  - **56 are Tier 1/2 with a verified, non-catch-all email.**
+- **Production dedupe** (read-only):
+
+| Status | Leads |
+|---|---|
+| Already emailed (4 C3, 1 V1, 2 C2) | 7 |
+| Archived, never emailed (earlier C2/V1 import rows) | 34 |
+| No production row | 28 |
+
+The Campaign 4 import refuses any company that has a ScaleLab row, archived included. So the 34 archived leads cannot enter Campaign 4 without an owner decision and a code change. They are not in any payload.
+
+**Control payload, cohort `pass_control_copyg`.** Built from the 28; COPY_G is forced by withholding specialty evidence.
+
+| Part | Leads |
+|---|---|
+| Clean (verified, non-catch-all), `pass-control-copyg-2026-11-29` | 18 |
+| Catch-all, `pass-control-copyg-catchall-2026-11-29`, queued last | 7 |
+| Dropped: variable problem (the import refuses them) | 2 |
+| Dropped: not a Tier 1/2 buyer | 1 |
+
+### 2. Catch-all cohort, `hold_test_catchall`
+
+The cohort holds all 52 Apollo catch-all agencies, one contact per agency, `hold-test-catchall-2026-11-29`.
+
+- **25 of the 52 domains already had a GetLeads VALID contact in the wave-2 payload,** 12 of them the very same address. Catch-all is a domain property, so those 25 wave-2 rows moved into this cohort. Wave 2 goes from 250 to 225.
+- **27 rows are the Apollo catch-all contacts.**
+- **Variants:** 6 COPY_C fallback (manual review 2026-11-29: the company's own site proves the focus) and 46 COPY_G.
+  - 8 more specializations were withheld as unproven.
+
+### 3. Import plan
+
+| Order | Cohort | Payload | Records | Variants |
+|---|---|---|---|---|
+| (done) | hold_test wave 1 | `campaign4_import_payload.json` | 334, queued | |
+| 1 | hold_test wave 2 | `wave2/campaign4_wave2_payload.json` | 225 | COPY_G 213, COPY_C fallback 12 |
+| 1 | pass_control_copyg | `wave2/campaign4_control_clean_payload.json` | 18 | COPY_G 18 |
+| 2 (last) | hold_test_catchall | `wave2/campaign4_catchall_payload.json` | 52 | COPY_G 46, COPY_C fallback 6 |
+| 2 (last) | pass_control_copyg (catch-all) | `wave2/campaign4_control_catchall_payload.json` | 7 | COPY_G 7 |
+| | **New** | | **302** | |
+
+- **Checks:**
+  - every payload passes the offline import evaluation with 0 refusals;
+  - the cross-payload check and the 334 already queued show 0 duplicate addresses or companies;
+  - live production (5,830 leads) has 0 address and 0 company-domain matches.
+- **Cohort tag:** the import does not store row fields such as `cohort`, so each cohort has its own `sourcing_run_id`. That ID is sealed in the profile.
+- **Campaign 4 total** after import: 636 (334 + 302).
+
+**Projected dates** (weekdays only; ScaleLab cap 170; split 100/70 with rollover; follow-ups first). The projection assumes every send slot is used, with no replies, bounces or blocks.
+
+- **Campaign 3 on Monday:** about 473 follow-ups are due, mostly an Email 2 backlog from 11-24 to 11-27. Campaign 3's 100/day clears that by about 12-10.
+- **Effect on Campaign 4:** it gets no rollover until then and stays at 70/day, follow-ups first.
+
+| Cohort | Email 1 | Email 2 | Email 3 |
+|---|---|---|---|
+| Wave 1 (334, queued) | 11-30 → 12-15 | 12-03 → 12-18 | 12-07 → 12-23 |
+| Wave 2 + control (243) | 12-15 → 12-23 | 12-18 → 12-28 | 12-23 → 12-31 |
+| Catch-all last (59) | 12-23 → 12-24 | 12-28 | 12-31 |
+| Campaign 3 queued Email 1s (219) | 12-11 → 12-16 | 12-14 → 12-22 | 12-18 → 12-25 |
+
+- The cron has no holiday calendar, so Dec 24, 25 and 31 count as send days.
