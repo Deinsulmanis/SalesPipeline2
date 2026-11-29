@@ -1,0 +1,201 @@
+# Insurance Campaign 1: build notes, how to assign copy, how to turn it on
+
+Owner brief 2026-11-29. ScaleLab's own outreach to independent commercial P&C insurance agencies (ScaleLab's client
+prospects). **Built paused, with no copy. Nothing is queued or sent, and no cap was changed.**
+
+## What it is
+
+- **Identity:** campaign name `Insurance Campaign 1`; family and version id `insurance_campaign_1`; lead type
+  `insurance_agency`; template `insurance-campaign-1`. Owner client: `scalelab`.
+- **Separate from Industrial Campaign 3 and Campaign 4 "HOLD Company Test":** its own registry entry, template, sealed
+  profile schema (`insurance_campaign_1_profile_v1`), copy module, send gate and daily-share bucket. It is not a staffing
+  campaign: no staffing gate, render, review status, launch switch or sample-list demand sees it.
+- **Mirrors Campaign 4's structure:**
+  - cadence day 0 / +3 / +7 and the weekday 07:00 to 11:30 PT window (the shared ScaleLab schedule);
+  - the ScaleLab compliance footer with `Ref: SA-48271` as the final line (Gmail filtering and reply routing rely on it);
+  - the copy version pinned on each lead;
+  - a hold, never a fallback to another campaign's copy.
+- **US holiday blackout and Email 1 freeze:** the shared send calendar (`integrations/send-calendar.js`, deployed
+  2026-11-29 in `041e6d8`) covers every prospecting send of every campaign, this one included: the agent skips a
+  blackout day and the final gate refuses before any read. Insurance Campaign 1 keeps no holiday table of its own.
+
+## State today
+
+| Lock | State | Where |
+|---|---|---|
+| Copy | Empty shell: all six variant slots are `null` | `integrations/insurance-campaign-1-copy.js` `SLOTS` |
+| Leads | Imported in `Import`, profile state "Awaiting copy" | `integrations/insurance-campaign-1-import.js` |
+| Campaign | Paused: `INSURANCE_C1_LIVE = false`; registry status `draft`; template not ready | `integrations/insurance-campaign.js` |
+| Daily share | 0 (`INSURANCE_CAMPAIGN_1_DAILY_SENDS` unset) | `integrations/insurance-campaign-1-share.js` |
+| Agent send path | Not wired: the agent has no insurance render branch | `outreach-agent.js` |
+
+Any one of these stops every send. On top of them, the shared send calendar stops prospecting sends on blackout days.
+
+## Copy module (empty shell)
+
+One slot per hook, named after `final_hook`: `renewal_list_tx`, `renewal_list_or`, `renewal_list_trucking`,
+`renewal_list_ca`, `renewal_list_fl`, `hiring_growth`.
+
+A filled slot is `{ current: 'v1', versions: { v1: { subject, emails: { 1, 2, 3 } } } }`. Placeholders: `{{first_name}}`,
+`{{agency}}`, `{{city}}`, `{{state}}`.
+
+Validator rules (checked when the module loads, so invalid copy cannot ship, and on every rendered email):
+
+- Email 1 contains "only get paid for the meetings we book" exactly once;
+- no en or em dash in any subject or body;
+- no price (no currency amount, no figure per meeting / lead / month);
+- only the known placeholders, none left unmerged;
+- the template carries no footer; the compliance footer is appended at render and `Ref: SA-48271` ends the body once;
+- Email 1 has a subject without the Ref; Emails 2 and 3 keep the thread subject.
+
+A new copy version is added beside the old one (`v2` next to `v1`). A lead keeps the version it was assigned. A version
+that has sent is never edited or removed.
+
+## The hard gate
+
+`insuranceSendBlock` (`integrations/insurance-campaign.js`) refuses an insurance lead unless all of these hold:
+
+1. every identifier names Insurance Campaign 1;
+2. the sealed profile verifies and holds this lead's own address;
+3. **a copy variant is assigned, and its slot still holds the pinned copy version**;
+4. the owner's `SEND_READY` approval is sealed on the profile;
+5. the campaign is live.
+
+It runs:
+
+- in the queue route, before anything else (`outreach-queue.js` `queueSelectedLeads`, HTTP 422 `insurance_campaign_1_held`);
+- in the one lead-write path, so no other route can move the lead to `Queued` (`outreach-state.js`, via
+  `insuranceQueueRefusal`), and in the full-row edit (`PUT /api/coldemail/:id`);
+- in routing, ahead of the legacy bypass for non-staffing rows (`campaign-routing.js` `routedLeadReady`, `validateRoute`);
+- at the final gate, on the selected row and on the fresh row, for every purpose (`send-safety-revalidate.js`).
+
+A lead with no assigned variant therefore stays in `Import` and shows **Awaiting copy** in the outreach list.
+
+`campaign_notes` is the sealed profile. The only later change allowed is a copy assignment's re-seal (below); every
+other write is refused (`insurance_campaign_1_profile_read_only`), and no insurance profile can be put on another lead.
+
+## Lead fields
+
+Every column of the approved list is on the sealed profile: email, first and last name, title, tier, agency, domain,
+city, state, office count, specialties, `wc_focus`, ICP reason, evidence URL, email status, cohort (`A_TX`, `A_OR`, `B`),
+source, `writes_trucking`, `writes_contractors`, `writes_manufacturing`, `hook_segment`, plus `catch_all` and
+`final_hook`.
+
+- `final_hook` stays editable (assignment endpoint).
+- `catch_all` leads are queued last: inside each sender's lane the agent places an insurance catch-all after the other
+  insurance leads. No other lead's position changes.
+
+## Import
+
+`POST /api/insurance/campaign-1/leads/import` (login required; a dry run unless `dry_run: false`; at most 500 records a
+request). Build the payloads from the approved CSV with:
+
+```bash
+node scripts/insurance-campaign-1-payload.js <approved.csv> <out_dir> <sourcing_run_id>
+```
+
+Dedupe guard, with no exception:
+
+- an address already in the lead database (any client, any campaign): `email_in_campaign_3`, `email_in_campaign_4`,
+  `email_in_insurance_campaign_1`, `email_in_earlier_scalelab_campaign` or `cross_client_duplicate`;
+- an agency domain (the record's domain or its email domain) that already has any ScaleLab lead:
+  `company_in_campaign_3`, `company_in_campaign_4`, `company_in_insurance_campaign_1` or
+  `company_in_earlier_scalelab_campaign`;
+- a second record for the same address or agency inside one request: `duplicate_in_batch` (the first is kept);
+- on the global Suppression list: `suppressed`;
+- also refused: a personal mailbox, a junk address, an unverified contact, an unknown hook or cohort, a missing agency
+  or first name.
+
+The identical record sent again is a no-op, so a retried request never writes twice. The flat import and lead creation
+refuse insurance leads (`use_insurance_campaign_1_import`).
+
+## Assigning copy later (no re-import)
+
+`POST /api/insurance/campaign-1/leads/assign` (login required; a dry run unless `dry_run: false`). It writes only
+`campaign_notes`, one compare-and-set per lead. It never queues, routes or sends.
+
+```json
+{
+  "schema": "insurance_campaign_1_assign_v1",
+  "assigned_by": "Deins",
+  "dry_run": true,
+  "records": [{ "email": "pat@example-agency.com", "final_hook": "hiring_growth", "copy_variant": "hiring_growth" }],
+  "rules": {
+    "final_hook_by_hook_segment": { "B_FL": "renewal_list_fl" },
+    "final_hook_by_cohort": { "A_OR": "renewal_list_or" },
+    "assign_variant_from_final_hook": true,
+    "only_final_hooks": ["renewal_list_tx"]
+  },
+  "owner_approved_send_ready": false
+}
+```
+
+- `records` name leads one by one; `rules` apply to every Insurance Campaign 1 lead. A record's own value wins.
+- `final_hook` can be changed at any time before the lead is contacted, including today.
+- A variant can be assigned only when its slot holds copy. Today every variant assignment is refused
+  (`copy_slot_empty`).
+- Assigning pins the slot's current copy version on the lead. `"copy_variant": ""` unassigns.
+- Without `owner_approved_send_ready: true` an assigned lead is REVIEW_READY and cannot be queued.
+- Only a never-contacted lead in `Import` can be changed.
+
+`GET /api/insurance/campaign-1/status` (read only) returns counts: leads by stage, copy state, cohort, hook, and how
+many are queued, routed, contacted or sendable.
+
+## Daily share
+
+- Insurance Campaign 1 has its own bucket. The agent takes insurance leads out before the Campaign 3 / Campaign 4
+  split, so an insurance lead never counts as Campaign 3 ("every other ScaleLab lead") and cannot change Campaign 3's
+  or Campaign 4's demand, allowance or rollover.
+- `INSURANCE_CAMPAIGN_1_DAILY_SENDS` is the share. Unset means 0. An invalid value means 0.
+- The 170 sends Campaign 3 (100) and Campaign 4 (70 plus rollover) share are protected:
+  `allowance = min(share, max(0, ScaleLab daily cap - 170))`. With today's cap of 170 the allowance is 0 whatever the
+  variable says.
+- No rollover in either direction between Insurance Campaign 1 and Campaigns 3 / 4.
+- Campaigns 3 and 4 keep their rule exactly (follow-ups of every ScaleLab campaign first, then Email 1s split 100 / 70
+  with rollover). Insurance sends, follow-ups included, would count only against the insurance allowance.
+- Every send run logs one line:
+  `[insurance-share] day=… scalelabCap=170 share=0 (default) allowance=0 | protected c3+c4=170 | sentToday=0 | paused`.
+
+## Replies
+
+Same classifier, router, fast-reply screen and SMS alert as every ScaleLab lead. The reply row and the follow-up task
+carry the lead's campaign label, so the dashboard shows **Insurance Campaign 1**.
+
+- **Sample-list requests:** the staffing sample employer list never fires for an insurance lead. The routing step still
+  puts the lead on hold and creates the human follow-up task; the sample-list pass records one hand-off
+  (`insurance_campaign_1_manual_list`) and notifies the owner to build the list by hand. No employer list, GetLeads call
+  or Gmail draft is made.
+- **Reply drafts:** an insurance reply gets a placeholder draft (`[FILL: Insurance Campaign 1 reply]`, which blocks
+  Send until replaced). The staffing drafting engine and staffing product facts are never used for it.
+
+## How to turn it on later
+
+Each step is an owner decision. Steps 1, 3 and 6 are reviewed code changes; deploy them outside the send window per
+runbooks §6.
+
+1. **Write the copy.** Fill the slots in `integrations/insurance-campaign-1-copy.js` (`SLOTS`). The module refuses to
+   load if a slot breaks a rule.
+2. **Insurance reply wording.** Decide the reply facts for insurance leads (today drafts are placeholders).
+3. **Wire the agent's send path.** Add the insurance branch at the three places the agent builds copy
+   (`outreach-agent.js`: the step-1 build next to `isStaffingTemplateId`, the two follow-up builds, and the body check
+   in `deliverOrdinaryColdStep`), calling `renderInsuranceEmail` and `validateInsuranceEmail`. Decide which inboxes may
+   send it (staffing-only inboxes refuse a non-staffing lead type) and add `insurance_agency` to the routing lead types
+   if it should be selectable in the dashboard.
+4. **Assign variants** with the assignment endpoint (dry run first), then again with
+   `owner_approved_send_ready: true` once the owner approves.
+5. **Capacity.** Raise ScaleLab's daily cap above 170 (sender capacity: an owner decision), then set
+   `INSURANCE_CAMPAIGN_1_DAILY_SENDS`. Campaign 3 keeps 100 and Campaign 4 keeps 70 plus rollover.
+6. **Go live.** Set `INSURANCE_C1_LIVE = true` in `integrations/insurance-campaign.js`.
+7. **Queue** the approved leads from the outreach screen. Catch-all addresses go last.
+
+To stop it again: set `INSURANCE_C1_LIVE = false` (or the share to 0).
+
+## Tests
+
+`test/insurance-campaign-1.test.js` (19 tests): identity and separation, the empty shell and its validator, the hard
+gate at queue / routing / write path / final gate, each lock on its own, assignment, the write guard, the dedupe guard,
+the shared send calendar applying to insurance sends, the share, the sample-list hand-off, reply labels and drafts,
+catch-all ordering, and a fingerprint proving Campaign 3 and Campaign 4 renders (35 renders) and split plans are
+byte-identical to production `041e6d8`.
+
+One registry pin was widened to name exactly this campaign (`test/jole-v3-copy.test.js`).

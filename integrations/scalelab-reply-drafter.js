@@ -34,6 +34,17 @@ function finishDraft(text, { intent, firstName }) {
   return out;
 }
 
+/**
+ * Insurance Campaign 1 replies: a placeholder draft only. No model call and none
+ * of the staffing product facts or wording above; the owner writes the answer.
+ * The [FILL: ...] marker blocks Send until it is replaced.
+ */
+function insuranceTemplateEngine({ intent, firstName }) {
+  const hi = `Hi ${String(firstName || '').trim() || 'there'},`;
+  const meeting = MEETING_INTENTS.has(intent) ? `\n\nYou can pick a time that suits you here: ${BOOKING_LINK}` : '';
+  return { text: `${hi}\n\nThanks for getting back to me. [FILL: Insurance Campaign 1 reply]${meeting}\n\nDeins`, source: 'insurance_template_v0' };
+}
+
 /** Deterministic fallback engine: no model call, always placeholders. */
 function templateEngine({ intent, firstName }) {
   const hi = `Hi ${String(firstName || '').trim() || 'there'},`;
@@ -73,6 +84,12 @@ function claudeEngine({ createMessage, model = MODEL }) {
 function createReplyDrafter({ engine = templateEngine, fallback = templateEngine, log = () => {} } = {}) {
   return async input => {
     if (!DRAFTABLE.has(input.intent)) return null;
+    // An insurance reply never reaches the staffing engines.
+    if (input.offer === 'insurance') {
+      const insurance = insuranceTemplateEngine(input);
+      const text = finishDraft(insurance.text, input);
+      return text ? { text, source: insurance.source } : null;
+    }
     let draft;
     try { draft = await engine(input); } catch (error) {
       log(`drafter engine failed (${error.message}); using template`);
@@ -83,4 +100,4 @@ function createReplyDrafter({ engine = templateEngine, fallback = templateEngine
   };
 }
 
-module.exports = { RULES_PATH, BOOKING_LINK, loadRules, finishDraft, templateEngine, claudeEngine, createReplyDrafter };
+module.exports = { RULES_PATH, BOOKING_LINK, loadRules, finishDraft, templateEngine, insuranceTemplateEngine, claudeEngine, createReplyDrafter };

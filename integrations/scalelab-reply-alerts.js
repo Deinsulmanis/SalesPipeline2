@@ -5,6 +5,7 @@
 // Every failure is logged and retried once; nothing here can block or change
 // reply processing, and nothing here sends email.
 const { ALERT_INTENTS, fastReplyConfig, nextAlertTime, replyLink, smsText, smsLeaksPersonal, isRecent } = require('./scalelab-fast-reply');
+const { isInsuranceMarked } = require('./insurance-campaign');
 
 function namesFor(lead = {}) {
   let notes = {};
@@ -42,7 +43,9 @@ async function queueRoutedReplies({ records, leads, threads, store, drafter = nu
         alert_send_after: nextAlertTime(now).toISOString() });
       if (row && !row.draft_text && drafter) {
         try {
-          const draft = await drafter({ intent, inboundText: thread.text || '', firstName, company });
+          // An Insurance Campaign 1 reply gets a placeholder draft, never staffing wording.
+          const offer = isInsuranceMarked(byLead.get(record.lead_id)) ? 'insurance' : undefined;
+          const draft = await drafter({ intent, inboundText: thread.text || '', firstName, company, ...(offer ? { offer } : {}) });
           if (draft?.text) {
             row = (await store.transition(record.action_id, { status: 'pending', draft_text: null },
               { draft_text: draft.text, draft_source: draft.source || 'drafter_v0', draft_updated_at: now.toISOString() })) || row;

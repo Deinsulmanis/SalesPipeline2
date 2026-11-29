@@ -247,6 +247,13 @@ const {
   interleaveCampaign4Leads, campaign4Email1Fraction,
 } = require('./integrations/campaign-4-share');
 const { isCampaign4Marked } = require('./integrations/staffing-campaign');
+// Insurance Campaign 1: its own share bucket (0 today), outside the Campaign 3 /
+// Campaign 4 split, and catch-all addresses last among its own queued leads.
+const { isInsuranceMarked, insuranceCatchAllsLast, insuranceC1Live } = require('./integrations/insurance-campaign');
+const {
+  INSURANCE_BUCKET, insuranceShareFromEnv, capForCampaignSplit, insuranceSendsToday, insuranceShareLogLine,
+  createInsuranceShareThrottle,
+} = require('./integrations/insurance-campaign-1-share');
 const {
   credentialsFor: gmailCredentialsFor, parseRegistry: parseGmailRegistry, withDefaultInboxes: withDefaultGmailInboxes,
 } = require('./integrations/gmail-inbox-registry');
@@ -1951,13 +1958,24 @@ function franchiseSendSlot(lead) {
 // reservation, like the franchise throttle above. With no plan a ScaleLab
 // attempt is refused (fail closed). Managed clients are outside the split.
 let activeCampaignSplit = null;
+// Insurance Campaign 1 has its own bucket and its own throttle
+// (insurance-campaign-1-share.js). It is never Campaign 3's "every other
+// ScaleLab lead", so it cannot change Campaign 3's or Campaign 4's demand,
+// allowance or rollover. Share 0 today: every insurance attempt is refused here.
+let activeInsuranceShare = null;
 function campaignSplitBucket(lead) {
   const owner = resolveLeadClient(lead);
   if (owner.ok && owner.clientId !== DEFAULT_CLIENT_ID) return null;
+  if (isInsuranceMarked(lead)) return INSURANCE_BUCKET;
   return isCampaign4Marked(lead) ? 'c4' : 'c3';
 }
 function campaignSplitSlot(lead, step) {
-  if (!campaignSplitBucket(lead)) return { ok: true };
+  const bucket = campaignSplitBucket(lead);
+  if (!bucket) return { ok: true };
+  if (bucket === INSURANCE_BUCKET) {
+    if (!activeInsuranceShare) return { ok: false, reason: 'Insurance Campaign 1 daily share unavailable' };
+    return activeInsuranceShare.reserve(lead, step);
+  }
   if (!activeCampaignSplit) return { ok: false, reason: 'Campaign 3 / Campaign 4 daily split unavailable' };
   return activeCampaignSplit.reserve(lead, step);
 }
@@ -5852,8 +5870,16 @@ async function runInner() {
   // end of the Vancouver day, eligible queued Email 1s, per campaign.
   {
     const scalelabCap = Number(SENDER_CAPACITY.clientLimits?.[DEFAULT_CLIENT_ID]?.daily) || 0;
-    const split = campaignSplitFromEnv(process.env, scalelabCap);
     const leadsById = new Map(all.map(lead => [String(lead.id), lead]));
+    // Insurance Campaign 1 first: its allowance comes only from cap above the
+    // 170 Campaign 3 and Campaign 4 keep, so with share 0 (today) or a cap of
+    // 170 the split below is computed over the whole cap, exactly as before.
+    const insuranceShare = insuranceShareFromEnv(process.env, scalelabCap);
+    const insuranceSent = insuranceSendsToday(ownershipActivities, senderDayKey,
+      id => leadsById.has(id) && isInsuranceMarked(leadsById.get(id)));
+    activeInsuranceShare = createInsuranceShareThrottle({ share: insuranceShare, sent: insuranceSent });
+    console.log(insuranceShareLogLine(insuranceShare, senderDayKey, { sent: insuranceSent, paused: !insuranceC1Live() }));
+    const split = campaignSplitFromEnv(process.env, capForCampaignSplit(scalelabCap, insuranceShare));
     const sent = campaignSendsToday(ownershipActivities, senderDayKey,
       id => (leadsById.has(id) ? campaignSplitBucket(leadsById.get(id)) : 'unknown'));
     const endOfDay = addVancouverDays(vancouverDayStart(senderDayKey), 1) - 1;
@@ -6212,6 +6238,10 @@ async function runInner() {
     }
     newBatchBySender.get(choice.sender.id).push(lead);
   }
+  // Insurance Campaign 1: within each sender's lane its catch-all addresses go
+  // last among its own leads. Ordering only: every other lead keeps its exact
+  // position, and a lane with no insurance lead is left as it is.
+  for (const [senderId, lane] of newBatchBySender) newBatchBySender.set(senderId, insuranceCatchAllsLast(lane));
 
   async function runSenderLane(sender) {
     activeSendQuota?.laneStarted(sender.id);

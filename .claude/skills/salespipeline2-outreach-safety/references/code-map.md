@@ -38,6 +38,17 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Offer retirement migration | `integrations/offer-retirement.js`; `GET`/`POST /api/ops/offer-retirement/:offerId` (dry run, bounded CAS batches) |
 | Archive UI / API | `GET /api/archive`, `POST /api/archive/leads/:id[/restore]`, `POST /api/archive/cards/:id/restore`; `rejectArchived` guards mutation routes |
 
+## Insurance Campaign 1 (ScaleLab, paused, no copy)
+
+| Concern | Where |
+|---|---|
+| Identity, pause switch, send gate, queue guard, write guard, render | `integrations/insurance-campaign.js` (`insuranceSendBlock`, `insuranceQueueRefusal`, `insuranceCampaignNotesRefusal`); not a staffing campaign, so it has its own gate |
+| Enforcement | `queueSelectedLeads` (first check), `applyCanonicalChange` in `outreach-state.js` (no move to Queued), `routedLeadReady` (before the legacy bypass) / `validateRoute`, `evaluateFreshSendSafety` (code `insurance_campaign_1_held`) |
+| Copy shell and validator | `integrations/insurance-campaign-1-copy.js` (`SLOTS` all `null`) |
+| Sealed profile, import, copy assignment | `insurance-campaign-1-profile.js`, `-import.js`, `-assign.js`; `POST /api/insurance/campaign-1/leads/{import,assign}`, `GET /api/insurance/campaign-1/status` |
+| Daily share (own bucket; 170 protected for Campaigns 3 and 4) | `integrations/insurance-campaign-1-share.js`; `[insurance-share]` log line per send run |
+| Design, assignment and turn-on steps | `docs/insurance-campaign-1.md` |
+
 ## Canonical state
 
 | Concern | Where |

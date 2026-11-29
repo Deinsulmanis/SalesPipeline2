@@ -15,6 +15,8 @@ const {
 } = require('./staffing-campaign');
 const { readStaffingV4Profile } = require('./staffing-v4-profile');
 const { readC4Profile } = require('./campaign-4-profile');
+const { INSURANCE_CAMPAIGN_1, insuranceC1Live, isInsuranceMarked } = require('./insurance-campaign');
+const { readInsuranceProfile } = require('./insurance-campaign-1-profile');
 const { resolveV4CopyVersion } = require('./staffing-v4-copy-version');
 function staffingCampaign2Status() {
   const launch = staffingLaunchState().status;
@@ -88,6 +90,23 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     // The measurement boundary is set by a reviewed change after the first send.
     activatedAt: null,
     meaning: 'Campaign 4 HOLD Company Test: the HOLD-gate reply test cohort, sent Campaign 3 copy v2 exactly: the evidence-selected Email 1 variant and the shared Emails 2 and 3, including the sample-list offer.',
+  }),
+  // Insurance Campaign 1 (owner brief 2026-11-29): ScaleLab's outreach to
+  // independent commercial P&C insurance agencies. Its own family, lead type,
+  // template, sealed profile and copy module (an empty shell today). Draft while
+  // the campaign is paused (insurance-campaign.js INSURANCE_C1_LIVE), so no send
+  // can be attributed to it. Every send would record campaignVersion
+  // insurance_campaign_1 and its hook variant, apart from Campaigns 3 and 4.
+  [INSURANCE_CAMPAIGN_1.id]: Object.freeze({
+    id: INSURANCE_CAMPAIGN_1.id, label: INSURANCE_CAMPAIGN_1.name, niche: INSURANCE_CAMPAIGN_1.niche,
+    emailTemplateId: INSURANCE_CAMPAIGN_1.emailTemplateId, family: INSURANCE_CAMPAIGN_1.family,
+    copyVersion: 'insurance_c1_e1', followUpCopyVersion: 'insurance_c1_follow_up',
+    personalizationStrategy: INSURANCE_CAMPAIGN_1.personalizationStrategy,
+    subjectStrategy: 'insurance_c1_subject', offerVersion: INSURANCE_CAMPAIGN_1.offerVersion,
+    get status() { return insuranceC1Live() ? 'active' : 'draft'; },
+    // The measurement boundary is set by a reviewed change after the first send.
+    activatedAt: null,
+    meaning: 'Insurance Campaign 1: independent commercial P&C insurance agencies, one Email 1 variant per hook (renewal list by market, or hiring growth) with Emails 2 and 3, assigned per lead with its copy version pinned. Paused, with no copy written yet.',
   }),
   dental_v1_measured: Object.freeze({
     id: 'dental_v1_measured',
@@ -284,6 +303,10 @@ function activeVersionForLead(lead = {}, { evidenceOnly = false } = {}) {
   if (version.id === STAFFING_CAMPAIGN_C4.id && !isCampaign4Marked(lead)) {
     throw new Error(`campaign version ${STAFFING_CAMPAIGN_C4.id} needs a Campaign 4 lead`);
   }
+  // Insurance Campaign 1 likewise: an insurance lead is that version or nothing.
+  if (isInsuranceMarked(lead) !== (version.id === INSURANCE_CAMPAIGN_1.id)) {
+    throw new Error(`campaign version ${INSURANCE_CAMPAIGN_1.id} and Insurance Campaign 1 leads go only together`);
+  }
   return version;
 }
 
@@ -346,6 +369,20 @@ function coldSendAttribution(lead = {}, step = 1, sendMeta = {}, { evidenceOnly 
       subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
       personalizationStrategy: version.personalizationStrategy,
       personalizationLevel: null, personalizationAngle: variant, copyVariant: variant,
+      offerVersion: version.offerVersion,
+    };
+  }
+  if (version.id === INSURANCE_CAMPAIGN_1.id) {
+    // The lead's assigned variant and pinned copy version; a lead awaiting copy cannot be attributed (or sent).
+    const read = readInsuranceProfile(lead, { campaignId: INSURANCE_CAMPAIGN_1.id });
+    if (!read.ok || read.awaitingCopy) throw new Error('Insurance Campaign 1 send has no assigned copy variant');
+    return {
+      campaignVersion: version.id, campaignFamily: version.family, sequenceId: `${version.family}_cold`,
+      sequenceStep: Number(step), insuranceCopyVersion: read.copyVersion,
+      copyVersion: initial ? `${version.copyVersion}_${read.copyVersion}_${read.variant}` : `${version.followUpCopyVersion}_${read.copyVersion}_${read.variant}`,
+      subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
+      personalizationStrategy: version.personalizationStrategy,
+      personalizationLevel: null, personalizationAngle: read.variant, copyVariant: read.variant,
       offerVersion: version.offerVersion,
     };
   }

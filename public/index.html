@@ -6515,7 +6515,9 @@ function renderCeTable() {
     const extra = clientLeadExtras.get(String(l.id)) || {};
     const vis = typeof WorkspaceShared !== 'undefined' ? WorkspaceShared.importVisibility(l, extra) : null;
     const chips = [];
-    if (l.stage === 'Import' && vis) {
+    // Insurance Campaign 1 leads show their own state ("Awaiting copy" until a variant is assigned).
+    if (l.insuranceCopyState) chips.push(`<span class="ce-row-chip" data-tone="${l.insuranceCopyState === 'Send ready' ? 'ok' : 'warn'}" title="${escAttr('Insurance Campaign 1' + (l.insuranceFinalHook ? ' · hook: ' + l.insuranceFinalHook : '') + (l.insuranceCatchAll ? ' · catch-all, queued last' : ''))}">${esc(l.insuranceCopyState)}</span>`);
+    if (l.stage === 'Import' && vis && !l.insuranceCopyState) {
       chips.push(`<span class="ce-row-chip" data-tone="${vis.personalized ? 'ok' : 'warn'}">${vis.personalized ? 'Personalized' : 'Needs personalization'}</span>`);
       chips.push(`<span class="ce-row-chip" data-tone="${vis.sent ? 'ok' : 'warn'}">${vis.sent ? 'Sent before' : 'Never sent'}</span>`);
       if (vis.blockers.length) chips.push(`<span class="ce-row-chip" data-tone="warn">${esc(vis.blockers[0])}</span>`);

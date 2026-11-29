@@ -14,11 +14,15 @@ const {
   STATE_NAMES, AUTOSEND_DELAY_MS, MIN_OPEN_ROLES, MIN_IN_STATE,
 } = require('./scalelab-sample-list');
 const { MAIN_CITIES, directEmployerCandidates } = require('./scalelab-sample-employer-discovery');
+const { INSURANCE_CAMPAIGN_1, isInsuranceMarked } = require('./insurance-campaign');
 
 const TASK_EVENT = 'scalelab_sample_list_drafted';
 const CLAIM_STALE_MS = 15 * 60 * 1000;
 const REQUEST_MAX_AGE_MS = 72 * 60 * 60 * 1000;
 const DAY_MS = 86400000;
+// The employer sample list is the staffing offer's. An Insurance Campaign 1
+// lead's request never builds or drafts one: it is handed to the owner.
+const INSURANCE_MANUAL_REASON = 'insurance_campaign_1_manual_list';
 const PERMANENT_TAGS = ['[REPLY: Unsubscribed]', '[REPLY: Not Interested]', '[BOUNCED', '[ARCHIVED'];
 const NEGATIVE_SIGNAL = /\b(?:not interested|unsubscribe|remove (?:me|us)|stop (?:emailing|sending)|no thanks)\b/i;
 
@@ -112,6 +116,18 @@ async function draftSampleListForAction({ action, inbound, lead, suppressedEmail
   if (action?.verdict?.intent !== INTENT || action.step !== 'complete') return { status: 'skipped', reason: 'not_routed' };
   if (!lead || lead.id !== action.leadId || !inbound?.threadId) return { status: 'skipped', reason: 'identity_unavailable' };
   const ids = eventIds(action.id);
+  // Insurance Campaign 1: no employer list, no Gmail draft, no GetLeads call.
+  // The routing step already put the lead on hold and created the human
+  // follow-up task; this records the hand-off once and tells the owner.
+  if (isInsuranceMarked(lead)) {
+    if (await store.getEvent(ids.review)) return { status: 'existing', reason: 'already_in_review' };
+    await store.logEvent({ kind: 'review', eventId: ids.review, actionId: action.id, leadId: action.leadId,
+      messageId: action.messageId, mailboxId: action.mailboxId,
+      detail: { reason: INSURANCE_MANUAL_REASON, manual: true, campaign: INSURANCE_CAMPAIGN_1.name }, occurredAt: now.toISOString() });
+    await notify({ title: `${INSURANCE_CAMPAIGN_1.name}: list requested`,
+      message: `${lead.company || 'A prospect'} asked for the list. ${INSURANCE_CAMPAIGN_1.name} has no automatic sample list: build and send it by hand from the follow-up task.` });
+    return { status: 'manual', reason: INSURANCE_MANUAL_REASON };
+  }
   const prior = await store.getEvent(ids.draft);
   if (prior) {
     const claimedAt = Date.parse(prior.occurred_at);
@@ -371,6 +387,6 @@ async function restockSampleEmployers({ store, recheck, discover = null, demand 
   return summary;
 }
 
-module.exports = { TASK_EVENT, CLAIM_STALE_MS, AUTOSEND_DELAY_MS, sampleListConfig, eventIds, greetingFor,
+module.exports = { TASK_EVENT, CLAIM_STALE_MS, AUTOSEND_DELAY_MS, INSURANCE_MANUAL_REASON, sampleListConfig, eventIds, greetingFor,
   draftBlockReason, reSubject, makeRecheck, agencyDomain, withAgencyStates, draftSampleListForAction, autoSendReadyDrafts, recordSentAndOutcomes,
   restockSampleEmployers, restockTarget };

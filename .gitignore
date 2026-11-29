@@ -25,3 +25,6 @@ __pycache__/
 docs/scalelab-sourcing/runs/*/v4-copy-evidence.json
 docs/scalelab-sourcing/runs/*/preview/
 docs/scalelab-sourcing/runs/*/preview-summary.json
+
+# Private lead data (sourcing runs); never committed.
+runs-private/

@@ -154,6 +154,12 @@ const { simulateRouting } = require('./integrations/gmail-routing-simulation');
 const { isStaffingV4Marked, STAFFING_CAMPAIGN_V4, isCampaign4Marked, STAFFING_CAMPAIGN_C4 } = require('./integrations/staffing-campaign');
 const { importCampaign3Leads } = require('./integrations/staffing-campaign-3-import');
 const { importCampaign4Leads } = require('./integrations/campaign-4-import');
+// Insurance Campaign 1: its own import, copy assignment and status (paused, no copy yet).
+const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQueueRefusal, insuranceSendBlock, insuranceC1Live } = require('./integrations/insurance-campaign');
+const { importInsuranceLeads } = require('./integrations/insurance-campaign-1-import');
+const { assignInsuranceCopy } = require('./integrations/insurance-campaign-1-assign');
+const { INSURANCE_C1_HOOKS, currentCopyVersion } = require('./integrations/insurance-campaign-1-copy');
+const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integrations/insurance-campaign-1-share');
 const { convertCampaign3Leads } = require('./integrations/staffing-campaign-3-convert');
 const { staffingReviewStatus, isStaffingV2Marked, STAFFING_CAMPAIGN_V2,
   staffingV2CampaignNotesRefusal, STAFFING_V2_PROFILE_READ_ONLY } = require('./integrations/staffing-campaign');
@@ -1484,6 +1490,14 @@ function toLightRow(lead, category, attribution = {}, sender = null, extras = {}
     row.staffingPersonalization = review?.personalization || '';
     row.staffingRoutingReady = review?.routingReady ?? false;
   }
+  // Insurance Campaign 1: where the lead stands ("Awaiting copy" until a variant is assigned).
+  const insurance = insuranceCopyState(lead);
+  if (insurance) {
+    row.insuranceCopyState = insurance.state;
+    row.insuranceFinalHook = insurance.finalHook;
+    row.insuranceCopyVariant = insurance.variant;
+    row.insuranceCatchAll = insurance.catchAll;
+  }
   row.suppressed = row.bounced || /\[(?:UNSUBSCRIBED|SUPPRESSED|BOUNCED)/i.test(lead.notes || '') || /^(?:Unsub|Unsubscribed)$/i.test(lead.stage || '');
   row.campaignVersion = attribution.campaignVersion || LEGACY_UNKNOWN;
   row.campaignFamily = attribution.campaignFamily || '';
@@ -2809,6 +2823,123 @@ app.post('/api/staffing/campaign-4/leads/import', requireAuth, async (req, res) 
   }
 });
 
+// ── Insurance Campaign 1 (integrations/insurance-campaign*.js) ────────────────
+// Import: new Import-stage leads with a sealed Insurance Campaign 1 profile, in
+// the "Awaiting copy" state. Refuses any address already in the database and
+// any agency domain that already has a ScaleLab lead (any campaign). Dry run
+// unless dry_run is false. Never queues, routes or sends.
+app.post('/api/insurance/campaign-1/leads/import', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  try {
+    const result = await withAuth(() => importInsuranceLeads({
+      payload: body, dryRun,
+      readCorpus: readClientImportCorpus,
+      appendLeads: async leads => {
+        await sheets().spreadsheets.values.append({
+          spreadsheetId: SPREADSHEET_ID, range: CE_COL_RANGE, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
+          requestBody: { values: leads.map(lead => CE_COLUMNS.map(col => String(lead[col] ?? ''))) },
+        });
+        ceRowMap.clear();
+      },
+      mirrorLeads: async leads => {
+        if (outreachStateMode() !== 'off') mirrorOutreachLeadsInBackground(leads);
+        return { scheduled: outreachStateMode() !== 'off', leads: leads.length };
+      },
+      newId: () => Date.now().toString(36) + crypto.randomBytes(6).toString('hex'),
+    }));
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Insurance Campaign 1 Import]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Copy assignment: change final_hook and assign a copy variant per lead or by
+// rule (by final_hook / hook_segment / cohort), without re-importing. The only
+// field written is campaign_notes (the re-sealed profile), one compare-and-set
+// per lead. A variant whose slot has no copy is refused. Dry run unless dry_run
+// is false. Never queues, routes or sends.
+app.post('/api/insurance/campaign-1/leads/assign', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (!dryRun && (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase')) {
+    return res.status(409).json({ error: 'Insurance Campaign 1 assignment requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => assignInsuranceCopy({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('insurance_campaign_1_assign'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Insurance Campaign 1 Assign]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Read-only status: how many Insurance Campaign 1 leads exist, where each
+// stands (awaiting copy, assigned, send ready), and how many are queued or in
+// sequence. Counts only; costs one canonical corpus read.
+app.get('/api/insurance/campaign-1/status', requireAuth, async (_req, res) => {
+  try {
+    const corpus = await withAuth(() => readOutreachCorpus());
+    if (!corpus.ok) return res.status(503).json({ error: `outreach corpus unreadable: ${corpus.reason}`, code: 'corpus_unavailable' });
+    const leads = corpus.leads.filter(isInsuranceMarked);
+    const tally = keyOf => leads.reduce((acc, lead) => { const key = keyOf(lead) || '(blank)'; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+    const states = new Map(leads.map(lead => [lead, insuranceCopyState(lead)]));
+    const contacted = lead => Boolean(String(lead.lastEmailedAt || '').trim() || String(lead.emailStatus || '').trim() || Number(lead.emailStep) > 0);
+    const scalelabCap = Number(capacityFromEnv(configuredSenders()).clientLimits?.[DEFAULT_CLIENT_ID]?.daily) || 0;
+    const share = insuranceShareFromEnv(process.env, scalelabCap);
+    res.json({
+      campaignId: INSURANCE_CAMPAIGN_1.id, campaign: INSURANCE_CAMPAIGN_1.name, live: insuranceC1Live(), paused: !insuranceC1Live(),
+      dailyShare: { configured: share.share, allowanceToday: share.allowance, source: share.source, scalelabDailyCap: share.cap,
+        protectedForCampaigns3And4: C3_C4_PROTECTED_DAILY_SENDS },
+      copy: Object.fromEntries(INSURANCE_C1_HOOKS.map(hook => [hook, currentCopyVersion(hook) || 'empty'])),
+      leads: leads.length,
+      byStage: tally(lead => String(lead.stage || '').trim()),
+      byCopyState: tally(lead => states.get(lead)?.state),
+      byCohort: tally(lead => states.get(lead)?.cohort),
+      byFinalHook: tally(lead => states.get(lead)?.finalHook),
+      byHookSegment: tally(lead => states.get(lead)?.hookSegment),
+      catchAll: leads.filter(lead => states.get(lead)?.catchAll).length,
+      queued: leads.filter(lead => String(lead.stage || '').trim() === 'Queued').length,
+      withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
+      contacted: leads.filter(contacted).length,
+      sendable: leads.filter(lead => !insuranceSendBlock(lead)).length,
+    });
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[Insurance Campaign 1 Status]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Industrial Campaign 3 conversion (integrations/staffing-campaign-3-convert.js).
 // A never-contacted V1 / Campaign 2 Import-stage lead is refused by the import
 // because its own row already exists; conversion seals the V4 profile onto that
@@ -2914,6 +3045,11 @@ app.post('/api/coldemail/import', requireAuth, async (req, res) => {
   if (isCampaign4Marked({ campaign: String(campaign).trim(), campaign_notes })
     || String(campaign).trim() === STAFFING_CAMPAIGN_C4.emailTemplateId) {
     return res.status(422).json({ error: 'HOLD Company Test leads use POST /api/staffing/campaign-4/leads/import', code: 'use_campaign_4_import' });
+  }
+  // Insurance Campaign 1 enters only through its own import, with its sealed profile.
+  if (isInsuranceMarked({ campaign: String(campaign).trim(), campaign_notes, leadNiche: normalizeNiche(lead_niche) })
+    || String(campaign).trim() === INSURANCE_CAMPAIGN_1.emailTemplateId) {
+    return res.status(422).json({ error: 'Insurance Campaign 1 leads use POST /api/insurance/campaign-1/leads/import', code: 'use_insurance_campaign_1_import' });
   }
   const leadNiche = normalizeNiche(lead_niche);
   if (!leadNiche) return res.status(422).json({ error: 'Lead niche is required' });
@@ -6510,6 +6646,10 @@ app.post('/api/coldemail', requireAuth, async (req, res) => {
     || String(lead.campaign || '').trim() === STAFFING_CAMPAIGN_C4.emailTemplateId) {
     return res.status(422).json({ error: 'HOLD Company Test leads use POST /api/staffing/campaign-4/leads/import', code: 'use_campaign_4_import' });
   }
+  if (isInsuranceMarked({ ...lead, campaign: String(lead.campaign || '').trim() })
+    || String(lead.campaign || '').trim() === INSURANCE_CAMPAIGN_1.emailTemplateId) {
+    return res.status(422).json({ error: 'Insurance Campaign 1 leads use POST /api/insurance/campaign-1/leads/import', code: 'use_insurance_campaign_1_import' });
+  }
   // Same choke point as the CSV import: validate format and reject junk,
   // then dedupe against the sheet — this path previously had neither, so a
   // manual add could create a second sendable row for an existing address.
@@ -6692,6 +6832,9 @@ app.put('/api/coldemail/:id', requireAuth, rejectArchived('coldemail'), async (r
     });
     const notesRefusal = staffingV2CampaignNotesRefusal(current, vals[0][CE_EDITABLE_COLUMNS.indexOf('campaign_notes')]);
     if (notesRefusal) return res.status(422).json({ error: notesRefusal, code: STAFFING_V2_PROFILE_READ_ONLY });
+    // Nor may it queue an Insurance Campaign 1 lead that has no assigned copy.
+    const insuranceQueue = insuranceQueueRefusal(current, Object.fromEntries(CE_EDITABLE_COLUMNS.map((col, i) => [col, vals[0][i]])));
+    if (insuranceQueue) return res.status(422).json({ error: insuranceQueue, code: 'insurance_campaign_1_held' });
     await withAuth(async () => {
       await sheets().spreadsheets.values.update({
         spreadsheetId:   SPREADSHEET_ID,

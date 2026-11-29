@@ -11,6 +11,7 @@ const { clientCampaign, clientTemplate, clientLeadType, campaignSendable } = req
 const { checkClientConsistency, resolveLeadClient } = require('./clients/ownership');
 const { clientSendBlock, clientPreparationBlock } = require('./clients/send-policy');
 const { outreachBlockForLead, RETIRED_OFFERS } = require('./lead-archive');
+const { INSURANCE_CAMPAIGN_1, insuranceSendBlock } = require('./insurance-campaign');
 
 const EMAIL_TEMPLATES = Object.freeze([
   Object.freeze({ id: STAFFING_CAMPAIGN.emailTemplateId, name: STAFFING_CAMPAIGN.name,
@@ -34,6 +35,12 @@ const EMAIL_TEMPLATES = Object.freeze([
     niche: STAFFING_CAMPAIGN_C4.niche, sequenceSteps: 3,
     get ready() { return STAFFING_CAMPAIGN_C4.ready; },
     get reason() { return STAFFING_CAMPAIGN_C4.ready ? '' : `${STAFFING_CAMPAIGN_C4.name} is registered but not live yet`; } }),
+  // Insurance Campaign 1 (insurance-campaign.js): its own lead type, not staffing.
+  // Not ready while the campaign is paused; a lead still needs its assigned copy.
+  Object.freeze({ id: INSURANCE_CAMPAIGN_1.emailTemplateId, name: INSURANCE_CAMPAIGN_1.name,
+    niche: INSURANCE_CAMPAIGN_1.niche, sequenceSteps: 3,
+    get ready() { return INSURANCE_CAMPAIGN_1.ready; },
+    get reason() { return INSURANCE_CAMPAIGN_1.ready ? '' : `${INSURANCE_CAMPAIGN_1.name} is paused`; } }),
   // Retired with the dental offer (lead-archive RETIRED_OFFERS). Kept registered
   // so historical sends still resolve their copy; never ready again.
   Object.freeze({ id: 'dental-guarantee-v1', name: 'Dental guarantee pitch', niche: 'dental', ready: false, sequenceSteps: 3,
@@ -156,6 +163,9 @@ function validateRoute({ niche, senderInboxId, emailTemplateId, inboxes = [], re
   if (retired) return { ok: false, code: 'offer_retired', reason: `The ${retired.label} offer is retired; ${normalizedNiche} leads cannot be routed` };
   const leadBlock = lead ? outreachBlockForLead(lead) : null;
   if (leadBlock) return { ok: false, code: leadBlock.code, reason: leadBlock.reason };
+  // An Insurance Campaign 1 lead is routed only as itself, with assigned copy.
+  const insuranceBlock = lead ? insuranceSendBlock({ ...lead, leadNiche: normalizedNiche, emailTemplateId, intendedCampaignVersion: campaignVersionId || lead.intendedCampaignVersion }) : null;
+  if (insuranceBlock) return { ok: false, code: 'insurance_campaign_1_held', reason: insuranceBlock };
   if (!template) return { ok: false, reason: 'A registered email template is required' };
   if (template.niche !== normalizedNiche) return { ok: false, reason: `${template.name} cannot be used for ${normalizedNiche} leads` };
   if (requireReady && !template.ready) return { ok: false, reason: template.reason || `${template.name} is not ready` };
@@ -192,6 +202,12 @@ function routedLeadReady(lead, env = process.env, { preparation = false } = {}) 
   // "legacy: true" must never mean "sendable" for an offer that no longer exists.
   const archiveBlock = outreachBlockForLead(lead);
   if (archiveBlock) return { ok: false, code: archiveBlock.code, reason: archiveBlock.reason };
+  // Insurance Campaign 1 next, BEFORE the legacy bypass below: it is not a
+  // staffing lead, so without this an insurance row that lost its routing flag
+  // would count as a legacy "ready" row. Awaiting copy, paused or not
+  // SEND_READY: held, never sent as anything else.
+  const insuranceBlock = insuranceSendBlock(lead);
+  if (insuranceBlock) return { ok: false, code: 'insurance_campaign_1_held', reason: insuranceBlock };
   // Client ownership first: a lead whose fields name two clients, or that
   // carries another client's sender, is refused before any legacy bypass.
   const ownerOfLead = resolveLeadClient(lead);
