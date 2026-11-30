@@ -724,11 +724,19 @@ test('I18. replies use the same router, alert and reply screen, labelled "Insura
   assert.deepEqual([enqueued[0].first_name, enqueued[0].company, enqueued[0].intent, enqueued[0].alert_status], ['Pat', 'Fixture Risk Advisors', 'pricing_request', 'pending']);
   assert.equal(engineCalls, 0, 'the staffing drafter engine is never called for an insurance lead');
   assert.equal(transitions[0].draft_source, 'insurance_template_v0');
-  assert.match(transitions[0].draft_text, /^Hi Pat,\n\nThanks for getting back to me\. \[FILL: Insurance Campaign 1 reply\]\n\nDeins$/);
+  assert.equal(transitions[0].draft_text, 'Hi Pat,\n\nThanks for getting back to me. [FILL: Insurance Campaign 1 reply]\n\n'
+    + `You can pick a time that suits you for a quick 15-minute call here: ${require('../integrations/scalelab-reply-drafter').bookingLink()}\n\nDeins`);
   assert.doesNotMatch(transitions[0].draft_text, /staffing|employer/i);
   // A staffing lead still gets the staffing drafter.
   const c3 = { id: 'c3-1', email: 'pat@acmestaff.com', company: 'Acme Staffing', contactName: 'Pat Lee', campaign: 'Industrial Campaign 3', campaign_notes: '' };
+  // Its pricing answer is the fixed offer wording (never the model, 2026-11-30)...
   await queueRoutedReplies({ records: [{ ...record, action_id: 'a2', lead_id: 'c3-1' }], leads: [c3], threads: new Map([['a2', { threadId: 't2', text: 'Cost?' }]]), store, drafter,
+    now: new Date('2026-12-01T17:05:00.000Z'), env: { SCALELAB_FAST_REPLY_ENABLED: 'true' } });
+  assert.equal(engineCalls, 0);
+  assert.ok(transitions.at(-1).draft_text.includes(require('../guarantee').PRICING_ANSWER));
+  // ...and any other staffing intent still reaches the staffing engine.
+  await queueRoutedReplies({ records: [{ ...record, action_id: 'a3', lead_id: 'c3-1', verdict: { intent: 'interest' } }], leads: [c3],
+    threads: new Map([['a3', { threadId: 't3', text: 'Interested' }]]), store, drafter,
     now: new Date('2026-12-01T17:05:00.000Z'), env: { SCALELAB_FAST_REPLY_ENABLED: 'true' } });
   assert.equal(engineCalls, 1);
   // The dashboard row and reply list show the campaign name and the lead's state.

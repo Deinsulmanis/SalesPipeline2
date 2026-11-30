@@ -3,7 +3,10 @@
 // the SMS text, the reply-screen link, threading headers for a reply in the
 // same Gmail thread, and the placeholder rule that blocks Send. No I/O.
 
-const ALERT_INTENTS = Object.freeze(['interest', 'information_request', 'pricing_request', 'meeting_request', 'reschedule_request']);
+// sample_list_request (the Campaign 3 / Campaign 4 Email 2 "yes") alerts too:
+// its list is drafted in Gmail, and the owner needs to know it is waiting.
+const ALERT_INTENTS = Object.freeze(['interest', 'information_request', 'pricing_request', 'meeting_request', 'reschedule_request',
+  'sample_list_request']);
 const TIMEZONE = 'America/Vancouver';
 const ACTIVE_START_HOUR = 6;    // 06:00 Pacific
 const ACTIVE_END_HOUR = 21;     // 21:00 Pacific
@@ -47,7 +50,7 @@ function nextAlertTime(now = new Date()) {
 }
 
 const INTENT_LABEL = Object.freeze({ interest: 'interested', information_request: 'wants info', pricing_request: 'asked about pricing',
-  meeting_request: 'wants a meeting', reschedule_request: 'wants to reschedule' });
+  meeting_request: 'wants a meeting', reschedule_request: 'wants to reschedule', sample_list_request: 'wants the sample list' });
 
 function replyLink(dashboardUrl, actionId) {
   return `${String(dashboardUrl || DEFAULT_DASHBOARD_URL).replace(/\/+$/, '')}/#replies?id=${encodeURIComponent(actionId)}`;

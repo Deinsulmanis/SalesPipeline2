@@ -8235,7 +8235,7 @@ async function ensureOutreachReadModel() {
 // Reads /api/scalelab/replies. Send is refused (here and on the server) while
 // any [FILL: ...] remains; nothing is sent without the button.
 const REPLY_INTENT_LABEL = { interest: 'Interested', information_request: 'Wants info', pricing_request: 'Pricing question',
-  meeting_request: 'Wants a meeting', reschedule_request: 'Reschedule' };
+  meeting_request: 'Wants a meeting', reschedule_request: 'Reschedule', sample_list_request: 'Wants the sample list' };
 const REPLY_PLACEHOLDER = /\[FILL:[^\]]*\]/i;
 let activeReplyId = '';
 

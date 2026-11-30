@@ -21,7 +21,8 @@ function namesFor(lead = {}) {
  * lead_id, message_id, mailbox_id, received_at, step, verdict); threads: by
  * action id, { threadId, text } of the inbound (text only feeds the drafter).
  */
-async function queueRoutedReplies({ records, leads, threads, store, drafter = null, now = new Date(), env = process.env, log = () => {} }) {
+async function queueRoutedReplies({ records, leads, threads, store, drafter = null, meetingTimes = null, now = new Date(),
+  env = process.env, log = () => {} }) {
   const config = fastReplyConfig(env);
   if (!config.enabled) return [];
   const byLead = new Map(leads.map(lead => [lead.id, lead]));
@@ -45,7 +46,10 @@ async function queueRoutedReplies({ records, leads, threads, store, drafter = nu
         try {
           // An Insurance Campaign 1 reply gets a placeholder draft, never staffing wording.
           const offer = isInsuranceMarked(byLead.get(record.lead_id)) ? 'insurance' : undefined;
-          const draft = await drafter({ intent, inboundText: thread.text || '', firstName, company, ...(offer ? { offer } : {}) });
+          // Two specific times from the booking calendar (read-only); the link alone on any failure.
+          const times = meetingTimes ? await meetingTimes({ now, lead: byLead.get(record.lead_id) || {} }).catch(() => null) : null;
+          const draft = await drafter({ intent, inboundText: thread.text || '', firstName, company, times,
+            ...(offer ? { offer } : {}) });
           if (draft?.text) {
             row = (await store.transition(record.action_id, { status: 'pending', draft_text: null },
               { draft_text: draft.text, draft_source: draft.source || 'drafter_v0', draft_updated_at: now.toISOString() })) || row;

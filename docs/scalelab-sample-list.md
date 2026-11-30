@@ -12,6 +12,7 @@ When a prospect agency says yes to the Email 2 offer ("Want me to pull a short s
    - If fewer than 5 qualify there, it fills from neighbouring states and then the national 20.
    - It re-checks anyone whose check is more than 14 days old with GetLeads `search_jobs`, one call at a time with backoff. It drops anyone no longer hiring in that state.
    - If GetLeads fails, it uses the stored list only if every unchecked employer is within 21 days. Otherwise the request goes to review and the owner is pushed.
+   - The closing ask carries two specific meeting times and the booking link (the link alone when the calendar cannot be read); the booking link is the only URL the body or HTML may contain.
    - It creates a Gmail draft in the thread with the standard staffing compliance footer, logs it, adds a dashboard task ("Review sample list draft in Gmail") and pushes the owner.
 4. **Log.** Events in `scalelab_sample_list_events` are `drafted` (claim, then ready with the draft id), `review`, `sent` (the owner's send is observed as `human_response_sent` in the thread), `autosend_refused`, and `outcome` (`call_booked`, `declined`, `no_reply` after 14 days, or `replied` after 30 days).
 5. **Restock.** A weekly job runs Sundays 03:17 Pacific when `SCALELAB_SAMPLE_LIST_RESTOCK_ENABLED=true`, or by hand with `node scripts/scalelab-sample-employers-restock.js`. It makes one GetLeads call at a time, at most 300 calls per run, all from the free jobs quota.

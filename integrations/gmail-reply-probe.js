@@ -5,11 +5,18 @@
 // the cursor, classification and every write) is started only when a new
 // INBOX message has arrived. If a triggered pass fails, the :15/:45 pass still
 // observes the same messages, so nothing is skipped.
+//
+// The new positions are held back until the caller calls commit(), which it
+// does only once the check-only pass has actually started. A pass that could
+// not start (another agent pass was running) leaves the old positions, so the
+// next probe sees the same messages and tries again (2026-11-30).
 
 function createReplyProbe({ listInboxes, gmailFor, log = () => {} }) {
   const position = new Map();
   return async function probe() {
-    const summary = { inboxes: 0, newInbound: 0, errors: 0, initialized: 0 };
+    const pending = new Map();
+    const summary = { inboxes: 0, newInbound: 0, errors: 0, initialized: 0,
+      commit() { for (const [id, value] of pending) position.set(id, value); pending.clear(); } };
     for (const inbox of listInboxes()) {
       summary.inboxes += 1;
       try {
@@ -29,7 +36,7 @@ function createReplyProbe({ listInboxes, gmailFor, log = () => {} }) {
             return labels.includes('INBOX') && !labels.includes('SENT') && !labels.includes('DRAFT');
           });
         summary.newInbound += added.length + (res.data.nextPageToken ? 1 : 0);
-        if (res.data.historyId) position.set(inbox.id, String(res.data.historyId));
+        if (res.data.historyId) pending.set(inbox.id, String(res.data.historyId));
       } catch (error) {
         summary.errors += 1;
         const status = Number(error.code || error.status || error.response?.status);

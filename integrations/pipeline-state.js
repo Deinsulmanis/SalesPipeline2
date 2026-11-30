@@ -1323,7 +1323,8 @@ function deriveNextAction(boardLead, twin, context = {}) {
         const sampleDraft = activities.some(row => row.eventType === 'scalelab_sample_list_drafted'
           && row.sourceLeadId === twin.id && Date.parse(row.occurredAt) >= taskAt);
         return buildAction({ type: ACTION_TYPE.MANUAL_FOLLOW_UP, owner: ACTION_OWNER.HUMAN,
-          label: sampleDraft ? 'Review sample list draft in Gmail' : 'Follow up with prospect',
+          label: sampleDraft ? 'Review sample list draft in Gmail'
+            : task.dateAssumed ? 'Follow up with prospect (no date given; 30 days assumed)' : 'Follow up with prospect',
           dueAt: task.dueAt, source: 'scalelab-reply-routing',
           reason: 'Verified prospect reply requires human follow-up', needsAttention: true, now });
       }

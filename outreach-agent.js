@@ -197,7 +197,7 @@ const {
   classifyOutboundTouch, observerFollowUpVerdict, DEFAULT_MAX_AGE_MINUTES: GMAIL_OBSERVER_FOLLOWUP_MAX_AGE_MINUTES,
 } = require('./integrations/gmail-followup-safety');
 const { observeStaffingConversationShadows, evaluateStaffingConversationShadow } = require('./integrations/staffing-agent-shadow');
-const { offerForLead, warmResponse } = require('./integrations/offer-config');
+const { offerForLead, warmResponse, bookingUrlForFamily } = require('./integrations/offer-config');
 const { ACTION: REPLY_RESPONSE_ACTION, decideReplyResponse, numericConfidence, POSITIVE_AUTOSEND_FLOOR,
   isStaffingReplyContext } = require('./integrations/reply-response-policy');
 const { classifyStaffingReply, unroutedReplyDecision, STAFFING_CLARIFICATION,
@@ -229,6 +229,7 @@ const { QUALIFY_ACTION: AGENT_V2_QUALIFY_ACTION, pendingDecisionActivity,
   pendingDecisionFor, pendingProofMatches,
   confirmedQualificationActivity } = require('./integrations/agent-v2-pending-decision');
 const { findLiveBooking } = require('./integrations/live-booking-gate');
+const { createMeetingTimes, calendarEventLister } = require('./integrations/meeting-times');
 // Historical demo pairs (the retired voice-receptionist demo) still keep a lead
 // out of ordinary cold follow-ups; nothing creates or delivers new ones.
 const { hasUndeliveredDemoPair } = require('./integrations/demo-intent-state');
@@ -3462,6 +3463,16 @@ async function runScaleLabReplyCycle({ config, activities, leads, owns, failedSe
       console.warn('[scalelab-reply] action pending', id, error.message) });
 }
 
+// Two specific meeting times for reply drafts: the booking calendar, read-only,
+// through the warm-reply booking gate's client. The link alone when unavailable.
+function replyMeetingTimes() {
+  return createMeetingTimes({ calendarId: BOOKING_CALENDAR_ID, link: bookingUrlForFamily(CAMPAIGN_FAMILY.STAFFING),
+    // Lazy: building the client inside the call keeps any credential error in
+    // the meeting-times fallback (booking link only) instead of failing the pass.
+    listEvents: BOOKING_CALENDAR_ID ? args => calendarEventLister(calendarForBookingGate())(args) : null,
+    log: line => console.warn('[meeting-times]', line) });
+}
+
 // Fast reply pass: reply queue rows, a v0 draft, and the owner alert (SMS +
 // push). Nothing here sends email; the owner sends from the reply screen.
 async function runFastReplyPass({ records, activities, leads, now = new Date() }) {
@@ -3483,7 +3494,7 @@ async function runFastReplyPass({ records, activities, leads, now = new Date() }
     defaultContext: { feature: ANTHROPIC_FEATURES.reply_question_answer, operation: 'scalelab_reply_draft', maxAttempts: 1 } }).messages.create })
     : undefined;
   const drafter = createReplyDrafter({ ...(engine ? { engine } : {}), log: line => console.warn('[fast-reply]', line) });
-  await queueRoutedReplies({ records: [...records.values()], leads, threads, store, drafter, now,
+  await queueRoutedReplies({ records: [...records.values()], leads, threads, store, drafter, meetingTimes: replyMeetingTimes(), now,
     log: line => console.warn('[fast-reply]', line) });
   await dispatchDueAlerts({ store, sendSms: text => sendOwnerSms(text), notify: message => notifyOwner(message), now,
     log: line => console.warn('[fast-reply]', line) });
@@ -3517,6 +3528,7 @@ async function runSampleListPass({ records, activities, leads, now = new Date() 
         deps: { store, recheck, publishTask, log: message => console.warn('[sample-list]', message),
           notify: message => notifyOwner(message),
           appendFooter: text => appendStaffingComplianceFooter(text, staffingSenderIdentity()),
+          meetingTimes: replyMeetingTimes(), bookingLink: bookingUrlForFamily(CAMPAIGN_FAMILY.STAFFING),
           createDraft: draft => createSampleListGmailDraft({ sender, ...draft }) } });
       if (result.status !== 'skipped' && result.status !== 'existing') {
         console.log(`[sample-list] lead ${record.lead_id}: ${result.status}${result.reason ? ` (${result.reason})` : ''}`);

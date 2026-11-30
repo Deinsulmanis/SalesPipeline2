@@ -4,6 +4,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { wrapCreateMessage, FEATURES, TOKEN_BUDGET_EXCEEDED } = require('./anthropic-usage');
 const { REPLY_CLASSIFIER_MODEL } = require('./reply-classifier');
 const { INTENTS, loadClassificationSkill, scaleLabOwner, VERSION } = require('./scalelab-response-classification');
+const { looseRecontactDate } = require('./recontact-date');
 
 const MODEL = REPLY_CLASSIFIER_MODEL;
 const MODEL_POLICY = 'scalelab_hybrid_v1';
@@ -54,7 +55,7 @@ const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const collapse = text => String(text).replace(/\s+/g, ' ').trim();
 
-function validateScaleLabModel(raw, { current, context, firstPass }) {
+function validateScaleLabModel(raw, { current, context, firstPass, occurredAt = null }) {
   if (!exactKeys(raw, TOOL_SCHEMA.required) || !HUMAN_INTENTS.includes(raw.intent)
       || !INTENTS.includes(raw.intent) || !Number.isFinite(raw.confidence) || raw.confidence < 0 || raw.confidence > 1
       || typeof raw.buyerInterest !== 'boolean' || !ACTIONS.includes(raw.recommendation)
@@ -74,16 +75,20 @@ function validateScaleLabModel(raw, { current, context, firstPass }) {
   const quote = raw.evidence.filter(item => item.ref === 'inbound').map(item => item.quote).join(' ');
   const contextual = SHORT_CONTEXT.test(quote) && raw.evidence.some(item => item.ref !== 'inbound' && BUYER_SIGNAL.test(item.quote));
   const signalsBuyer = BUYER_SIGNAL.test(quote) || contextual;
-  const dateProven = raw.intent !== 'future_contact'
-    || (firstPass.revisitDate && Number.isFinite(Date.parse(firstPass.revisitDate)));
+  // A later-contact reply no longer needs a stated date (booking flow,
+  // 2026-11-30): the strict rule's date, else the looser reading of the
+  // prospect's own words, else none, and the router sets the task 30 days out.
+  const revisitDate = raw.intent !== 'future_contact' ? null
+    : (firstPass.revisitDate && Number.isFinite(Date.parse(firstPass.revisitDate)) ? firstPass.revisitDate
+      : looseRecontactDate(current, { now: occurredAt }) || null);
   if (recommended === 'human_review' || raw.recommendation !== recommended || !raw.buyerInterest || !signalsBuyer
-      || !dateProven || EXPLICIT_DECLINE.test(current)) {
+      || EXPLICIT_DECLINE.test(current)) {
     return modelReview('routing_evidence_insufficient', { modelConfidence, proposedIntent: raw.intent,
       evidence: raw.evidence, evidenceRefs: [...new Set(raw.evidence.map(item => item.ref))] });
   }
   return { version: VERSION, modelPolicy: MODEL_POLICY, source: 'haiku', model: MODEL, modelConfidence,
     confidence: 'high', intent: raw.intent, recommendation: recommended, reason: 'verified_model_evidence',
-    revisitDate: raw.intent === 'future_contact' ? firstPass.revisitDate : null,
+    revisitDate,
     evidence: raw.evidence, evidenceRefs: [...new Set(raw.evidence.map(item => item.ref))] };
 }
 
@@ -114,7 +119,7 @@ async function classifyScaleLabWithHaiku({ current, context = [], firstPass, can
     if (result.stop_reason === 'max_tokens' || result.content?.length !== 1 || call?.type !== 'tool_use' || call.name !== TOOL) {
       return modelReview('invalid_output');
     }
-    return validateScaleLabModel(call.input, { current, context, firstPass });
+    return validateScaleLabModel(call.input, { current, context, firstPass, occurredAt: candidate.at || null });
   } catch (error) {
     if (error.code === TOKEN_BUDGET_EXCEEDED) return modelReview('budget_exceeded');
     if (error.name === 'APIConnectionTimeoutError' || /timeout/i.test(error.name || '')) return modelReview('provider_timeout');

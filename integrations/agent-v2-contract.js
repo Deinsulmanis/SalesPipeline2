@@ -44,9 +44,9 @@ const OFFER_FACTS = Object.freeze({
   F_HANDLES_QUALIFICATION: 'ScaleLab handles qualification.',
   F_CALENDAR_PLACEMENT: 'Interested employers are placed on the agency calendar.',
   F_30_DAY_PILOT: 'The employer acquisition pilot lasts 30 days.',
-  F_PERFORMANCE_BASED: 'The pilot is performance-based.',
+  F_PERFORMANCE_BASED: 'You only pay for qualified meetings that actually take place.',
   F_PAYMENT_TIED_MEETINGS: 'Payment is tied to qualified employer meetings.',
-  F_NO_MEETINGS_NO_FEES: 'No qualified meetings means no meeting fees.',
+  F_NO_MEETINGS_NO_FEES: "No-shows are free, and there's no retainer or minimum.",
 });
 const FACT_IDS = Object.freeze(Object.keys(OFFER_FACTS));
 

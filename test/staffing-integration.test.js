@@ -139,7 +139,7 @@ test('I. staffing replies are answered from staffing offer facts', () => {
   assert.equal(offer.id, STAFFING_CAMPAIGN.id);
   assert.equal(offer.targetCustomer, 'industrial staffing agencies');
   assert.ok(offer.approvedClaims.some(c => /employer acquisition, not candidate sourcing/i.test(c)));
-  assert.ok(offer.approvedClaims.some(c => /no qualified employer meetings.*no meeting fees/i.test(c)));
+  assert.ok(offer.approvedClaims.includes(require('../guarantee').OFFER_STATEMENT), 'the owner offer wording, verbatim');
   assert.ok(OFFERS.industrial_staffing, 'a staffing offer family is registered');
 });
 

@@ -9,7 +9,9 @@ Fast detection, an owner alert, and a reply screen with an editable draft. Nothi
 
 ## Alerts
 
-- **When:** a routed ScaleLab reply classified `interest`, `information_request`, `pricing_request`, `meeting_request` or `reschedule_request`, received in the last 48 hours.
+- **When:** a routed ScaleLab reply classified `interest`, `information_request`, `pricing_request`, `meeting_request`, `reschedule_request` or `sample_list_request` (the Campaign 3 / Campaign 4 Email 2 "yes"; its list is drafted in Gmail and the reply screen points there), received in the last 48 hours.
+- **No missed replies while a pass runs:** the probe keeps its Gmail position until the check-only pass it asked for has actually started. If another agent pass is running, the next probe (2 minutes) sees the same messages and retries.
+- **No-show prompt:** 15 minutes after a booked call starts, one SMS asks whether they showed (time and dashboard link only). Marking No show on the Pipeline card offers the same-day rebook email (`no_show_recovery_v1`: step 1 same day, with the booking link; a person still enrolls it, and it sends in the next weekday send window).
 - **What:** one Telnyx SMS per reply, plus the ntfy push when `OWNER_PUSH_URL` is set: `{first name} at {company} replied ({intent}). Open: {link}`. The text never includes the prospect's email body or address, and a leak check refuses any text that would.
 - **Failures:** retried once, then marked failed. They never block reply processing.
 - **Quiet hours:** 21:00 to 06:00 Pacific. The alert is queued and goes out with the first probe at 06:00.
@@ -26,9 +28,13 @@ Fast detection, an owner alert, and a reply screen with an editable draft. Nothi
 - **Save to Gmail drafts:** creates the draft in the same thread and sends nothing.
 - **Dismiss:** closes the item.
 
-## Drafts (v0 placeholder)
+## Drafts
 
-`integrations/scalelab-reply-drafter.js` is pluggable: the Claude engine on the existing budgets (feature `reply_question_answer`), with a template fallback. The wording rules live in `docs/skills/scalelab-reply-drafting/RULES.md` and are read at call time. Facts come only from `product-facts.js`; anything else becomes `[FILL: ...]`. Meeting and reschedule drafts include the booking link. Mixed, negative, unsubscribe and unclear replies get no draft.
+`integrations/scalelab-reply-drafter.js` is pluggable: the Claude engine on the existing budgets (feature `reply_question_answer`), with a template fallback. The wording rules live in `docs/skills/scalelab-reply-drafting/RULES.md` and are read at call time. Facts come only from `product-facts.js`; anything else becomes `[FILL: ...]`. Mixed, negative, unsubscribe and unclear replies get no draft.
+
+- **Times and link (2026-11-30):** every draft ends with two specific times and the booking link (`integrations/meeting-times.js`): the next business days at 10:00 and 13:00 Vancouver time (`SCALELAB_MEETING_SLOT_HOURS_PT`; the owner's local time), skipping weekends, the holiday blackout days and anything busy on the booking calendar (read-only), shown in the prospect's time zone from the agency's state. If the calendar cannot be read, the link alone.
+- **Pricing:** a fixed answer, never model text: the owner's offer wording verbatim (`guarantee.js` `OFFER_STATEMENT`), then "There is also a one-time setup fee, covered on the call." No amounts anywhere. A model draft that paraphrases the offer or names an amount is replaced by the template.
+- **Sample list:** the reply screen row carries a `[FILL: ...]` note pointing to the Gmail draft, so Send stays blocked there.
 
 ## Railway variables
 
@@ -43,4 +49,4 @@ Fast detection, an owner alert, and a reply screen with an editable draft. Nothi
 | `OWNER_PUSH_URL` | optional ntfy topic URL |
 | `DASHBOARD_PUBLIC_URL` | optional; defaults to `https://receptionist.scalelabai.ca` |
 
-Migration: `supabase/migrations/20261125120000_scalelab_reply_queue.sql` (RLS on, no anon or public policies, `service_role` only).
+Migrations: `supabase/migrations/20261125120000_scalelab_reply_queue.sql` (RLS on, no anon or public policies, `service_role` only); `20261130120000_scalelab_reply_queue_sample_list_intent.sql` (adds `sample_list_request` to the intent check).

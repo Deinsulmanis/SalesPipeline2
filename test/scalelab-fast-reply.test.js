@@ -91,7 +91,7 @@ test('routed alert-intent replies are queued once, with a draft; other intents, 
   assert.equal(queued.length, 1);
   const row = store.rows.get(ACTION);
   assert.equal(row.first_name, 'Pat');
-  assert.match(row.draft_text, /calendar\.app\.google\/oFNAniV6HKqhSUR29/);
+  assert.ok(row.draft_text.includes(drafter.bookingLink()), 'the draft carries the staffing booking link');
   await make(drafter.createReplyDrafter());
   assert.equal(store.rows.size, 1);
   assert.deepEqual(await queueRoutedReplies({ records: [record()], leads, threads, store: memoryQueue(), now: DAY, env: {} }), []);
@@ -160,15 +160,17 @@ test('the drafter writes only for alert intents, keeps the booking link and turn
   for (const intent of ['opt_out', 'explicit_rejection', 'unclear', 'acknowledgment']) assert.equal(await make({ intent, firstName: 'Pat' }), null);
   const meeting = await make({ intent: 'meeting_request', firstName: 'Pat' });
   assert.match(meeting.text, /^Hi Pat,\n/);
-  assert.match(meeting.text, /https:\/\/calendar\.app\.google\/oFNAniV6HKqhSUR29/);
+  assert.ok(meeting.text.includes(drafter.bookingLink()), 'the staffing booking link');
   assert.doesNotMatch(meeting.text, /evil\.example/);
   assert.match(meeting.text, /\[FILL: link\]/);
   assert.match(meeting.text, /\n\nDeins$/);
   const failing = drafter.createReplyDrafter({ engine: async () => { throw new Error('budget'); } });
   const pricing = await failing({ intent: 'pricing_request', firstName: '' });
   assert.match(pricing.text, /^Hi there,/);
-  assert.match(pricing.text, /\[FILL: pricing answer\]/);
-  assert.equal(pricing.source, 'template_v0');
+  // Pricing is the fixed offer answer (owner wording 2026-11-30), never a price placeholder.
+  assert.ok(pricing.text.includes(require('../guarantee').PRICING_ANSWER));
+  assert.doesNotMatch(pricing.text, /\[FILL: pricing answer\]/);
+  assert.equal(pricing.source, 'template_v1');
   assert.match(drafter.loadRules(), /\[FILL:/);
 });
 

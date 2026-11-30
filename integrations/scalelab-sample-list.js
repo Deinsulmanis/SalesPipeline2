@@ -355,15 +355,20 @@ function renderTable(employers) {
 }
 
 /** The plain-text body before the compliance footer. */
-function renderSampleListBody({ firstName, company, market, employers }) {
+// cta (booking flow 2026-11-30): the two specific times and the booking link
+// (meeting-times.js), or the link alone; link is the one URL the body may carry.
+function renderSampleListBody({ firstName, company, market, employers, cta = '', link = '' }) {
   if (!employers?.length || employers.length > MAX_EMPLOYERS) throw new Error('sample list must hold 1 to 10 employers');
+  if (cta && (!link || !cta.includes(link))) throw new Error('sample list call to action must carry the booking link');
   const greeting = norm(firstName) ? `Hi ${noDashes(norm(firstName))},` : 'Hi there,';
   const agency = noDashes(norm(company)) || 'your agency';
+  const ask = cta ? `Worth a quick call to walk through how we'd approach them? ${noDashes(cta)}`
+    : "Worth a 15-minute call to walk through how we'd approach them?";
   const body = `${greeting}\n\nHere are ${employers.length} employers in ${noDashes(market)} hiring the trades you place right now:\n\n`
     + `${renderTable(employers)}\n\n${FULL_LIST_LINE}\n\n`
     + `These are the kinds of companies we'd reach and book meetings with for ${agency}.\n\n`
-    + "Worth a 15-minute call to walk through how we'd approach them?\n\nDeins";
-  const problem = sampleListBodyProblem(body);
+    + `${ask}\n\nDeins`;
+  const problem = sampleListBodyProblem(body, { link });
   if (problem) throw new Error(problem);
   return body;
 }
@@ -387,19 +392,22 @@ function htmlTable(employers) {
  * paragraph is escaped text, except the plain-text table, which becomes a
  * simple HTML table. No links, images, colours or external CSS.
  */
-function renderSampleListHtml(text, employers) {
+function renderSampleListHtml(text, employers, { link = '' } = {}) {
   const table = renderTable(employers);
   const paragraphs = String(text).split('\n\n');
   if (!paragraphs.includes(table)) throw new Error('sample list text has no table to render');
   const html = paragraphs.map(part => (part === table ? htmlTable(employers)
     : `<p>${escapeHtml(part).replace(/\n/g, '<br>')}</p>`)).join('\n');
-  const problem = sampleListHtmlProblem(html);
+  const problem = sampleListHtmlProblem(html, { link });
   if (problem) throw new Error(problem);
   return html;
 }
 
-function sampleListHtmlProblem(html) {
-  const text = String(html || '');
+// The booking link (exactly, as escaped text) is the only URL allowed.
+const withoutLink = (text, link) => (link ? String(text || '').split(link).join(' ') : String(text || ''));
+
+function sampleListHtmlProblem(html, { link = '' } = {}) {
+  const text = withoutLink(html, link ? escapeHtml(link) : '');
   if (/<\s*(?:a|img|link|style|script|iframe|object)\b/i.test(text)) return 'sample list HTML contains a link, image or embedded resource';
   if (/\b(?:href|src)\s*=|url\(|https?:\/\//i.test(text)) return 'sample list HTML contains a URL';
   if (/(?:^|[;"\s])(?:color|background(?:-color)?)\s*:/i.test(text) || /\bbgcolor\b/i.test(text)) return 'sample list HTML sets a colour';
@@ -407,8 +415,8 @@ function sampleListHtmlProblem(html) {
   return null;
 }
 
-function sampleListBodyProblem(body) {
-  const text = String(body || '');
+function sampleListBodyProblem(body, { link = '' } = {}) {
+  const text = withoutLink(body, link);
   if (/[‒-―−]/.test(text)) return 'sample list body contains an en or em dash';
   if (/https?:\/\/|www\.|\b[a-z0-9-]+\.(?:com|net|org|io|co|us)\b/i.test(text)) return 'sample list body contains a link or domain';
   if (/@/.test(text)) return 'sample list body contains an email address';

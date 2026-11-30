@@ -44,6 +44,7 @@ const { createReplyQueueStore } = require('./integrations/scalelab-reply-queue-s
 const { dispatchDueAlerts } = require('./integrations/scalelab-reply-alerts');
 const { sendFromReplyScreen, saveToGmailDrafts, dismissReply, saveDraftText } = require('./integrations/scalelab-reply-send');
 const { createReplyProbe } = require('./integrations/gmail-reply-probe');
+const { createNoShowPrompter } = require('./integrations/no-show-prompt');
 const { sendOwnerSms, telnyxConfig } = require('./integrations/telnyx-sms');
 const { notifyOwner } = require('./integrations/owner-notify');
 const { actionOwnership: fastReplyActionOwnership } = require('./integrations/clients/ownership');
@@ -917,12 +918,14 @@ function spawnAgent(dryRun, extraEnv = {}) {
 // Check-only pass: real sheet writes (reply/bounce detection), no sends.
 // Guards on agentState.running so it never spawns a second concurrent process
 // while a full run is already going.
+// Returns true when the pass was started, false when another pass holds the slot.
 function spawnAgentCheckOnly(extraEnv = {}) {
   if (agentState.running || automationLaunchReserved) {
     console.log('[cron] Agent already running — skipping check-only pass this tick');
-    return;
+    return false;
   }
   startAgentProcess({ DRY_RUN: 'false', CHECK_ONLY: 'true', ...extraEnv }, false);
+  return true;
 }
 
 function isDailyLateReplyWindow(date = new Date()) {
@@ -8748,6 +8751,21 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       .filter(item => (item.clientId === 'scalelab' || !item.clientId) && !isArchivedMailbox(item)),
     gmailFor: inbox => gmailClientForInbox(inbox.id).gmail, log: line => console.warn(line),
   });
+  // No-show prompt: 15 minutes after a booked call starts, one owner SMS asking
+  // whether they showed (read-only Calendar, pinned schedule; no prospect data
+  // in the text). Marking No show stays a person's action.
+  let noShowCalendar = null;
+  const noShowPrompter = createNoShowPrompter({
+    listEvents: async ({ timeMin, timeMax }) => {
+      noShowCalendar = noShowCalendar || calendarClient();
+      const response = await noShowCalendar.events.list({ calendarId: BOOKING_CALENDAR_ID, timeMin, timeMax,
+        singleEvents: true, showDeleted: false, maxResults: 50,
+        sharedExtendedProperty: `goo.createdByAvailId=${BOOKING_APPOINTMENT_SCHEDULE_ID}` });
+      return response.data.items || [];
+    },
+    sendSms: text => sendOwnerSms(text), dashboardUrl: fastReplyConfig().dashboardUrl,
+    log: line => console.warn('[no-show-prompt]', line),
+  });
   let fastReplyInFlight = false;
   cron.schedule('*/2 6-20 * * *', () => {
     if (!fastReplyConfig().enabled || fastReplyInFlight || !inActiveHours()) return;
@@ -8757,11 +8775,20 @@ if (process.env.RAILWAY_ENVIRONMENT) {
         await dispatchDueAlerts({ store: createReplyQueueStore(), sendSms: text => sendOwnerSms(text), notify: notifyOwner,
           log: line => console.warn('[fast-reply]', line) });
       } catch (error) { console.warn('[fast-reply] alert dispatch failed:', error.message); }
+      if (fastReplyConfig().smsEnabled && calendarSyncReadiness().configured) {
+        try {
+          const result = await noShowPrompter();
+          if (result.prompted) console.log(`[no-show-prompt] ${result.prompted} owner prompt(s) sent`);
+        } catch (error) { console.warn('[no-show-prompt] check failed:', error.message); }
+      }
       const probe = await fastReplyProbe();
       if (probe.newInbound > 0) {
         console.log(`[fast-reply] ${probe.newInbound} new inbound message(s); starting check-only pass`);
-        spawnAgentCheckOnly({ FAST_REPLY_TRIGGER: 'true' });
-      }
+        // Only a pass that actually started consumes the new messages; otherwise
+        // the next probe (2 minutes) sees them again and retries.
+        if (spawnAgentCheckOnly({ FAST_REPLY_TRIGGER: 'true' })) probe.commit();
+        else console.log('[fast-reply] pass deferred: another agent pass is running; will retry on the next probe');
+      } else probe.commit();
     })().catch(error => console.warn('[fast-reply] probe failed:', error.message))
       .finally(() => { fastReplyInFlight = false; });
   }, { timezone: 'America/Vancouver' });

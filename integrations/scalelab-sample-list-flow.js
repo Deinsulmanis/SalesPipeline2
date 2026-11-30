@@ -13,6 +13,7 @@ const {
   INTENT, buildSampleList, renderSampleListBody, renderSampleListHtml, summarizePostings, autoSendDecision, sampleListOutcome,
   STATE_NAMES, AUTOSEND_DELAY_MS, MIN_OPEN_ROLES, MIN_IN_STATE,
 } = require('./scalelab-sample-list');
+const { linkOnlySentence } = require('./meeting-times');
 const { MAIN_CITIES, directEmployerCandidates } = require('./scalelab-sample-employer-discovery');
 const { INSURANCE_CAMPAIGN_1, isInsuranceMarked } = require('./insurance-campaign');
 
@@ -154,9 +155,14 @@ async function draftSampleListForAction({ action, inbound, lead, suppressedEmail
   if (list.status !== 'ready') return toReview({ store, ids, action, reason: list.reason, detail: { getleads: list.detail || null }, notify, lead, now });
 
   const { firstName, company } = greetingFor(lead);
-  const body = appendFooter(renderSampleListBody({ firstName, company, market: list.market, employers: list.employers }));
+  // Booking flow: two specific times and the booking link (the link alone when
+  // the calendar cannot be read). Without a configured link the ask stays as it was.
+  const link = String(deps.bookingLink || '').trim();
+  const times = link && deps.meetingTimes ? await deps.meetingTimes({ now, lead }).catch(() => null) : null;
+  const cta = link ? (times?.sentence || linkOnlySentence(link)) : '';
+  const body = appendFooter(renderSampleListBody({ firstName, company, market: list.market, employers: list.employers, cta, link }));
   // text/html carries a simple table; the plain-text table stays as text/plain.
-  const html = renderSampleListHtml(body, list.employers);
+  const html = renderSampleListHtml(body, list.employers, { link });
   const claimId = randomUUID();
   const summary = { count: list.employers.length, scope: list.scope, state: list.state, market: list.market,
     usedStoredFallback: list.usedStoredFallback, agencyStateKnown: Boolean(list.state) };
