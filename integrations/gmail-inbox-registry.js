@@ -84,10 +84,18 @@ const DEFAULT_SECONDARY_INBOXES = Object.freeze([
   // ulmanis@ send as Deins Ulmanis; deniels@ keeps the same sender name as
   // deniels@scalelabai.ca. The observer starts "from now onward", so warm-up
   // mail is never read as prospect replies.
+  // The nine meetscaleawaylabai.com / scalelabaidigital.com /
+  // scalelabaipartners.com inboxes (connected 2026-11-30) follow the same
+  // rules: warming, 25/day and 3 per window, same sender names.
   ...[
     ['scalelabaigroup_deins', 'deins@scalelabaigroup.com', 'Deins Ulmanis'],
     ['scalelabaigroup_deniels', 'deniels@scalelabaigroup.com', ''],
     ['scalelabaigroup_ulmanis', 'ulmanis@scalelabaigroup.com', 'Deins Ulmanis'],
+    ...['meetscaleawaylabai', 'scalelabaidigital', 'scalelabaipartners'].flatMap(domain => [
+      [`${domain}_deins`, `deins@${domain}.com`, 'Deins Ulmanis'],
+      [`${domain}_deniels`, `deniels@${domain}.com`, ''],
+      [`${domain}_ulmanis`, `ulmanis@${domain}.com`, 'Deins Ulmanis'],
+    ]),
   ].map(([id, email, fromName]) => Object.freeze({
     id, email, clientId: 'scalelab', status: 'warming',
     tokenEnv: `GMAIL_${id.toUpperCase()}_TOKEN_JSON`,
