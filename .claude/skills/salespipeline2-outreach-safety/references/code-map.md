@@ -68,6 +68,9 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Quote stripping | `integrations/reply-reconciliation.js` → `stripQuotedReply` (HTML-aware; line and mid-line attribution markers; scrubs our own outbound copy) |
 | MIME helpers | `integrations/gmail-mailbox-observer.js` → `firstPlainText`, `firstHtmlText` |
 | Classification | `integrations/reply-classifier.js`, `canonical-reply.js`, `reply-decision.js` |
+| Explicit opt-out (deterministic, before any model) | `canonical-reply.js` → `explicitOptOutSignal`: a phrase anywhere (`UNSUBSCRIBE_MARKERS`), a misspelled "unsubscribe" (`isUnsubscribeTypo`), or a bare "stop" / "remove" that is the whole message plus a signature (`bareOptOutCommand`). `reply-classifier.js` flattens text, so it reads the bare command from the unflattened copy. An automatic reply is not opted out by wording on the ScaleLab route |
+| Stored-reply opt-out scan (read only) | `integrations/opt-out-scan.js`; `GET /api/ops/opt-out-scan`. A lead it reports is suppressed by a person: `PATCH /api/coldemail/:id/stage` `{ "stage": "Unsubscribed" }` (allowed on an archived lead; not idempotent, one call) |
+| Reply watchdog | `integrations/reply-watchdog.js` → `orphanedHumanReplies`; dispositions (`DISPOSITION`): human or automated response, human review, archived lead, corrected classification, suppressed lead (a `[MANUAL HOLD]` alone is not one). `resolvedWatchdogAlerts` marks an earlier alert resolved once (`watchdog_alert_resolved`). Run by the agent after the reply check and by `/api/crm/health` (`reply.orphaned_human_inbound`) |
 | Replay of stored verdicts | `integrations/inbound-reply-guard.js` → `recordedTerminalReply`; `late-reply.js` |
 | Human overrides | `integrations/reply-overrides.js`; `POST /api/leads/:id/reply-override` (+ `/reverse`) |
 | False opt-out correction | `integrations/false-opt-out-correction.js` → `applyFalseOptOutCorrection`; `POST /api/coldemail/:id/false-opt-out-correction` |

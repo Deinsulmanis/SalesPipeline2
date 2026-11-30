@@ -103,9 +103,18 @@ test('managed, inferred, and ambiguous identities cannot enter the ScaleLab repl
     const candidate = await makePlan(observation('stop'), 'apply', lead);
     assert.deepEqual(candidate, baseline);
   }
-  const noHistory = await planMailboxEvents({ observation: observation('stop'), leads: [sample], activities: [], now: new Date(at),
-    senderInboxId: 'reassigned', senderEmail: 'seller@example.com', scaleLab: scope('apply') });
-  assert.equal(noHistory.suppressions.length, 0);
+  // No verified history in this mailbox: the ScaleLab route is not entered, so
+  // the plan is exactly the baseline plan. (Since 2026-11-29 the baseline rule
+  // itself reads a bare "stop" as an opt-out, so the baseline now suppresses;
+  // what this pins is that the suppression is not a ScaleLab-route one.)
+  const reassigned = scaleLab => planMailboxEvents({ observation: observation('stop'), leads: [sample], activities: [], now: new Date(at),
+    senderInboxId: 'reassigned', senderEmail: 'seller@example.com', scaleLab });
+  const noHistory = await reassigned(scope('apply'));
+  assert.deepEqual(noHistory, await reassigned(null));
+  assert.ok(noHistory.suppressions.every(item => !item.scaleLabLeadId));
+  assert.ok(noHistory.events.every(event => !JSON.parse(event.metadata).scalelabReply));
+  assert.equal((await planMailboxEvents({ observation: observation('Could you stop by next week?'), leads: [sample], activities: [],
+    now: new Date(at), senderInboxId: 'reassigned', senderEmail: 'seller@example.com', scaleLab: scope('apply') })).suppressions.length, 0);
   const wrongTurns = verifiedContext([sent()], { leadId: sample.id, senderInboxId: 'reassigned', threadId: 't1', occurredAt: at });
   assert.deepEqual(wrongTurns, []);
 });

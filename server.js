@@ -232,6 +232,7 @@ const { buildConversationState } = require('./integrations/conversation-state');
 const {
   indexConversationEvidence, selectConversationEvidence, loadHumanReplyTexts,
 } = require('./integrations/conversation-evidence');
+const { scanStoredOptOuts } = require('./integrations/opt-out-scan');
 const {
   classifyCalendarEvent, matchBookingIdentity, bookingLifecycleAction,
   nextSyncState, providerEventKey, runGoogleCalendarSync: orchestrateGoogleCalendarSync,
@@ -2337,6 +2338,7 @@ app.get('/api/crm/health', requireAuth, async (req, res) => {
       leads: activeLeadsOf(dataset), boardLeads: dataset.boardLeads, activities: dataset.activities,
       replyRecords: dataset.replyRecords,
       suppressionReason: lead => sendSuppressionReason(lead, { suppressedEmails }),
+      suppressedEmails,
       sequencesEnabled: process.env.STAGE_SEQUENCES_ENABLED === 'true',
       calendarSyncEnabled: CALENDAR_SYNC_ENABLED,
       bookingCalendarId: BOOKING_CALENDAR_ID,
@@ -7552,6 +7554,26 @@ app.post('/api/ops/agent-v2/kill-switch', requireAuth, async (req, res) => {
   }
 });
 
+// Read-only: every stored inbound reply, of every client and campaign, re-read
+// from the prospect's own words with the explicit opt-out rule
+// (integrations/opt-out-scan.js). Reports each opt-out and whether its address
+// is on the global Suppression list. Writes nothing; fails closed when the
+// Suppression list cannot be read.
+app.get('/api/ops/opt-out-scan', requireAuth, async (req, res) => {
+  try {
+    const [dataset, suppressedEmails] = await Promise.all([
+      withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' })),
+      withAuth(() => readSuppressionStrict()),
+    ]);
+    res.json({ scannedAt: new Date().toISOString(),
+      ...scanStoredOptOuts({ leads: dataset.leads, activities: dataset.activities, suppressedEmails }) });
+  } catch (error) {
+    if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[opt-out scan]', error.message);
+    res.status(503).json({ error: 'Opt-out scan could not read the ledger or the Suppression list', code: 'scan_unavailable' });
+  }
+});
+
 app.get('/api/ops/conversation-state/:leadId', requireAuth, async (req, res) => {
   try {
     const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
@@ -8317,7 +8339,7 @@ app.get('/api/internal/gmail-routing-simulation', async (req, res) => {
       currentVersion:currentLiveCampaignVersion() },{version:'lifetime'});
     const health = buildCrmHealth({ leads:activeLeadsOf(dataset), boardLeads:dataset.boardLeads,
       activities:dataset.activities, replyRecords:dataset.replyRecords,
-      suppressionReason:lead=>sendSuppressionReason(lead,{suppressedEmails}),
+      suppressionReason:lead=>sendSuppressionReason(lead,{suppressedEmails}), suppressedEmails,
       sequencesEnabled:process.env.STAGE_SEQUENCES_ENABLED==='true', calendarSyncEnabled:CALENDAR_SYNC_ENABLED,
       bookingCalendarId:BOOKING_CALENDAR_ID, appointmentScheduleId:BOOKING_APPOINTMENT_SCHEDULE_ID,
       calendarSyncState:null, canonicalReplyBoundary:process.env.CANONICAL_REPLY_BOUNDARY||null, funnel });

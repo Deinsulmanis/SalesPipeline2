@@ -64,7 +64,7 @@ const {
   ROUTE: REPLY_ROUTE, EXECUTION_STATUS: REPLY_EXECUTION_STATUS, EFFECT: REPLY_EFFECT,
   POLICY_SOURCE: REPLY_POLICY_SOURCE,
 } = require('./integrations/reply-decision');
-const { orphanedHumanReplies, watchdogAlertEvent } = require('./integrations/reply-watchdog');
+const { orphanedHumanReplies, watchdogAlertEvent, resolvedWatchdogAlerts, watchdogResolutionEvent } = require('./integrations/reply-watchdog');
 const { classifyReplyText, isUsableReplyIdentity, REPLY_STATE,
   NEEDS_HUMAN_REASON } = require('./integrations/canonical-reply');
 // ONE ownership model, shared with the CRM. The sender asks it rather than
@@ -5716,9 +5716,18 @@ async function runInner() {
       // markers. The earlier ownership snapshot would falsely alert for a reply
       // that this same pass just resolved.
       const replyLedger = await withAuth(() => readColdCallActivities());
-      const orphans = orphanedHumanReplies({ leads: all, activities: replyLedger });
+      // An archived lead, a classification a person corrected and a suppressed
+      // lead (notes tag or Suppression list) are dispositions (reply-watchdog.js).
+      const watch = { leads: all, activities: replyLedger, suppressedEmails: SUPPRESSED_EMAILS };
+      const orphans = orphanedHumanReplies(watch);
       for (const orphan of orphans) {
         if (!orphan.alreadyAlerted) await withAuth(() => recordMailboxActivity(watchdogAlertEvent(orphan)));
+      }
+      // An earlier alert whose reply now has a disposition is marked resolved, once.
+      const resolved = resolvedWatchdogAlerts(watch);
+      if (resolved.length) {
+        await withAuth(() => recordMailboxActivities(resolved.map(item => watchdogResolutionEvent(item))));
+        console.log(`[ReplyWatchdog] ${resolved.length} earlier alert(s) marked resolved`);
       }
       if (orphans.length) console.error(`[ReplyWatchdog] URGENT: ${orphans.length} human reply(s) lack a disposition`);
     } catch (error) {
