@@ -95,6 +95,26 @@ A `[MANUAL HOLD]` alone is not a disposition: a held reply still waits for a per
 An earlier alert whose reply now has a disposition is marked resolved once, with a `watchdog_alert_resolved` ledger
 event that records why.
 
+Result on production: the first pass after the deploy (2026-11-30 04:07 UTC) recorded one resolution for each of the
+20 alerts ever raised. The 7 that were open: 6 `lead_archived`, 1 `classification_corrected`. The other 13 had been
+answered long before: 12 `human_response`, 1 `later_thread_review`. The 04:15 UTC check-only pass printed no watchdog
+alert, and the health check `reply.orphaned_human_inbound` passes.
+
+## Deploy
+
+| Check | Result |
+|---|---|
+| Commit | `9ab7468398649fd8d4415d342ec453ba9c288200` on `fix/send-throughput-20261020` (fast-forward from `40b7852`), service re-pinned to the SHA |
+| When | 2026-11-30 03:47 UTC (Sunday 19:47 PT): outside every send window, no pass running |
+| Railway | `SUCCESS`, commit hash matches |
+| Boot | All crons scheduled, send lock enabled, send-quota migration verified, staffing shadow and agent v2 without authority, no error line |
+| Caps, inbox limits, observers | Unchanged; all 8 active observers healthy |
+| Send lock, reservations | Healthy; no new reservation |
+| Insurance Campaign 1 | Unchanged: paused, 1,001 leads in Import, 0 queued, share 0 |
+| Existing leads | All 3,702 ScaleLab rows identical before the deploy and after the first passes |
+| Ledger since the deploy | Only the 20 resolution events; no lead row written |
+| Check-only pass 04:15 UTC | Exit code 0, all sends skipped |
+
 ## Tests
 
 `test/opt-out-handling.test.js` (20 tests): each rule, including `STOP`, `unsuscribe` and `Stop Sent from my iPhone`
