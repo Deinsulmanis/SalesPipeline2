@@ -113,6 +113,12 @@ Catch-all addresses: 116 (they queue last when sending starts).
 | ScaleLab `Queued` leads by campaign | Campaign 4 636, Campaign 3 219, earlier 1, Insurance Campaign 1 **0** |
 | Leads that existed before the deploy | All 2,399 present, none changed (id, address, stage, email status, step, last emailed, campaign, lead type) |
 | Send-lock reservations | No new row (one old `reconciliation_required` row from 2026-10-16 is unchanged) |
+| First check-only pass after the import (00:45 UTC) | Exit code 0, `Detection complete, skipping all sends`; no insurance line, no error from the new code |
+| Lead cache after the import | Rebuilt cleanly: 6,132 leads before, 7,133 after (+1,001) |
+
+The check-only pass still prints `[ReplyWatchdog] URGENT: 7 human reply(s) lack a disposition`. That line has been
+printing with the same count since before this deploy (seen from 21:15 UTC on `041e6d8`); it is not about insurance
+leads.
 
 Note: between the pre-deploy snapshot (23:46 UTC) and this deploy, another session imported and queued 302 Campaign 4
 "HOLD Company Test" leads (created 23:47 UTC, on `041e6d8`). They are not part of this work; none shares an address
