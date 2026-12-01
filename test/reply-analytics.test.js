@@ -7,17 +7,20 @@ const path = require('node:path');
 const {
   ANALYTICS_CATEGORY,
   analyticsCategoryFor,
+  categoriesFromNotes,
   leadHasReply,
   buildReplyMetrics,
   buildStoredClassificationMap,
   planReplyBackfill,
   applyBackfillPlan,
 } = require('../integrations/reply-analytics');
+const { queueEligibility } = require('../integrations/outreach-queue');
 
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const browser = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const analyticsSource = fs.readFileSync(path.join(root, 'integrations', 'reply-analytics.js'), 'utf8');
+const agentSource = fs.readFileSync(path.join(root, 'outreach-agent.js'), 'utf8');
 
 function lead(id, notes = '', overrides = {}) {
   return { id, stage: 'Replied', emailStatus: 'replied', notes, ...overrides };
@@ -57,6 +60,119 @@ test('existing Replies semantics count unique replying leads and exclude OOO-onl
   assert.equal(leadHasReply(rows[2]), true);
   assert.equal(leadHasReply(rows[3]), false);
   assert.equal(buildReplyMetrics(rows).totalReplies, 2);
+});
+
+// ── Out-of-office markers ────────────────────────────────────────────────────
+// handleOutOfOffice (outreach-agent.js) writes three marker forms and only two
+// of them carry a separator. The label used to be matched whole, so the dated
+// form "[REPLY: OOO until 2026-12-10]" read as an unclassified HUMAN reply
+// while the other two were excluded.
+const OOO_HANDLER_MARKERS = [
+  '[REPLY: OOO until 2026-12-10]',
+  '[REPLY: OOO — retry in 7d]',
+  '[REPLY: OOO — no return date, review]',
+];
+const oooOnlyLead = (id, notes) => lead(id, notes, { stage: 'Contacted', emailStatus: 'emailed', email: `${id}@northfieldmechanical.com` });
+
+test('the out-of-office markers under test are exactly the ones the OOO handler writes', () => {
+  const handler = agentSource.slice(
+    agentSource.indexOf('async function handleOutOfOffice'), agentSource.indexOf('async function handleWrongPerson'));
+  const written = [...handler.matchAll(/[`'](\[REPLY: OOO[^`']*\])[`']/g)]
+    .map(match => match[1].replace('${plan.statedReturnDate}', '2026-12-10'));
+  // A fourth form must be added here, so it is checked by the tests below.
+  assert.deepEqual(written, OOO_HANDLER_MARKERS);
+});
+
+test('no out-of-office marker counts as a human reply, whichever form the handler wrote', () => {
+  for (const notes of OOO_HANDLER_MARKERS) {
+    assert.equal(leadHasReply({ notes, emailStatus: 'emailed' }), false, notes);
+    assert.deepEqual(categoriesFromNotes(notes), [ANALYTICS_CATEGORY.EXCLUDED], notes);
+  }
+  // The other out-of-office spellings in the codebase: the late-reply marker,
+  // a bare tag, and the Smartlead status note.
+  for (const notes of ['[REPLY: OOO — late]', '[REPLY: OOO]', '[REPLY: Out of office]']) {
+    assert.equal(leadHasReply({ notes, emailStatus: 'emailed' }), false, notes);
+  }
+});
+
+test('an out-of-office marker beside a real reply tag still counts as a reply', () => {
+  const realReplies = [
+    '[REPLY: Interested]', '[REPLY: Not Interested]', '[REPLY: Unsubscribed]',
+    '[REPLY: Question — review required]', '[REPLY: Timing — hold for human review]', '[REPLY: Needs human]',
+  ];
+  for (const marker of OOO_HANDLER_MARKERS) {
+    for (const reply of realReplies) {
+      assert.equal(leadHasReply({ notes: `${marker} ${reply}`, emailStatus: 'emailed' }), true, `${marker} ${reply}`);
+      assert.equal(leadHasReply({ notes: `${reply} ${marker}`, emailStatus: 'emailed' }), true, `${reply} ${marker}`);
+    }
+    // The emailStatus fallback is independent of the marker.
+    assert.equal(leadHasReply({ notes: marker, emailStatus: 'replied' }), true, `${marker} with status replied`);
+  }
+});
+
+test('out-of-office-only leads stay out of the reply counts; with a real tag they count once, in its category', () => {
+  const oooOnly = OOO_HANDLER_MARKERS.map((notes, index) => oooOnlyLead(`ooo-${index}`, notes));
+  const none = buildReplyMetrics(oooOnly);
+  assert.equal(none.totalReplies, 0);
+  assert.equal(none.genuineReplies, 0);
+  assert.equal(none.unclassified, 0);
+  assert.equal(none.reconciles, true);
+
+  const mixed = buildReplyMetrics([...oooOnly, oooOnlyLead('real', '[REPLY: OOO until 2026-12-10] [REPLY: Interested]')]);
+  assert.equal(mixed.totalReplies, 1);
+  assert.equal(mixed.positive, 1);
+  assert.equal(mixed.genuineReplies, 1);
+  assert.equal(mixed.reconciles, true);
+
+  // A recorded autoresponder is still reported, as automated and never as genuine.
+  const activitiesByLeadId = new Map([['ooo-0', [{
+    eventId: 'ooo-0:reply', sourceLeadId: 'ooo-0', leadId: 'CE-ooo-0', eventType: 'out_of_office_reply',
+    occurredAt: '2026-12-01T15:00:00.000Z',
+    metadata: JSON.stringify({ canonicalState: 'automated_reply', subtype: 'out_of_office', returnDate: '2026-12-10' }),
+  }]]]);
+  const recorded = buildReplyMetrics(oooOnly, { activitiesByLeadId });
+  assert.equal(recorded.totalReplies, 1);
+  assert.equal(recorded.automatedReply, 1);
+  assert.equal(recorded.genuineReplies, 0);
+  assert.equal(recorded.reconciles, true);
+});
+
+test('only out-of-office labels are excluded: every other reply label keeps its category', () => {
+  const { POSITIVE, NEGATIVE, NEEDS_HUMAN, UNCLASSIFIED } = ANALYTICS_CATEGORY;
+  const expected = [
+    ['[REPLY: Interested]', POSITIVE], ['[REPLY: Meeting requested]', POSITIVE],
+    ['[REPLY: Not Interested]', NEGATIVE], ['[REPLY: Not interested]', NEGATIVE], ['[REPLY: Unsubscribed]', NEGATIVE],
+    ['[REPLY: Question — review required]', NEEDS_HUMAN], ['[REPLY: Question — not answered, gate refused]', NEEDS_HUMAN],
+    ['[REPLY: Wrong Person — needs re-enrichment]', NEEDS_HUMAN], ['[REPLY: Needs human]', NEEDS_HUMAN],
+    ['[REPLY: Timing — hold for human review]', UNCLASSIFIED],
+    ['[REPLY: Timing — recontact 2027-01-15T16:00:00.000Z]', UNCLASSIFIED],
+    ['[REPLY: Already handled]', UNCLASSIFIED],
+    // Labels that only begin with the same letters are not out-of-office labels.
+    ['[REPLY: OOOPS wrong thread]', UNCLASSIFIED], ['[REPLY: Out of stock]', UNCLASSIFIED],
+    ['[REPLY: Outsourced to an agency]', UNCLASSIFIED],
+  ];
+  for (const [notes, category] of expected) {
+    assert.deepEqual(categoriesFromNotes(notes), [category], notes);
+    assert.equal(leadHasReply({ notes, emailStatus: 'emailed' }), true, notes);
+  }
+});
+
+test('the queue refuses an out-of-office lead for the autoresponder, and a real reply as a genuine reply', () => {
+  const queued = notes => ({
+    id: 'Q1', email: 'pat@northfieldmechanical.com', company: 'Northfield Mechanical', contactName: 'Pat',
+    stage: 'Queued', emailStatus: '', emailStep: '', lastEmailedAt: '', notes,
+  });
+  const verdict = notes => { const row = queued(notes); return queueEligibility(row, { leads: [row] }); };
+  // Same verdict for all three forms: still not queueable, and a person decides
+  // when the absence ends. It is no longer reported as a genuine reply.
+  for (const notes of OOO_HANDLER_MARKERS) {
+    const result = verdict(notes);
+    assert.equal(result.ok, false, notes);
+    assert.equal(result.reason, 'a person owns the next move (ooo_return_review)', notes);
+  }
+  for (const marker of OOO_HANDLER_MARKERS) {
+    assert.deepEqual(verdict(`${marker} [REPLY: Interested]`), { ok: false, reason: 'genuine reply exists' }, marker);
+  }
 });
 
 test('historical classified replies use stored classification directly', () => {

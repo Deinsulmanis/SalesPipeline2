@@ -45,8 +45,20 @@ function analyticsCategoryFor(value) {
   return ANALYTICS_CATEGORY.UNCLASSIFIED;
 }
 
+// An out-of-office note label is recognised by its first word, not by matching
+// the whole label. handleOutOfOffice (outreach-agent.js) writes three forms:
+// "OOO — retry in 7d", "OOO — no return date, review" and
+// "OOO until 2026-12-10". The dated form has no separator, so it used to reach
+// the alias list as OOO_UNTIL_2026_12_10, miss it, and count as an
+// unclassified HUMAN reply. canonical-reply's legacy-tag reading already goes
+// by the prefix. A label that only begins with the same letters is not an
+// out-of-office label and is categorised as before.
+const OUT_OF_OFFICE_NOTE_LABEL = /^(?:OOO|OUT[\s_-]+OF[\s_-]+OFFICE)(?![A-Za-z0-9])/i;
+
 function categoryFromNoteLabel(label) {
-  return analyticsCategoryFor(String(label || '').split(/[—|]/)[0].trim());
+  const head = String(label || '').split(/[—|]/)[0].trim();
+  if (OUT_OF_OFFICE_NOTE_LABEL.test(head)) return ANALYTICS_CATEGORY.EXCLUDED;
+  return analyticsCategoryFor(head);
 }
 
 function categoriesFromNotes(notes) {
