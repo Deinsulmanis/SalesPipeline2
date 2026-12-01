@@ -18,7 +18,9 @@
  * OWNER_TIMEZONE is the clock for the times that are about the owner's day,
  * not the prospect's: the quiet hours for reply alerts, the meeting times
  * offered in reply drafts, the time quoted in the no-show text and the hour of
- * the daily digest. It is the business clock until the owner sets it apart.
+ * the daily digest. The owner chose US Pacific for these too (2026-12-01), so
+ * it is the business clock. It stays a separate name so that choice can change
+ * in one line.
  *
  * Pure, no requires: every module may read this.
  */

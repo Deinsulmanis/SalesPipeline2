@@ -46,12 +46,16 @@ test('the business clock is US Pacific, and every module reads the one definitio
   assert.equal(getClient('jole').timezone, 'America/Chicago', "Jole's clock is unchanged");
 });
 
-test('the owner clock is the business clock until the owner sets it apart', () => {
+test('the owner clock is US Pacific too (owner decision 2026-12-01)', () => {
   // Quiet hours, offered meeting times, the no-show text and the digest hour.
   assert.equal(OWNER_TIMEZONE, BUSINESS_TIMEZONE);
   assert.equal(fastReply.TIMEZONE, OWNER_TIMEZONE);
   assert.equal(meetingTimes.OWNER_TZ, OWNER_TIMEZONE);
-  assert.match(read('integrations/no-show-prompt.js'), /const OWNER_TZ = OWNER_TIMEZONE;/);
+  const noShow = read('integrations/no-show-prompt.js');
+  assert.match(noShow, /const OWNER_TZ = OWNER_TIMEZONE;/);
+  // The text names the clock it quotes: 18:00 UTC in December is 10:00 am Pacific.
+  const { noShowPromptText } = require('../integrations/no-show-prompt');
+  assert.match(noShowPromptText({ start: '2026-12-01T18:00:00Z', dashboardUrl: 'https://dash.example' }), /^Booked call at 10:00 am Pacific time: did they show\?/);
 });
 
 test('winter send windows are 15:00 to 19:30 UTC on any timezone data', () => {

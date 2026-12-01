@@ -1,6 +1,6 @@
 # Which clock do the send windows follow?
 
-**Decided 2026-12-01: B, pin to US Pacific.** The change is on branch `claude/awesome-edison-wrlzxf` and is not deployed. Production is unchanged.
+**Decided 2026-12-01: B, pin to US Pacific. The owner-facing times stay on US Pacific too.** This commit carries the change; Railway's live commit says whether it is deployed.
 Until it is live, do not change the Node version, the Railway builder or the base image of the production service.
 
 ## What was done after the decision
@@ -10,8 +10,8 @@ Until it is live, do not change the Node version, the Railway builder or the bas
 - **A test that fails if it moves.** `test/business-clock.test.js` states the winter schedule in UTC (windows 15:00 to 19:30, day rollover 08:00, alerts 14:00 to 05:00, offered times 18:00 and 21:00), fails on a stray zone name in code, and checks that every scheduled job names its clock.
 - **Boot log.** The server prints one `[runtime]` line with the Node, ICU and tz versions and the offset of each clock.
 - **Dashboard.** The business days the page computes in the browser use `America/Los_Angeles`. The time of day of a booked call (`callWhen`) is left on `America/Vancouver`, so it still shows on your own wall clock.
-- **Database view, prepared and not applied.** `supabase/migrations/20261201000000_landing_funnel_daily_business_clock.sql` re-creates `landing_funnel_daily` with the US zone. On the database's current data it changes no row. It needs your go-ahead to run.
-- **Still open: the owner clock.** Four times are about your day, not the prospect's: the alert quiet hours, the meeting times offered in reply drafts, the digest hour, and the call time quoted in the no-show text. They read `OWNER_TIMEZONE`, which is the business clock for now, so they behave as they do today. Setting it to your BC clock is a one-line change. The no-show text says "Vancouver time" while quoting US Pacific time, so in winter it reads an hour early until this is settled.
+- **Database view.** `supabase/migrations/20261201000000_landing_funnel_daily_business_clock.sql` re-creates `landing_funnel_daily` with the US zone (owner approved 2026-12-01). On the database's current data it changes no row.
+- **The owner clock: US Pacific (owner decision 2026-12-01).** Four times are about your day, not the prospect's: the alert quiet hours, the meeting times offered in reply drafts, the digest hour, and the call time quoted in the no-show text. They read `OWNER_TIMEZONE`, which is the business clock, so they behave as they did before. On a BC wall clock that is one hour later each winter: alerts 07:00 to 22:00, offered times 11:00 and 14:00, digest at 19:00. The no-show text now says "Pacific time". Moving them to a BC clock later is a one-line change.
 
 ## The problem
 

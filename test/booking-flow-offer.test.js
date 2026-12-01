@@ -264,7 +264,7 @@ test('N1. one owner prompt 15 minutes after a booked call starts, with no prospe
   ];
   assert.deepEqual(dueNoShowPrompts(events, { now }).map(event => event.id), ['e1']);
   const text = noShowPromptText({ start: Date.parse('2026-12-01T18:00:00Z'), dashboardUrl: 'https://dash.example/' });
-  assert.match(text, /^Booked call at \d{1,2}:00 [ap]m Vancouver time: did they show\? If not, mark No show on the Pipeline card to start the same-day rebook email\. https:\/\/dash\.example\/#pipeline$/);
+  assert.match(text, /^Booked call at \d{1,2}:00 [ap]m Pacific time: did they show\? If not, mark No show on the Pipeline card to start the same-day rebook email\. https:\/\/dash\.example\/#pipeline$/);
   assert.doesNotMatch(text, /@|acme/i);
   const sent = [];
   let list = events;

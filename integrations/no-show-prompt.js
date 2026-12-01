@@ -36,7 +36,7 @@ function noShowPromptText({ start, dashboardUrl }) {
   const time = new Intl.DateTimeFormat('en-US', { timeZone: OWNER_TZ, hour: 'numeric', minute: '2-digit', hour12: true })
     .format(new Date(start)).replace(/\s?([AP])M$/i, (_, ap) => ` ${ap.toLowerCase()}m`);
   const base = String(dashboardUrl || '').replace(/\/+$/, '');
-  return `Booked call at ${time} Vancouver time: did they show? If not, mark No show on the Pipeline card to start the same-day rebook email. ${base}/#pipeline`;
+  return `Booked call at ${time} Pacific time: did they show? If not, mark No show on the Pipeline card to start the same-day rebook email. ${base}/#pipeline`;
 }
 
 /**

@@ -364,7 +364,7 @@ function buildAnalyticsIntegrity(input = {}) {
     },
     days,
     digest: {
-      note: 'Daily digest emailsSent and replies.total are canonical confirmed send events and inbound reply events on the Vancouver day. Integrity does not regenerate DailyDigest (that write is out of scope).',
+      note: 'Daily digest emailsSent and replies.total are canonical confirmed send events and inbound reply events on the US Pacific day. Integrity does not regenerate DailyDigest (that write is out of scope).',
       preview: digestPreview,
     },
   };

@@ -5647,7 +5647,7 @@ async function runInner() {
   }
 
   let todaySent      = countTodaySends(allLeadsForDailyCap);
-  console.log(`[cap] ${todaySent}/${DAILY_SEND_LIMIT} emails sent today (Vancouver time)`);
+  console.log(`[cap] ${todaySent}/${DAILY_SEND_LIMIT} emails sent today (Pacific time)`);
   console.log(JSON.stringify(describeColdDeliveryPolicy(GMAIL_SENDERS)));
   let dailyRemaining = Math.max(0, DAILY_SEND_LIMIT - todaySent);
 
