@@ -29,6 +29,7 @@ const { parseGoogleServiceAccountJson } = require('./integrations/google-service
 const { createOutreachCache } = require('./integrations/outreach-cache');
 const { calendarDay } = require('./integrations/day-key');
 const { BUSINESS_TIMEZONE, OWNER_TIMEZONE, runtimeClockLine } = require('./integrations/business-clock');
+const { upcomingSendTick } = require('./integrations/send-tick-guard');
 const { classifyReply: classifyProviderReply, CLASSIFICATION_TO_STATUS } = require('./integrations/reply-classifier');
 const {
   buildReplyMetrics, buildStoredClassificationMap,
@@ -8945,9 +8946,14 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   // alerts, then a read-only Gmail probe; a new INBOX message starts the
   // normal check-only pass (which classifies only new messages). Off unless
   // SCALELAB_FAST_REPLY_ENABLED=true.
+  // Inboxes that have not been activated yet (warming / ready) only receive
+  // warm-up mail, never a prospect's reply, so the fast probe leaves them to
+  // the :15/:45 check-only passes. Their warm-up traffic would otherwise start
+  // a check-only pass every couple of minutes.
   const fastReplyProbe = createReplyProbe({
     listInboxes: () => observableSenders(configuredSenders())
-      .filter(item => (item.clientId === 'scalelab' || !item.clientId) && !isArchivedMailbox(item)),
+      .filter(item => (item.clientId === 'scalelab' || !item.clientId) && !isArchivedMailbox(item)
+        && !['warming', 'ready'].includes(String(item.status || '').toLowerCase())),
     gmailFor: inbox => gmailClientForInbox(inbox.id).gmail, log: line => console.warn(line),
   });
   // No-show prompt: 15 minutes after a booked call starts, one owner SMS asking
@@ -8981,7 +8987,13 @@ if (process.env.RAILWAY_ENVIRONMENT) {
         } catch (error) { console.warn('[no-show-prompt] check failed:', error.message); }
       }
       const probe = await fastReplyProbe();
-      if (probe.newInbound > 0) {
+      // A pass still running when a send window opens makes the scheduler
+      // skip that window, so none starts in the 5 minutes before one. The
+      // messages stay uncommitted and the next probe after the run retries.
+      const sendTick = probe.newInbound > 0 ? upcomingSendTick(new Date()) : null;
+      if (sendTick) {
+        console.log(`[fast-reply] ${probe.newInbound} new inbound message(s); check-only pass held until after the ${sendTick.label} send run`);
+      } else if (probe.newInbound > 0) {
         console.log(`[fast-reply] ${probe.newInbound} new inbound message(s); starting check-only pass`);
         // Only a pass that actually started consumes the new messages; otherwise
         // the next probe (2 minutes) sees them again and retries.
