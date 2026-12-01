@@ -59,6 +59,24 @@ test('existing Replies semantics count unique replying leads and exclude OOO-onl
   assert.equal(buildReplyMetrics(rows).totalReplies, 2);
 });
 
+test('every out-of-office marker the reply pass writes is an autoresponder, never a reply', () => {
+  // The three forms outreach-agent.js handleOutOfOffice writes. The dated one used to reach the
+  // category parser whole ("OOO_UNTIL_2026_12_10"), go unrecognised, and count as a human reply.
+  for (const notes of ['[REPLY: OOO until 2026-12-10]', '[REPLY: OOO — retry in 7d]', '[REPLY: OOO — no return date, review]',
+    '[REPLY: Out of Office]', '[REPLY: out-of-office until Monday]', '[REPLY: Auto-reply]', '[REPLY: Automated]']) {
+    const row = lead('ooo', notes, { emailStatus: 'emailed' });
+    assert.equal(leadHasReply(row), false, notes);
+    assert.equal(buildReplyMetrics([row]).totalReplies, 0, notes);
+  }
+  // A real reply after the autoresponder still counts, and so does a status that says replied.
+  assert.equal(leadHasReply(lead('back', '[REPLY: OOO until 2026-12-10] [REPLY: Interested]', { emailStatus: 'emailed' })), true);
+  assert.equal(leadHasReply(lead('status', '[REPLY: OOO until 2026-12-10]', { emailStatus: 'replied' })), true);
+  // Only a label that starts with the autoresponder word is set aside.
+  for (const notes of ['[REPLY: Ooops wrong address]', '[REPLY: Wrong Person — needs re-enrichment]', '[REPLY: Not Interested]']) {
+    assert.equal(leadHasReply(lead('human', notes, { emailStatus: 'emailed' })), true, notes);
+  }
+});
+
 test('historical classified replies use stored classification directly', () => {
   const stored = buildStoredClassificationMap({
     drafts: [{ leadId: 'legacy', classification: 'positive', createdAt: '2026-01-01T00:00:00Z' }],

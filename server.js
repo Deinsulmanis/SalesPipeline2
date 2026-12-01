@@ -72,8 +72,18 @@ const {
   mirrorOutreachLeadsInBackground, mirrorOutreachLeadFieldsInBackground, outreachStateMode,
   applyLeadChange, applyLeadChanges, outreachWriteDiagnostics,
   readOutreachCorpus, sheetsFallbackAllowed, outreachWriteAuthority, outreachCorpusReadStats,
-  readCanonicalLead,
+  readCanonicalLead, readCanonicalOutreachRecipient, readCanonicalLeadStates,
 } = require('./integrations/outreach-state');
+// HeyReach (LinkedIn) for ScaleLab. Off unless HEYREACH_ENABLED is exactly "true".
+const heyreachRoutes = require('./integrations/heyreach-routes');
+const { createHeyReachClient, heyreachConfig } = require('./integrations/heyreach-client');
+const { createHeyReachStore } = require('./integrations/heyreach-store');
+const { createLeadActions, retryUnfinishedEvents, dispatchLinkedInAlerts } = require('./integrations/heyreach-webhook');
+// LinkedIn outreach on top of it: the queue, the caps, tracking and the summary.
+const { registerLinkedInOutreachRoutes } = require('./integrations/linkedin-routes');
+const { createLinkedInStore } = require('./integrations/linkedin-outreach-store');
+const { linkedinConfig } = require('./integrations/linkedin-config');
+const linkedinRunner = require('./integrations/linkedin-runner');
 const { applyFalseOptOutCorrection, FALSE_OPT_OUT_TAG } = require('./integrations/false-opt-out-correction');
 const { planOooHoldRelease, planOooResumeSchedule } = require('./integrations/ooo-hold-repair');
 const { oooPauseState } = require('./integrations/ooo-pause');
@@ -275,6 +285,10 @@ app.post('/api/webhooks/smartlead', express.raw({ type: 'application/json', limi
 // before the JSON parser and dashboard auth. Only invoices this pipeline
 // created are acted on; anything else is acknowledged and ignored.
 app.post('/api/webhooks/stripe', express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
+// HeyReach (LinkedIn) events. Public, before the JSON parser and dashboard auth:
+// the shared secret (or a signature over the exact bytes) is the gate. 401
+// without it, 503 unless HEYREACH_ENABLED is exactly "true".
+heyreachRoutes.registerHeyReachWebhookRoute(app, { express, getDeps: () => heyreachDeps() });
 // Where a client lands after saving a card on Stripe's setup page. Public and
 // static: it shows no account data, and the card itself is confirmed by the
 // signed webhook, never by this page.
@@ -2551,7 +2565,16 @@ async function computeDigest(day) {
     answers: { autoSent: autoAnswered, draftsCreated: draftsToday, draftsPending },
     bookingLinksSent: { total: Object.values(bookingByTrigger).reduce((a, b) => a + b, 0), byTrigger: bookingByTrigger },
     sendClasses: canonical.sendClasses,
+    // LinkedIn outreach, today only and only while HeyReach is on. Null otherwise;
+    // a failure here never fails the digest.
+    linkedin: await linkedinDigestBlock(day),
   };
+}
+
+async function linkedinDigestBlock(day) {
+  if (!heyreachConfig().enabled || day !== vanDay()) return null;
+  try { return await linkedinRunner.buildSummary({ deps: linkedinDeps() }); }
+  catch (error) { console.warn('[linkedin] summary unavailable for the digest:', String(error.message || error).slice(0, 160)); return null; }
 }
 
 // A stored digest is final only once its day has ended in Vancouver. A row
@@ -8620,6 +8643,180 @@ app.post('/api/integrations/smartlead/events/:eventId/retry', requireAuth, async
   } catch (error) { res.status(500).json({ error: 'Event retry failed' }); }
 });
 
+// ── HEYREACH (LinkedIn, ScaleLab only) ───────────────────────────────────────
+// integrations/heyreach-*.js hold the logic; this block only lends them this
+// process's canonical lead reader and writer, the activity ledger, the
+// Suppression list, the reply classifier and the owner alert. Nothing here
+// sends email, and every lead write goes through applyLeadChange.
+const heyreachLocks = new KeyedLock();
+let heyreachStoreInstance = null;
+let heyreachClientInstance = null;
+const heyreachClient = () => (heyreachClientInstance = heyreachClientInstance || createHeyReachClient());
+
+// The canonical row, or null when there is no such lead. Canonical state that
+// is not Supabase's, or cannot be read, throws: a LinkedIn event never decides
+// from a mirror, and an outage is never read as "no such lead".
+async function heyreachReadLead(leadId) {
+  if (outreachWriteAuthority() !== 'supabase' || outreachStateMode() !== 'primary') {
+    throw new Error('canonical outreach authority required');
+  }
+  const canonical = await readCanonicalLead(leadId);
+  if (canonical.ok) return canonical.lead;
+  if (canonical.reason === 'lead not found in Supabase') return null;
+  throw new Error(`canonical lead read failed (${canonical.reason})`);
+}
+
+// By address. Two leads sharing one address cannot be told apart: reported as
+// ambiguous, which the event keeps as an orphan.
+async function heyreachReadLeadByEmail(email) {
+  const canonical = await readCanonicalOutreachRecipient(email);
+  if (canonical.ok) return canonical.lead;
+  if (canonical.ambiguous) return { ambiguous: true };
+  throw new Error(`canonical lead read failed (${canonical.reason})`);
+}
+
+async function heyreachWriteLead(leadId, patch, { resumeIntent = false } = {}) {
+  const row = await findCERow(leadId);
+  if (!row) throw new Error('lead row not found in the ColdEmail sheet');
+  await applyLeadChange(leadId, patch, { row, sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID, resumeIntent });
+  invalidateOutreachCache('heyreach-linkedin');
+}
+
+// Strict on both sides: an unreadable Suppression tab throws (the event is
+// retried), and the new row is read back before the step counts as done.
+async function heyreachAddSuppression(email, reason, company, source) {
+  const address = normalizeEmail(email);
+  if (!address) return;
+  const known = await loadSuppressionEmails();
+  if (known.has(address)) return;
+  await addSuppression(address, reason, company, source, known);
+  if (!(await loadSuppressionEmails()).has(address)) throw new Error('suppression commitment not verified');
+}
+
+// First attempt: one append. A retry may follow an append whose result was
+// lost, so it goes through the id check in column A and cannot land twice.
+async function heyreachAppendActivity(event, { checkExisting = false } = {}) {
+  if (!checkExisting) return appendColdCallActivities([event]);
+  await ensureIntegrationSheet(COLD_CALL_ACTIVITY_SHEET, COLD_CALL_ACTIVITY_HEADER);
+  const written = await appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: COLD_CALL_ACTIVITY_SHEET,
+    values: COLD_CALL_ACTIVITY_HEADER.map(field => String(event[field] ?? '')) });
+  if (written.appended) { invalidateOutreachCache('heyreach-linkedin'); mirrorEventsInBackground([event]); }
+}
+
+function heyreachDeps() {
+  heyreachStoreInstance = heyreachStoreInstance || createHeyReachStore();
+  return {
+    store: heyreachStoreInstance, locks: heyreachLocks, env: process.env, now: () => new Date(),
+    log: line => console.warn('[heyreach]', line),
+    getLeadById: heyreachReadLead, getLeadByEmail: heyreachReadLeadByEmail,
+    ...createLeadActions({ readLead: heyreachReadLead, writeLead: heyreachWriteLead }),
+    addSuppression: heyreachAddSuppression, appendTimeline: heyreachAppendActivity,
+    classify: ({ text, lead }) => classifyProviderReply({ provider: 'heyreach',
+      lead: { id: lead.id || '', company: lead.company || '', email: lead.email || '' },
+      campaign: { name: 'LinkedIn (HeyReach)' }, subject: '', plainTextReply: text }),
+    sendSms: text => sendOwnerSms(text), notify: notifyOwner,
+    // The lead's LinkedIn outreach row follows the event. Before the tables
+    // exist (migration not applied) there is nothing to track.
+    trackOutreach: async args => {
+      try { return await linkedinRunner.trackEvent({ store: linkedinStore(), ...args }); }
+      catch (error) { if (/returned 404/.test(String(error.message))) return 'not_installed'; throw error; }
+    },
+  };
+}
+
+// What a list load and the daily push are checked against: one canonical corpus
+// read, the Suppression list read strictly, and each lead's own activity (send
+// history for the email cadence, stage sequences). Any of them unreadable
+// refuses the plan; nothing falls back to a mirror.
+async function linkedinCorpusInputs() {
+  const corpus = await readOutreachCorpus();
+  if (!corpus.ok) throw Object.assign(new Error(`outreach corpus unreadable: ${corpus.reason}`), { code: 'corpus_unavailable' });
+  const suppressedEmails = await loadSuppressionEmails();
+  const activitiesByLead = new Map();
+  for (const row of await readIntegrationRows(COLD_CALL_ACTIVITY_SHEET, COLD_CALL_ACTIVITY_HEADER)) {
+    const key = activityLeadKey(row);
+    if (!key) continue;
+    if (!activitiesByLead.has(key)) activitiesByLead.set(key, []);
+    activitiesByLead.get(key).push(row);
+  }
+  return { leads: corpus.leads, suppressedEmails, activitiesByLead };
+}
+
+let linkedinStoreInstance = null;
+const linkedinStore = () => (linkedinStoreInstance = linkedinStoreInstance || createLinkedInStore());
+
+function linkedinDeps() {
+  return {
+    store: linkedinStore(), leadMapStore: heyreachDeps().store, getClient: heyreachClient,
+    env: process.env, now: () => new Date(), log: line => console.log('[linkedin]', line),
+    readCorpus: linkedinCorpusInputs,
+    // Narrow canonical rows for leads already in LinkedIn outreach; refused unless Supabase is the authority.
+    readLeadStates: async ids => {
+      const result = await readCanonicalLeadStates(ids);
+      if (!result.ok) throw new Error(`lead state unreadable (${result.reason})`);
+      return result.byId;
+    },
+    readSuppressedStrict: loadSuppressionEmails,
+    // The owner alert for a lead HeyReach could not stop: the same SMS and push as reply alerts.
+    sendSms: text => sendOwnerSms(text), notify: notifyOwner,
+  };
+}
+
+// Hold and opt-out state for the leads shown with a reply: one canonical row
+// each, for the most recent forty. A lead that cannot be read is left out, and
+// the page shows its hold as unknown.
+async function heyreachLeadStates(leadIds) {
+  if (!leadIds.length) return { leads: new Map(), suppressedEmails: new Set() };
+  const [rows, suppressedEmails] = await Promise.all([
+    Promise.all(leadIds.slice(0, 40).map(id => heyreachReadLead(id).catch(() => null))), loadSuppressedEmails()]);
+  return { leads: new Map(rows.filter(Boolean).map(row => [row.id, row])), suppressedEmails };
+}
+
+heyreachRoutes.registerHeyReachDashboardRoutes(app, requireAuth, {
+  getDeps: () => heyreachDeps(), getClient: heyreachClient, readLeadStates: heyreachLeadStates,
+});
+registerLinkedInOutreachRoutes(app, requireAuth, { getDeps: () => linkedinDeps() });
+
+// Events that did not finish (an outage, a restart) and alerts held for quiet
+// hours. Does nothing while the integration is off.
+let heyreachMaintenanceRunning = false;
+async function runHeyReachMaintenance() {
+  if (!heyreachConfig().enabled || heyreachMaintenanceRunning) return;
+  heyreachMaintenanceRunning = true;
+  try {
+    const deps = heyreachDeps();
+    await retryUnfinishedEvents(deps);
+    await dispatchLinkedInAlerts({ store: deps.store, sendSms: deps.sendSms, notify: deps.notify, now: deps.now(), env: deps.env, log: deps.log });
+  } catch (error) {
+    console.warn('[heyreach] maintenance failed:', String(error.message || error).slice(0, 200));
+  } finally {
+    heyreachMaintenanceRunning = false;
+  }
+}
+
+// Email-side stops, the 14-day rule and InMail flags. Does nothing while HeyReach is off.
+let linkedinSweepRunning = false;
+async function runLinkedInSweep() {
+  if (!heyreachConfig().enabled || linkedinSweepRunning) return;
+  linkedinSweepRunning = true;
+  try { await linkedinRunner.runSweep({ deps: linkedinDeps(), apply: true }); }
+  catch (error) { console.warn('[linkedin] sweep failed:', String(error.message || error).slice(0, 200)); }
+  finally { linkedinSweepRunning = false; }
+}
+
+// The weekday push of the day's quota. Two switches must both be on:
+// HEYREACH_ENABLED and LINKEDIN_AUTO_PUSH_ENABLED. The caps are enforced inside.
+async function runLinkedInAutoPush() {
+  if (!heyreachConfig().enabled || !linkedinConfig().autoPushEnabled) return;
+  try {
+    await runLinkedInSweep();          // take stopped leads out before adding new ones
+    const result = await linkedinRunner.runDailyPush({ deps: linkedinDeps(), apply: true, unattended: true });
+    console.log(`[linkedin] auto push ${result.date}: pushed=${result.pushed} waiting=${result.summary.waiting} quotaBlock=${result.quota.block || 'none'}`);
+  } catch (error) {
+    console.warn('[linkedin] auto push did not run:', String(error.message || error).slice(0, 200));
+  }
+}
+
 // ── AGENT ROUTES ─────────────────────────────────────────────────────────────
 
 app.post('/api/agent/run', requireAuth, async (req, res) => {
@@ -8795,6 +8992,27 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       .finally(() => { fastReplyInFlight = false; });
   }, { timezone: OWNER_TIMEZONE });
   console.log('[cron] Fast reply probe every 2 minutes 06:00-21:00 Pacific (feature-gated)');
+  // HeyReach (LinkedIn): retry unfinished webhook events and deliver owner
+  // alerts that waited out quiet hours. A no-op unless HEYREACH_ENABLED=true.
+  cron.schedule('3-58/5 * * * *', () => { runHeyReachMaintenance(); }, { timezone: BUSINESS_TIMEZONE });
+  {
+    // Boot status only: switches and whether each secret is set. Never values.
+    const hr = heyreachConfig();
+    console.log(`[heyreach] init enabled=${hr.enabled} apiKey=${hr.apiKeyConfigured ? 'set' : 'unset'}`
+      + ` webhookSecret=${hr.webhookSecretConfigured ? 'set' : 'unset'} requestsPerMinute=${hr.requestsPerMinute}`);
+  }
+  // LinkedIn outreach: the sweep twice an hour 06:00-20:59 Pacific, and the
+  // weekday push at 06:35 Pacific (before the email windows). Both are no-ops
+  // unless HEYREACH_ENABLED=true; the push also needs LINKEDIN_AUTO_PUSH_ENABLED=true.
+  cron.schedule('7,37 6-20 * * *', () => { runLinkedInSweep(); }, { timezone: BUSINESS_TIMEZONE });
+  cron.schedule('35 6 * * 1-5', () => { runLinkedInAutoPush(); }, { timezone: BUSINESS_TIMEZONE });
+  {
+    const li = linkedinConfig();
+    console.log(`[linkedin] init autoPush=${li.autoPushEnabled} notes=${li.notesEnabled} weeklyCap=${li.weeklyCap} dailyCap=${li.dailyCap}`
+      + ` dailyCapWeek1=${li.dailyCapWeek1} inmailMonthlyCredits=${li.inmailMonthlyCredits}`
+      + ` campaignSideBySide=${li.campaignIds.side_by_side ? 'set' : 'unset'} campaignReEngage=${li.campaignIds.re_engage ? 'set' : 'unset'}`
+      + `${li.errors.length ? ` configErrors=${li.errors.length}` : ''}`);
+  }
   {
     // Boot status only: flags and which SMS settings are missing. Never values.
     const fr = fastReplyConfig();
