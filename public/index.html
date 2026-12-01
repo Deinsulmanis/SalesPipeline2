@@ -2068,6 +2068,7 @@
   body.workspace-ready>header{flex-wrap:nowrap;gap:12px}body.workspace-ready>header .workspace-heading{flex:1 1 auto;min-width:0}body.workspace-ready>header .workspace-heading h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.workspace-ready>header .header-right{flex:0 0 auto;flex-wrap:nowrap}
   body.workspace-ready>header .logo{display:none}.workspace-heading{min-width:0}.workspace-heading h1{font-size:18px;line-height:1.2;margin:0;color:var(--text);letter-spacing:-.02em}.workspace-heading p{font-size:11px;color:var(--text-muted);margin:3px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sidebar-toggle{display:none;width:44px;height:44px;border:0;background:transparent;color:var(--text);border-radius:8px;cursor:pointer}
+  .linkedin-link{color:var(--primary);font-size:12px;text-decoration:underline;align-self:center}#linkedin-status{margin:0 0 14px}#ws-linkedin .replies-actions{align-items:center}
   .replies-layout{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:16px}.replies-list{display:flex;flex-direction:column;gap:6px}.replies-row{display:flex;flex-direction:column;gap:2px;text-align:left;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface,transparent);color:var(--text);cursor:pointer}.replies-row.active{border-color:var(--primary)}.replies-who{font-weight:650;font-size:13px}.replies-meta{font-size:11px;color:var(--text-muted)}.replies-detail h3{margin:0 0 4px;font-size:16px}.replies-detail p{margin:0 0 12px;font-size:12px;color:var(--text-muted)}.replies-thread{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}.replies-msg{border:1px solid var(--border);border-radius:10px;padding:8px 10px}.replies-msg.inbound{border-color:var(--primary)}.replies-msg header{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-muted)}.replies-msg pre{white-space:pre-wrap;font:inherit;font-size:13px;margin:6px 0 0}#replies-draft{width:100%;font:inherit;font-size:13px;padding:10px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text)}.replies-draft-label{font-size:12px;font-weight:650;display:block;margin-bottom:4px}.replies-warn{color:var(--danger,#c0392b);font-size:12px}.replies-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}@media(max-width:700px){.replies-layout{grid-template-columns:1fr}}
   #workspace-stage{grid-column:2;grid-row:2;position:relative;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border-hover) transparent}.crm-workspace{display:none;min-height:100%;padding:22px 24px 40px}.crm-workspace.active{display:block}.workspace-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 16px}.workspace-intro h2{font-size:20px;letter-spacing:-.025em;margin:0;color:var(--text)}.workspace-intro p{font-size:12px;color:var(--text-muted);margin:4px 0 0;max-width:720px}.workspace-eyebrow{font-size:10px;letter-spacing:.11em;text-transform:uppercase;color:var(--primary);font-weight:750}
   body.workspace-ready .motion-nav{display:none!important}body.workspace-ready .stats-bar,body.workspace-ready .filter-bar,body.workspace-ready .main,body.workspace-ready #ce-section{margin-left:0;margin-right:0}
@@ -2251,6 +2252,7 @@
     <button class="crm-nav-btn" data-workspace="outreach" onclick="setWorkspace('outreach')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="m3 11 18-8-7 18-3-7-8-3Z"/><path d="m11 14 4-4"/></svg><span>Outreach</span></button>
     <button class="crm-nav-btn" data-workspace="archive" onclick="setWorkspace('archive')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg><span>Archive</span></button>
     <button class="crm-nav-btn" data-workspace="campaigns" onclick="setWorkspace('campaigns')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 19V9m6 10V5m6 14v-7m4 7V3"/></svg><span>Campaigns</span></button>
+    <button class="crm-nav-btn" data-workspace="linkedin" onclick="setWorkspace('linkedin')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10v7M8 7v.01M12 17v-4a2 2 0 0 1 4 0v4M12 10v7"/></svg><span>LinkedIn</span></button>
     <button class="crm-nav-btn" data-workspace="analytics" onclick="setWorkspace('analytics')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-7"/></svg><span>Analytics</span></button>
     <button class="crm-nav-btn" data-workspace="sequences" onclick="setWorkspace('sequences')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M5 6h14M5 12h10M5 18h6"/><path d="m17 15 3 3-3 3"/></svg><span>Sequences</span></button>
     <div class="crm-nav-group">System</div>
@@ -7986,6 +7988,7 @@ const WORKSPACES = Object.freeze({
   inbox:     ['Inbox', 'Conversations by lead, the latest reply first, and what each needs next'],
   replies:   ['Replies', 'Prospect replies waiting for an answer: thread, intent and an editable draft'],
   campaigns: ['Campaigns', 'Measured campaign versions and outbound context'],
+  linkedin:  ['LinkedIn', 'LinkedIn outreach through HeyReach: connection events, replies and reply tasks'],
   analytics: ['Analytics', 'Funnel performance, engagement, and sending activity'],
   sequences: ['Sequences', 'Stage follow-up enrollment and delivery state'],
   bookings:  ['Bookings', 'Every meeting, upcoming and past; bill the tech fee and send onboarding documents after the call'],
@@ -8039,6 +8042,13 @@ function installWorkspaceShell() {
   repliesWs.insertAdjacentHTML('beforeend', `<div class="replies-layout"><div id="replies-list" class="workspace-empty"><strong>Loading replies…</strong>Reading the reply queue.</div>
     <div id="replies-detail" class="replies-detail" aria-live="polite"></div></div>`);
   const campaigns = make('campaigns', workspaceIntro('Attribution', 'Campaigns', 'Measured campaign versions remain separate from legacy activity with unknown attribution.'));
+  const linkedinWs = make('linkedin', workspaceIntro('LinkedIn channel', 'LinkedIn', 'Connection requests, acceptances and replies from HeyReach, per campaign and per lead. A reply puts the lead on hold; answer it in HeyReach or LinkedIn.'));
+  linkedinWs.insertAdjacentHTML('beforeend', `<p class="client-note" id="linkedin-status" aria-live="polite"></p>
+    <div class="archive-kpis" id="linkedin-kpis" aria-live="polite"></div>
+    <section class="client-section"><h3>Replies</h3><div id="linkedin-replies" class="workspace-empty"><strong>Loading LinkedIn activity…</strong>Reading HeyReach events.</div></section>
+    <section class="client-section"><h3>Campaigns</h3><div class="client-table-wrap" id="linkedin-campaigns"></div></section>
+    <section class="client-section"><h3>Leads</h3><div class="client-table-wrap" id="linkedin-leads"></div></section>
+    <section class="client-section"><h3>Events with no matching lead</h3><div class="client-table-wrap" id="linkedin-orphans"></div></section>`);
   const analytics = make('analytics', workspaceIntro('Performance', 'Analytics', 'Campaign funnel, replies, engagement signals, and daily sending activity.'));
   analytics.insertAdjacentHTML('beforeend', '<div id="jole-report-launcher" class="jole-report-tools"><button type="button" onclick="showJoleDailyReport()">Open Jole Daily Report</button></div><div id="jole-report-view" aria-live="polite"></div>');
   const sequences = make('sequences', workspaceIntro('Automation', 'Sequences', 'Explicit stage-sequence enrollment, current step, and next scheduled action.'));
@@ -8231,6 +8241,113 @@ async function ensureOutreachReadModel() {
   }
 }
 
+// ── LinkedIn (HeyReach) ─────────────────────────────────────────────────────
+// Reads /api/linkedin/overview. Nothing here sends a message or releases a
+// hold: a reply is answered in HeyReach or LinkedIn, and "Mark handled" only
+// closes the task.
+const LINKEDIN_EVENT_LABEL = { connection_request_sent: 'Connection request sent', connection_request_accepted: 'Connection accepted',
+  message_reply_received: 'Reply', inmail_reply_received: 'InMail reply' };
+let linkedinData = null;
+
+function linkedinProfileLink(url) {
+  return /^https:\/\/www\.linkedin\.com\/in\/[^\s"'<>]+$/.test(String(url || ''))
+    ? `<a class="linkedin-link" href="${escAttr(url)}" target="_blank" rel="noopener noreferrer">LinkedIn profile</a>` : '';
+}
+function linkedinWhen(value) {
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? '' : at.toLocaleString();
+}
+
+async function loadLinkedInWorkspace() {
+  const replies = document.getElementById('linkedin-replies');
+  try {
+    const response = await fetch('/api/linkedin/overview');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'LinkedIn activity unavailable');
+    linkedinData = data;
+  } catch (error) {
+    replies.className = 'workspace-empty';
+    replies.innerHTML = `<strong>LinkedIn activity unavailable.</strong>${esc(error.message)}`;
+    return;
+  }
+  renderLinkedInWorkspace();
+}
+
+function renderLinkedInWorkspace() {
+  const data = linkedinData;
+  if (!data) return;
+  const status = data.status || {};
+  const attention = data.attention || {};
+  document.getElementById('linkedin-status').textContent = [
+    status.enabled ? 'HeyReach integration is on.' : 'HeyReach integration is off (HEYREACH_ENABLED is not "true"): webhooks are refused and nothing is pushed.',
+    status.apiKeyConfigured ? '' : 'API key not set.',
+    status.webhookSecretConfigured ? '' : 'Webhook secret not set: every webhook delivery is refused.',
+    attention.total ? `${attention.total} event(s) not finished yet${attention.exhausted ? `, ${attention.exhausted} need a manual retry` : ''}.` : '',
+    `Showing the last ${data.days} days.`,
+  ].filter(Boolean).join(' ');
+  const totals = data.totals || {};
+  document.getElementById('linkedin-kpis').innerHTML = [
+    ['Pushed to HeyReach', totals.pushed], ['Connection requests sent', totals.sent], ['Accepted', totals.accepted],
+    ['Replied', totals.replied], ['Open reply tasks', data.openTasks],
+  ].map(([label, value]) => `<div class="archive-kpi"><small>${esc(label)}</small><strong>${esc(value ?? 0)}</strong></div>`).join('');
+
+  const replies = document.getElementById('linkedin-replies');
+  const rows = data.replies || [];
+  replies.className = rows.length ? 'replies-thread' : 'workspace-empty';
+  replies.innerHTML = rows.length ? rows.map(row => {
+    const hold = row.optedOut ? 'Opted out: suppressed' : row.onHold === true ? 'On hold' : row.onHold === false ? 'Hold released' : 'Hold state unknown';
+    const task = row.taskStatus === 'open'
+      ? `<button type="button" class="btn-cancel" onclick="markLinkedInTaskDone('${escAttr(row.key)}')">Mark handled</button>`
+      : row.taskStatus === 'done' ? `<span class="replies-meta">Handled${row.taskDoneAt ? ` ${esc(linkedinWhen(row.taskDoneAt))}` : ''}</span>`
+        : `<span class="replies-meta">Processing: ${esc(row.processing || 'pending')}</span>`;
+    return `<article class="replies-msg inbound"><header><b>${esc(row.name || 'Prospect')}${row.company ? ` · ${esc(row.company)}` : ''}</b>
+        <span>${esc(LINKEDIN_EVENT_LABEL[row.type] || row.type)} · ${esc(linkedinWhen(row.at))}</span></header>
+      <pre>${esc(row.text || '(no text in this message)')}</pre>
+      <div class="replies-actions"><span class="replies-meta">${esc(row.campaign)}${row.classification ? ` · read as ${esc(row.classification)}` : ''} · ${esc(hold)}</span>
+        <button type="button" class="btn-cancel" onclick="openLinkedInLead('${escAttr(row.leadId)}')">Open lead</button>
+        ${linkedinProfileLink(row.profileUrl)} ${task}</div></article>`;
+  }).join('') : '<strong>No LinkedIn replies yet.</strong>A reply from a known lead appears here, creates a task and puts the lead on hold.';
+
+  const campaigns = data.campaigns || [];
+  document.getElementById('linkedin-campaigns').innerHTML = campaigns.length
+    ? `<table class="client-table"><thead><tr><th>HeyReach campaign</th><th>Pushed</th><th>Sent</th><th>Accepted</th><th>Replied</th><th>Last event</th></tr></thead><tbody>${
+      campaigns.map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.pushed)}</td><td>${esc(row.sent)}</td><td>${esc(row.accepted)}</td><td>${esc(row.replied)}</td><td>${esc(linkedinWhen(row.lastEventAt))}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">No campaign activity yet.</p>';
+
+  const leadsRows = data.leads || [];
+  document.getElementById('linkedin-leads').innerHTML = leadsRows.length
+    ? `<table class="client-table"><thead><tr><th>Lead</th><th>Campaign</th><th>Events</th><th>Last event</th><th></th></tr></thead><tbody>${
+      leadsRows.map(lead => `<tr><td><button type="button" class="inbox-filter" onclick="openLinkedInLead('${escAttr(lead.leadId)}')">${esc(lead.name || lead.company || lead.leadId)}</button>${lead.company && lead.name ? `<br><small>${esc(lead.company)}</small>` : ''}</td>
+        <td>${esc((lead.campaigns || []).join(', '))}</td>
+        <td>${(lead.events || []).map(event => `${esc(LINKEDIN_EVENT_LABEL[event.type] || event.type)} <small>${esc(linkedinWhen(event.at))}</small>${event.text ? `<br><small>${esc(event.text.slice(0, 240))}</small>` : ''}`).join('<br>')}</td>
+        <td>${esc(linkedinWhen(lead.lastEventAt))}</td><td>${linkedinProfileLink(lead.profileUrl)}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">No events for known leads yet.</p>';
+
+  const orphans = data.orphans || [];
+  document.getElementById('linkedin-orphans').innerHTML = orphans.length
+    ? `<table class="client-table"><thead><tr><th>Person</th><th>Event</th><th>Campaign</th><th>When</th><th>Why unmatched</th><th></th></tr></thead><tbody>${
+      orphans.map(row => `<tr><td>${esc(row.name || 'Unknown')}${row.company ? `<br><small>${esc(row.company)}</small>` : ''}</td>
+        <td>${esc(LINKEDIN_EVENT_LABEL[row.type] || row.type)}${row.text ? `<br><small>${esc(row.text.slice(0, 240))}</small>` : ''}</td>
+        <td>${esc(row.campaign)}</td><td>${esc(linkedinWhen(row.at))}</td><td>${esc(String(row.reason || '').replace(/_/g, ' '))}</td><td>${linkedinProfileLink(row.profileUrl)}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">None. An event whose LinkedIn URL and email match no ScaleLab lead is kept here and changes nothing.</p>';
+}
+
+async function openLinkedInLead(id) {
+  if (!id) return;
+  await ensureOutreachReadModel();
+  openCeDetail(id);
+}
+
+async function markLinkedInTaskDone(key) {
+  try {
+    const response = await fetch(`/api/linkedin/tasks/${encodeURIComponent(key)}/done`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'could not update the task');
+    showToast('Task marked handled. The lead stays on hold until you release it.', 'success');
+    await loadLinkedInWorkspace();
+  } catch (error) { showToast(error.message, 'error'); }
+}
+
 // ── Replies (fast reply mode) ───────────────────────────────────────────────
 // Reads /api/scalelab/replies. Send is refused (here and on the server) while
 // any [FILL: ...] remains; nothing is sent without the button.
@@ -8328,6 +8445,7 @@ async function loadWorkspace(name) {
   if (['outreach','campaigns','analytics','inbox'].includes(name)) await ensureOutreachReadModel();
   if (name === 'inbox') return loadInboxWorkspace();
   if (name === 'replies') return loadRepliesWorkspace();
+  if (name === 'linkedin') return loadLinkedInWorkspace();
   if (name === 'campaigns') { document.getElementById('ce-campaigns-panel').style.display = 'block'; return renderCampaignsPanel(); }
   if (name === 'analytics') {
     document.getElementById('ce-opens-panel').style.display = 'block';

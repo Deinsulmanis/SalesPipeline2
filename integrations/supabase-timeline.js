@@ -42,6 +42,8 @@ const CONTENT_BEARING_TYPES = Object.freeze(new Set([
   'unsubscribe_reply', 'needs_human_reply', 'positive_reply', 'negative_reply',
   'question_reply', 'late_reply', 'wrong_person_reply', 'out_of_office_reply',
   'human_response_sent',
+  // LinkedIn replies (HeyReach) carry the prospect's message in `content`.
+  'linkedin_message_reply', 'linkedin_inmail_reply',
 ]));
 
 /**

@@ -91,6 +91,21 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Launch gate | `server.js` → `observeCalendarBeforeAutomation`, `launchAutomationAfterCalendar` (`[Calendar safety] … blocked` in logs) |
 | Booking → promotion | `server.js` `applyCalendarPlanItem`; `integrations/promotion-policy.js` (`promotionSuppressionReason` blocks automatic promotion of suppressed leads) |
 
+## LinkedIn channel (HeyReach, ScaleLab only)
+
+Off unless `HEYREACH_ENABLED` is exactly `true`. Never sends email. Details: `docs/heyreach-linkedin.md`.
+
+| Concern | Where |
+|---|---|
+| Public webhook (`POST /api/webhooks/heyreach`; shared secret or signature, 401 without it, 503 while off) | `integrations/heyreach-routes.js`, `heyreach-events.js` → `verifyWebhookAuth` |
+| One row per event, compare-and-set claims, orphans | `integrations/heyreach-store.js` (tables `heyreach_events`, `heyreach_leads`), `heyreach-events.js` → `eventKey` |
+| Reply path: hold first (read back), classify own words, opt-out tag + Suppression list, timeline, task, alert | `integrations/heyreach-webhook.js` → `runSteps`, `createLeadActions` (`holdLead`, `markOptOut`), `dispatchLinkedInAlerts` |
+| Prospect's own words only | `heyreach-events.js` → `ownReplyText` (only `is_reply` messages after our last one) |
+| Lead reads and writes | `server.js` block "HEYREACH": `readCanonicalLead` / `readCanonicalOutreachRecipient` (refused unless Supabase is canonical), `applyLeadChange`; strict Suppression read and read-back |
+| List push (dry run by default; apply needs the dry run's digest) | `integrations/heyreach-push.js`, `scripts/heyreach-push-linkedin-list.js`, `POST /api/linkedin/heyreach/push` |
+| API client (kill switch, rate limit, retries) | `integrations/heyreach-client.js` |
+| Timeline types (`linkedin_*`, source LinkedIn; not email reply types) | `integrations/activity-timeline.js` |
+
 ## Managed clients
 
 | Concern | Where |
@@ -110,7 +125,8 @@ slot synchronously). `/api/agent/status` shows `running`.
 `/api/agent/status`, `/api/send-lock/health`, `/api/send-lock/reservations`,
 `/api/integrations/gmail-inboxes`, `/api/landing/collector-health`,
 `/api/landing/funnel` (`status.trackingEnabled`), `/api/leads`,
-`/api/integrations/google-calendar/dry-run`, `/api/crm/health`.
+`/api/integrations/google-calendar/dry-run`, `/api/crm/health`,
+`/api/linkedin/heyreach/status`, `/api/linkedin/overview`.
 
 ## Logs worth grepping (Railway)
 
