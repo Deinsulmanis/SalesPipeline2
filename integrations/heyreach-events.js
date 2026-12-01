@@ -27,9 +27,13 @@ const EVENT_TYPES = Object.freeze({
   connection_request_accepted: 'linkedin_connection_request_accepted',
   message_reply_received: 'linkedin_message_reply',
   inmail_reply_received: 'linkedin_inmail_reply',
+  // Tracking only (linkedin_outreach status): our own message or InMail went out.
+  message_sent: 'linkedin_message_sent',
+  inmail_sent: 'linkedin_inmail_sent',
 });
 const SUPPORTED_EVENTS = Object.freeze(Object.keys(EVENT_TYPES));
 const REPLY_EVENTS = Object.freeze(['message_reply_received', 'inmail_reply_received']);
+const SENT_EVENTS = Object.freeze(['message_sent', 'inmail_sent']);
 const TIMELINE_EVENT_TYPES = Object.freeze(Object.values(EVENT_TYPES));
 const REPLY_TASK_EVENT = 'linkedin_reply_task';
 
@@ -171,6 +175,7 @@ function normalizeWebhookEvent(payload, { receivedAt = new Date() } = {}) {
   // What the event itself says about when it happened. Empty when it says
   // nothing: the receive time is used for display only, never for the key.
   const statedAt = reply.at || isoOrEmpty(body.timestamp);
+  // (For a sent event the event's own timestamp is its time; our text is never read.)
   return {
     supported: true, type, isReply,
     activityType: EVENT_TYPES[type],
@@ -197,9 +202,13 @@ function normalizeWebhookEvent(payload, { receivedAt = new Date() } = {}) {
 function eventKey(event) {
   const who = event.lead.profileKey || (event.lead.heyreachId && `member:${event.lead.heyreachId}`)
     || event.lead.emails[0] || `anon:${event.correlationId}`;
+  // A campaign can message one lead several times, so a sent message is
+  // identified by its time as well.
   const parts = event.isReply
     ? ['reply', event.type, event.conversationId || who, who, event.statedAt, hex(event.replyText)]
-    : ['connection', event.type, event.campaign.id, who, event.sender.id];
+    : SENT_EVENTS.includes(event.type)
+      ? ['sent', event.type, event.campaign.id, who, event.sender.id, event.statedAt]
+      : ['connection', event.type, event.campaign.id, who, event.sender.id];
   return hex(JSON.stringify([PROVIDER, ...parts]));
 }
 
@@ -226,6 +235,8 @@ function timelineActivity({ key, event, lead, matchedBy, classification = '', he
     connection_request_accepted: 'LinkedIn connection request accepted',
     message_reply_received: 'LinkedIn reply received',
     inmail_reply_received: 'LinkedIn InMail reply received',
+    message_sent: 'LinkedIn message sent',
+    inmail_sent: 'LinkedIn InMail sent',
   }[event.type];
   return {
     eventId: `heyreach:${key.slice(0, 40)}`, leadId: `CE-${lead.id}`, sourceLeadId: lead.id,
@@ -255,7 +266,7 @@ function alertIntent(classification) {
 
 module.exports = {
   CHANNEL, PROVIDER, CLIENT_ID, MIN_SECRET_LENGTH, MAX_REPLY_CHARS,
-  EVENT_TYPES, SUPPORTED_EVENTS, REPLY_EVENTS, TIMELINE_EVENT_TYPES, REPLY_TASK_EVENT,
+  EVENT_TYPES, SUPPORTED_EVENTS, REPLY_EVENTS, SENT_EVENTS, TIMELINE_EVENT_TYPES, REPLY_TASK_EVENT,
   CLASSIFICATION_LABEL, OPT_OUT_CLASSIFICATIONS,
   verifyWebhookAuth, normalizeEventType, profileKey, profileUrlFromKey, ownReplyText,
   normalizeWebhookEvent, eventKey, timelineActivity, replyTaskActivity, alertIntent, normalizeEmail,

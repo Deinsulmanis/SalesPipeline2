@@ -220,7 +220,24 @@ function createHeyReachClient({
     return totals;
   }
 
-  return { checkApiKey, listCampaigns, findCampaignByName, addLeadsToCampaign };
+  /**
+   * Stop a lead's progression in a campaign (POST /campaign/StopLeadInCampaign:
+   * campaignId, leadUrl, leadMemberId). HeyReach's member id is the `lead.id`
+   * of a webhook event; it is sent when known. This does not withdraw a
+   * connection request already sent: HeyReach has no call for that.
+   */
+  async function stopLeadInCampaign({ campaignId, leadUrl, leadMemberId = '' }) {
+    const id = Number(campaignId);
+    if (!Number.isInteger(id) || id <= 0) throw new HeyReachError('a numeric HeyReach campaign id is required', { code: 'VALIDATION_ERROR' });
+    if (!/^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\/[^/?#\s]+\/?$/i.test(String(leadUrl || ''))) {
+      throw new HeyReachError('a LinkedIn profile URL is required to stop a lead', { code: 'VALIDATION_ERROR' });
+    }
+    await request('POST', '/campaign/StopLeadInCampaign', { campaignId: id, leadUrl: String(leadUrl),
+      ...(leadMemberId ? { leadMemberId: String(leadMemberId) } : {}) });
+    return { stopped: true };
+  }
+
+  return { checkApiKey, listCampaigns, findCampaignByName, addLeadsToCampaign, stopLeadInCampaign };
 }
 
 module.exports = { HeyReachError, heyreachConfig, createHeyReachClient, providerMessage,

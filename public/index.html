@@ -6660,6 +6660,9 @@ function renderDigest(d) {
     digestTile('replies', d.replies?.total ?? 0, { sub: replySub || '—' }),
     digestTile('auto-answered', d.answers?.autoSent ?? 0, { sub: `${d.answers?.draftsCreated ?? 0} drafted instead` }),
     digestTile('booking links sent', d.bookingLinksSent?.total ?? 0, { color: 'var(--primary)', sub: bookingSub || '—' }),
+    // LinkedIn outreach: present only while HeyReach is on.
+    ...(d.linkedin ? [digestTile('LinkedIn requests sent', d.linkedin.requests?.sentToday ?? 0, {
+      sub: `7 days ${d.linkedin.requests?.sentLast7 ?? 0} · pushed ${d.linkedin.requests?.pushedLast7 ?? 0}/${d.linkedin.requests?.weeklyCap ?? 0} · accepted ${d.linkedin.acceptance?.rate ?? '—'}% · replies ${d.linkedin.replies?.total ?? 0} · InMail credits ${d.linkedin.inmail?.remaining ?? 0} · candidates ${(d.linkedin.inmail?.candidates || []).length}` })] : []),
   ].join('');
 }
 
@@ -8045,6 +8048,9 @@ function installWorkspaceShell() {
   const linkedinWs = make('linkedin', workspaceIntro('LinkedIn channel', 'LinkedIn', 'Connection requests, acceptances and replies from HeyReach, per campaign and per lead. A reply puts the lead on hold; answer it in HeyReach or LinkedIn.'));
   linkedinWs.insertAdjacentHTML('beforeend', `<p class="client-note" id="linkedin-status" aria-live="polite"></p>
     <div class="archive-kpis" id="linkedin-kpis" aria-live="polite"></div>
+    <section class="client-section"><h3>Caps and results</h3><div id="linkedin-outreach"><p class="client-note">Loading the outreach summary…</p></div></section>
+    <section class="client-section" id="linkedin-manual-stops-section" hidden><h3>Stop in HeyReach by hand</h3><div class="client-table-wrap" id="linkedin-manual-stops"></div></section>
+    <section class="client-section"><h3>InMail candidates</h3><div class="client-table-wrap" id="linkedin-inmail"></div></section>
     <section class="client-section"><h3>Replies</h3><div id="linkedin-replies" class="workspace-empty"><strong>Loading LinkedIn activity…</strong>Reading HeyReach events.</div></section>
     <section class="client-section"><h3>Campaigns</h3><div class="client-table-wrap" id="linkedin-campaigns"></div></section>
     <section class="client-section"><h3>Leads</h3><div class="client-table-wrap" id="linkedin-leads"></div></section>
@@ -8271,6 +8277,78 @@ async function loadLinkedInWorkspace() {
     return;
   }
   renderLinkedInWorkspace();
+  loadLinkedInOutreach();
+}
+
+// Caps, results by arm and note variant, and today's InMail candidates
+// (/api/linkedin/summary). "Mark InMail sent" records an InMail you sent
+// yourself; nothing here sends one.
+async function loadLinkedInOutreach() {
+  const host = document.getElementById('linkedin-outreach');
+  const inmail = document.getElementById('linkedin-inmail');
+  let data;
+  try {
+    const response = await fetch('/api/linkedin/summary');
+    data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'summary unavailable');
+  } catch (error) {
+    host.innerHTML = `<p class="client-note">${esc(error.message)}</p>`;
+    inmail.innerHTML = '';
+    return;
+  }
+  const r = data.requests || {};
+  const pct = value => (value === null || value === undefined ? '—' : `${esc(value)}%`);
+  const groupTable = (label, groups) => (groups || []).length
+    ? `<table class="client-table"><thead><tr><th>${esc(label)}</th><th>Pushed</th><th>Sent</th><th>Accepted</th><th>Acceptance</th><th>Replied</th><th>Reply rate</th></tr></thead><tbody>${
+      groups.map(g => `<tr><td>${esc(String(g.key).replace(/_/g, ' '))}</td><td>${esc(g.pushed)}</td><td>${esc(g.sent)}</td><td>${esc(g.accepted)}</td><td>${pct(g.acceptanceRate)}</td><td>${esc(g.replied)}</td><td>${pct(g.replyRate)}</td></tr>`).join('')}</tbody></table>`
+    : `<p class="client-note">No results by ${esc(label.toLowerCase())} yet.</p>`;
+  const config = data.config || {};
+  host.innerHTML = `<p class="client-note">${esc([
+    `Pushed today ${r.pushedToday}/${r.dailyCap}${r.week1 ? ' (week 1 cap)' : ''}, last 7 days ${r.pushedLast7}/${r.weeklyCap}.`,
+    `Requests sent today ${r.sentToday}, last 7 days ${r.sentLast7}.`,
+    r.block ? `No push today: ${r.block}.` : `${r.remainingToday} more may be pushed today.`,
+    `Acceptance ${data.acceptance.accepted}/${data.acceptance.sent}${data.acceptance.rate === null ? '' : ` (${data.acceptance.rate}%)`}; replies ${data.replies.total}.`,
+    `InMail credits ${data.inmail.remaining} of ${data.inmail.monthly} left this month (used ${data.inmail.used}, refunded ${data.inmail.refunded}).`,
+    `Queue: ${data.queue.queued} queued, ${data.queue.suppressed} suppressed${data.queue.stopsOwed ? `, ${data.queue.stopsOwed} HeyReach stop(s) still owed${data.queue.manualStops ? ` (${data.queue.manualStops} to do by hand)` : ''}` : ''}.`,
+    `Automatic weekday push ${config.autoPush ? 'on' : 'off'}; notes ${config.notes ? (config.notePlaceholder ? 'on but the copy is still placeholder, so nothing with a note is pushed' : 'on') : 'off'}.`,
+    (config.errors || []).length ? `Configuration problem: ${config.errors.join('; ')}.` : '',
+  ].filter(Boolean).join(' '))}</p>
+    <div class="client-table-wrap">${groupTable('Arm', data.byArm)}</div>
+    <div class="client-table-wrap" style="margin-top:12px">${groupTable('Note variant', data.byNoteVariant)}</div>`;
+  const manualStops = data.manualStops || [];
+  document.getElementById('linkedin-manual-stops-section').hidden = !manualStops.length;
+  document.getElementById('linkedin-manual-stops').innerHTML = manualStops.length
+    ? `<p class="client-note">HeyReach could not remove these leads from their campaign. They are suppressed here; stop each one in HeyReach, then mark it.</p>
+      <table class="client-table"><thead><tr><th>Name</th><th>Company</th><th>Why</th><th>Campaign</th><th>Owner alerted</th><th></th><th></th></tr></thead><tbody>${
+      manualStops.map(m => `<tr><td>${esc(m.name || 'Unknown')}</td><td>${esc(m.company)}</td><td>${esc(String(m.reason).replace(/_/g, ' '))}</td><td>${esc(m.campaignId)}</td><td>${m.alertedAt ? 'Yes' : 'Not yet'}</td>
+        <td>${linkedinProfileLink(m.linkedinUrl)}</td><td><button type="button" class="btn-cancel" onclick="markLinkedInStopped('${escAttr(m.leadId)}')">Mark stopped</button></td></tr>`).join('')}</tbody></table>`
+    : '';
+  const candidates = data.inmail.candidates || [];
+  inmail.innerHTML = candidates.length
+    ? `<table class="client-table"><thead><tr><th>Name</th><th>Company</th><th>Title</th><th>Score</th><th>Emails so far</th><th></th><th></th></tr></thead><tbody>${
+      candidates.map(c => `<tr><td>${esc(c.name || 'Unknown')}</td><td>${esc(c.company)}</td><td>${esc(c.title)}</td><td>${esc(c.score)}</td><td>${esc(c.emails)}</td>
+        <td>${linkedinProfileLink(c.linkedinUrl)}</td><td><button type="button" class="btn-cancel" onclick="markLinkedInInmailSent('${escAttr(c.leadId)}')">Mark InMail sent</button></td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">None today. A lead is recommended when its request has gone 7 days without acceptance, its score is in the top quarter, email shows no reply, and credits remain. Nothing is sent from here.</p>';
+}
+
+async function markLinkedInStopped(leadId) {
+  try {
+    const response = await fetch(`/api/linkedin/outreach/${encodeURIComponent(leadId)}/stopped`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'could not record the stop');
+    showToast('Recorded: stopped in HeyReach.', 'success');
+    await loadLinkedInOutreach();
+  } catch (error) { showToast(error.message, 'error'); }
+}
+
+async function markLinkedInInmailSent(leadId) {
+  try {
+    const response = await fetch(`/api/linkedin/outreach/${encodeURIComponent(leadId)}/inmail-sent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'could not record the InMail');
+    showToast(data.already ? 'That InMail was already recorded.' : 'InMail recorded: one credit used.', 'success');
+    await loadLinkedInOutreach();
+  } catch (error) { showToast(error.message, 'error'); }
 }
 
 function renderLinkedInWorkspace() {

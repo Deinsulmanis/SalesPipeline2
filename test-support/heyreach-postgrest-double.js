@@ -1,8 +1,9 @@
 'use strict';
 /**
  * A PostgREST stand-in for public.heyreach_events and public.heyreach_leads
- * (supabase/migrations/20261201120000_heyreach_linkedin.sql), used through the
- * store's own fetch calls.
+ * (supabase/migrations/20261201120000_heyreach_linkedin.sql) and for
+ * public.linkedin_outreach and public.linkedin_ledger
+ * (20261201130000_linkedin_outreach.sql), used through the stores' own fetch calls.
  *
  * It follows PostgREST's rules for the requests the store makes and answers
  * 400 for anything else, so a filter the store gets wrong fails a test instead
@@ -25,7 +26,8 @@
 const SECRET = 'sb_secret_TESTONLY_not_a_real_key';
 const URL_BASE = 'http://127.0.0.1:54321';
 
-const EVENT_TYPES = ['connection_request_sent', 'connection_request_accepted', 'message_reply_received', 'inmail_reply_received'];
+const EVENT_TYPES = ['connection_request_sent', 'connection_request_accepted', 'message_reply_received', 'inmail_reply_received',
+  'message_sent', 'inmail_sent'];
 const TABLES = {
   heyreach_events: {
     key: 'event_key',
@@ -69,6 +71,46 @@ const TABLES = {
     },
   },
 };
+const OUTREACH_STATUSES = ['queued', 'pushed', 'request_sent', 'accepted', 'messaged', 'replied', 'inmail_recommended', 'inmail_sent',
+  'inmail_replied', 'not_accepted', 'suppressed', 'withdrawn'];
+TABLES.linkedin_outreach = {
+  key: 'lead_id',
+  columns: { lead_id: 'text', client_id: 'text', linkedin_url: 'text', profile_key: 'text', arm: 'text', score: 'num', title: 'text',
+    heyreach_campaign_id: 'text', heyreach_member_id: 'text', status: 'text', note_variant: 'text', note_text: 'text', pushed_at: 'ts',
+    request_sent_at: 'ts', accepted_at: 'ts', message_sent_at: 'ts', inmail_recommended_at: 'ts', inmail_sent_at: 'ts',
+    inmail_refunded_at: 'ts', replied_at: 'ts', not_accepted_at: 'ts', suppressed_at: 'ts', suppressed_reason: 'text',
+    heyreach_stopped_at: 'ts', heyreach_stop_attempts: 'int', heyreach_stop_error: 'text', manual_stop_alert_at: 'ts', source_batch: 'text', created_at: 'ts', updated_at: 'ts' },
+  defaults: now => ({ client_id: 'scalelab', score: 0, title: '', heyreach_campaign_id: '', heyreach_member_id: '', status: 'queued',
+    note_variant: '', note_text: '', pushed_at: null, request_sent_at: null, accepted_at: null, message_sent_at: null,
+    inmail_recommended_at: null, inmail_sent_at: null, inmail_refunded_at: null, replied_at: null, not_accepted_at: null,
+    suppressed_at: null, suppressed_reason: null, heyreach_stopped_at: null, heyreach_stop_attempts: 0, heyreach_stop_error: null, manual_stop_alert_at: null,
+    source_batch: '', created_at: now, updated_at: now }),
+  check(row) {
+    if (!row.lead_id) return 'lead_id not null';
+    if (row.client_id !== 'scalelab') return 'linkedin_outreach_client_id_check';
+    if (!/^https:\/\/www\.linkedin\.com\/in\/[^/\s]+$/.test(String(row.linkedin_url))) return 'linkedin_outreach_linkedin_url_check';
+    if (!/^linkedin\.com\/in\/[^/\s]+$/.test(String(row.profile_key))) return 'linkedin_outreach_profile_key_check';
+    if (!['side_by_side', 're_engage'].includes(row.arm)) return 'linkedin_outreach_arm_check';
+    if (!OUTREACH_STATUSES.includes(row.status)) return 'linkedin_outreach_status_check';
+    if (String(row.note_text || '').length > 300) return 'linkedin_outreach_note_text_check';
+    if (row.heyreach_stop_attempts < 0) return 'linkedin_outreach_heyreach_stop_attempts_check';
+    return null;
+  },
+  unique: ['profile_key'],
+};
+TABLES.linkedin_ledger = {
+  key: 'day',
+  columns: { day: 'date', client_id: 'text', requests_pushed: 'int', requests_sent: 'int', inmail_credits_used: 'int',
+    inmail_credits_refunded: 'int', updated_at: 'ts' },
+  defaults: now => ({ client_id: 'scalelab', requests_pushed: 0, requests_sent: 0, inmail_credits_used: 0, inmail_credits_refunded: 0, updated_at: now }),
+  check(row) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(row.day))) return 'day is not a date';
+    for (const counter of ['requests_pushed', 'requests_sent', 'inmail_credits_used', 'inmail_credits_refunded']) {
+      if (!(Number.isInteger(row[counter]) && row[counter] >= 0)) return `linkedin_ledger_${counter}_check`;
+    }
+    return null;
+  },
+};
 const RESERVED = new Set(['select', 'order', 'limit', 'offset', 'on_conflict', 'or']);
 
 class BadRequest extends Error {}
@@ -78,9 +120,12 @@ function cast(type, literal, column) {
   if (type === 'ts') { const ms = Date.parse(literal); if (!Number.isFinite(ms)) throw new BadRequest(`invalid timestamp for ${column}`); return ms; }
   if (type === 'bool') { if (!['true', 'false'].includes(literal)) throw new BadRequest(`invalid boolean for ${column}`); return literal === 'true'; }
   if (type === 'json') throw new BadRequest(`${column} cannot be filtered`);
+  if (type === 'num') { if (!/^-?\d+(\.\d+)?$/.test(literal)) throw new BadRequest(`invalid number for ${column}`); return Number(literal); }
+  if (type === 'date') { if (!/^\d{4}-\d{2}-\d{2}$/.test(literal)) throw new BadRequest(`invalid date for ${column}`); return literal; }
   return literal;
 }
-const cell = (type, value) => (value === null || value === undefined ? null : type === 'ts' ? Date.parse(value) : value);
+const cell = (type, value) => (value === null || value === undefined ? null
+  : type === 'ts' ? Date.parse(value) : type === 'num' ? Number(value) : type === 'date' ? String(value).slice(0, 10) : value);
 
 function parseCondition(table, column, expression) {
   const type = table.columns[column];
@@ -120,7 +165,7 @@ function parseOr(table, expression) {
 }
 
 function createHeyReachPostgrestDouble() {
-  const rows = { heyreach_events: new Map(), heyreach_leads: new Map() };
+  const rows = { heyreach_events: new Map(), heyreach_leads: new Map(), linkedin_outreach: new Map(), linkedin_ledger: new Map() };
   const requests = [];
   const respond = (status, body) => ({ ok: status >= 200 && status < 300, status,
     json: async () => { if (body === undefined) throw new SyntaxError('Unexpected end of JSON input'); return body; },
@@ -198,6 +243,11 @@ function createHeyReachPostgrestDouble() {
           const next = existing ? { ...existing, ...object } : { ...table.defaults(now), ...object };
           const violated = table.check(next);
           if (violated) throw new BadRequest(`violates check constraint ${violated}`);
+          for (const column of table.unique || []) {
+            if ([...store.values()].some(other => other[table.key] !== next[table.key] && other[column] === next[column])) {
+              return respond(409, { message: `duplicate key value violates unique constraint on ${column}` });
+            }
+          }
           store.set(next[table.key], next);
           written.push(next);
         }

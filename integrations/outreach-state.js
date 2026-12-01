@@ -491,6 +491,37 @@ async function readCanonicalOutreachRecipient(email, { env = process.env } = {})
   return getOutreachLeadByEmail(email, { env });
 }
 
+// What a channel beside email needs to know about leads it already works: who
+// they are and whether email has stopped for them. Never the sealed profile
+// (campaign_notes), which is most of a row's bytes.
+const LEAD_STATE_COLUMNS = Object.freeze(['lead_id', 'company', 'contact_name', 'email', 'stage', 'email_status',
+  'last_emailed_at', 'email_step', 'notes', 'campaign', 'client_id']);
+const LEAD_STATE_CHUNK = 100;
+
+/**
+ * Canonical state of a known set of leads, by id: a Map of id -> lead (the
+ * columns above only). The same opt-in rule as readCanonicalOutreachRecipient:
+ * refused unless Supabase is the authority, so it can never decide from a
+ * mirror. One narrow request per hundred ids; a failed request fails the read.
+ * An id with no row is simply absent from the map.
+ */
+async function readCanonicalLeadStates(ids, { env = process.env } = {}) {
+  if (outreachStateMode(env) !== 'primary' || outreachWriteAuthority(env) !== 'supabase') {
+    return { ok: false, byId: new Map(), reason: 'canonical outreach authority required' };
+  }
+  const list = [...new Set((ids || []).map(id => String(id || '').trim()).filter(Boolean))];
+  const byId = new Map();
+  for (let offset = 0; offset < list.length; offset += LEAD_STATE_CHUNK) {
+    const chunk = list.slice(offset, offset + LEAD_STATE_CHUNK);
+    const result = await selectLeads(
+      `select=${LEAD_STATE_COLUMNS.join(',')}&lead_id=in.(${chunk.map(quote).join(',')})&limit=${chunk.length}`,
+      { env, timeoutMs: 15000 });
+    if (!result.ok) return { ok: false, byId: new Map(), reason: result.reason };
+    for (const lead of result.leads) byId.set(lead.id, lead);
+  }
+  return { ok: true, byId, reason: 'ok' };
+}
+
 /** One request for many leads, so a directory page is never N queries. */
 async function batchGetOutreachLeads(ids, options = {}) {
   const list = [...new Set((ids || []).map(id => String(id || '').trim()).filter(Boolean))];
@@ -1509,6 +1540,7 @@ module.exports = {
   mirrorOutreachLeadsInBackground, mirrorOutreachLeadFieldsInBackground,
   snapshotMirrorAllowed, mirrorCycleSnapshotInBackground,
   getOutreachLeadById, getOutreachLeadByEmail, readCanonicalOutreachRecipient, batchGetOutreachLeads,
+  readCanonicalLeadStates, LEAD_STATE_COLUMNS,
   listOutreachLeads, countOutreachLeads, compareOutreachLead,
   applyLeadChange, applyLeadChanges, columnLetterFor,
   applyCanonicalChange, conflictRefusal, readCanonicalLead, MAX_CAS_ATTEMPTS,

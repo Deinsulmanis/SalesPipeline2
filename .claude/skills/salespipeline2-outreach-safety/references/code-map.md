@@ -102,7 +102,12 @@ Off unless `HEYREACH_ENABLED` is exactly `true`. Never sends email. Details: `do
 | Reply path: hold first (read back), classify own words, opt-out tag + Suppression list, timeline, task, alert | `integrations/heyreach-webhook.js` → `runSteps`, `createLeadActions` (`holdLead`, `markOptOut`), `dispatchLinkedInAlerts` |
 | Prospect's own words only | `heyreach-events.js` → `ownReplyText` (only `is_reply` messages after our last one) |
 | Lead reads and writes | `server.js` block "HEYREACH": `readCanonicalLead` / `readCanonicalOutreachRecipient` (refused unless Supabase is canonical), `applyLeadChange`; strict Suppression read and read-back |
-| List push (dry run by default; apply needs the dry run's digest) | `integrations/heyreach-push.js`, `scripts/heyreach-push-linkedin-list.js`, `POST /api/linkedin/heyreach/push` |
+| Outreach queue and ledger (compare-and-set claims; quota spent before a lead is sent) | `integrations/linkedin-outreach-store.js` (tables `linkedin_outreach`, `linkedin_ledger`) |
+| Caps (weekly, daily, week 1, weekdays, `SEND_BLACKOUT_DAYS`; a bad value blocks every push) | `integrations/linkedin-config.js` → `pushQuota` |
+| Who is pushed and when; email-side stop reasons; InMail rule | `integrations/linkedin-outreach.js` → `emailStop`, `pushVerdict`, `nextEmailDay`, `planDailyPush`, `inmailPlan` |
+| Load, capped daily push (dry run by default; apply needs the dry run's digest), sweep | `integrations/linkedin-runner.js`, `integrations/linkedin-routes.js`, `scripts/heyreach-push-linkedin-list.js` |
+| Email to LinkedIn: suppress, stop in HeyReach, owner SMS when the stop cannot be done | `linkedin-runner.js` → `runSweep`, `alertManualStops`; lead state from `readCanonicalLeadStates` (`outreach-state.js`, refused unless Supabase is canonical) |
+| LinkedIn to email: tracking runs after the hold, never before | `heyreach-webhook.js` → `runSteps` (`track` is the last step) |
 | API client (kill switch, rate limit, retries) | `integrations/heyreach-client.js` |
 | Timeline types (`linkedin_*`, source LinkedIn; not email reply types) | `integrations/activity-timeline.js` |
 
@@ -126,7 +131,7 @@ Off unless `HEYREACH_ENABLED` is exactly `true`. Never sends email. Details: `do
 `/api/integrations/gmail-inboxes`, `/api/landing/collector-health`,
 `/api/landing/funnel` (`status.trackingEnabled`), `/api/leads`,
 `/api/integrations/google-calendar/dry-run`, `/api/crm/health`,
-`/api/linkedin/heyreach/status`, `/api/linkedin/overview`.
+`/api/linkedin/heyreach/status`, `/api/linkedin/overview`, `/api/linkedin/summary`.
 
 ## Logs worth grepping (Railway)
 

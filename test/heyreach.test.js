@@ -19,7 +19,8 @@ const {
   receiveHeyReachEvent, processStoredEvent, retryUnfinishedEvents, dispatchLinkedInAlerts, createLeadActions,
   holdPlan, heldUntilCleared, OPT_OUT_TAG,
 } = require('../integrations/heyreach-webhook');
-const { parseCsv, rowsFromCsv, planPush, planDigest, toHeyReachLead, executePush, SKIP } = require('../integrations/heyreach-push');
+const { parseCsv, rowsFromCsv } = require('../integrations/linkedin-list');
+const { heyreachLead } = require('../integrations/linkedin-outreach');
 const { registerHeyReachWebhookRoute, registerHeyReachDashboardRoutes, buildOverview } = require('../integrations/heyreach-routes');
 const { KeyedLock } = require('../integrations/smartlead-safety');
 const { createHeyReachStore, MAX_AUTO_ATTEMPTS } = require('../integrations/heyreach-store');
@@ -261,8 +262,8 @@ test('client: requests are held to the per-minute limit', async () => {
 test('client: leads are added by LinkedIn URL in requests of at most 100, never resuming a campaign', async () => {
   const api = fakeApi(call => jsonResponse(200, { addedLeadsCount: call.body.accountLeadPairs.length - 1, updatedLeadsCount: 1, failedLeadsCount: 0 }));
   const client = createHeyReachClient({ env: ON, fetchImpl: api.fetchImpl });
-  const leads = Array.from({ length: 230 }, (_, i) => toHeyReachLead({ profileUrl: `https://www.linkedin.com/in/person-${i}`,
-    firstName: 'A', lastName: 'B', company: 'Acme', email: `p${i}@acme.example` }));
+  const leads = Array.from({ length: 230 }, (_, i) => heyreachLead({ profileUrl: `https://www.linkedin.com/in/person-${i}`,
+    firstName: 'A', lastName: 'B', company: 'Acme', email: `p${i}@acme.example`, noteVariant: 'no_note', noteText: '' }, 'linkedin_note'));
   const totals = await client.addLeadsToCampaign('48213', leads);
   assert.deepEqual(totals, { added: 227, updated: 3, failed: 0, requests: 3 });
   assert.deepEqual(api.calls.map(call => call.body.accountLeadPairs.length), [100, 100, 30]);
@@ -316,8 +317,9 @@ test('webhook auth: with no secret configured every delivery is refused', () => 
 
 // ── events ──────────────────────────────────────────────────────────────────
 
-test('events: only the four requested event types are handled, in any spelling', () => {
-  assert.deepEqual([...SUPPORTED_EVENTS].sort(), ['connection_request_accepted', 'connection_request_sent', 'inmail_reply_received', 'message_reply_received']);
+test('events: the four requested event types, plus Message Sent and InMail Sent for tracking, in any spelling', () => {
+  assert.deepEqual([...SUPPORTED_EVENTS].sort(), ['connection_request_accepted', 'connection_request_sent', 'inmail_reply_received',
+    'inmail_sent', 'message_reply_received', 'message_sent']);
   for (const spelling of ['CONNECTION_REQUEST_SENT', 'Connection Request Sent', 'connection-request-sent', 'connection_request_sent']) {
     assert.equal(normalizeEventType(spelling), 'connection_request_sent');
   }
@@ -327,7 +329,7 @@ test('events: only the four requested event types are handled, in any spelling',
     assert.equal(event.supported, true);
     assert.equal(event.activityType, activity);
   }
-  for (const other of ['message_sent', 'every_message_reply_received', 'campaign_completed', 'voice_note_received', '', undefined]) {
+  for (const other of ['every_message_reply_received', 'campaign_completed', 'voice_note_received', 'follow_sent', '', undefined]) {
     assert.equal(normalizeWebhookEvent(payload(other)).supported, false);
   }
   assert.equal(normalizeWebhookEvent(null).supported, false);
@@ -772,7 +774,7 @@ test('store: an event is inserted once, and every state change is a compare-and-
 
   // The database's own constraints refuse a bad write; the store reports it rather than hiding it.
   await assert.rejects(() => store.transition(key, { status: 'processing' }, { alert_attempts: 3 }), /HeyReach storage returned 400/);
-  await assert.rejects(() => store.insertEvent({ ...storedEvent('b'), event_type: 'message_sent' }), /HeyReach storage returned 400/);
+  await assert.rejects(() => store.insertEvent({ ...storedEvent('b'), event_type: 'follow_sent' }), /HeyReach storage returned 400/);
   await assert.rejects(() => store.transition(key, { no_such_column: 'x' }, { status: 'failed' }), /HeyReach storage returned 400/, 'the double is strict about filters');
   const denied = createHeyReachStore({ env: { ...db.env, SUPABASE_SECRET_KEY: 'wrong' }, fetchImpl: db.fetchImpl });
   await assert.rejects(() => denied.getEvent(key), error => /returned 401/.test(error.message) && !error.message.includes('wrong'));
@@ -957,7 +959,7 @@ test('timeline: LinkedIn events read as LinkedIn activity and never count as ema
 
 // ── list push ───────────────────────────────────────────────────────────────
 
-test('push: the CSV parser handles quotes, embedded commas and newlines, CRLF and a BOM', () => {
+test('list: the CSV parser handles quotes, embedded commas and newlines, CRLF and a BOM', () => {
   const csv = '﻿linkedin_url,First Name,Last Name,Company,Email\r\n'
     + 'https://www.linkedin.com/in/anna-lee,Anna,Lee,"Acme, Staffing ""West""",Anna@Acme-Staffing.example\r\n'
     + '\r\n'
@@ -966,114 +968,15 @@ test('push: the CSV parser handles quotes, embedded commas and newlines, CRLF an
   const rows = rowsFromCsv(csv);
   assert.equal(rows.length, 2);
   assert.deepEqual(rows[0], { line: 2, linkedinUrl: 'https://www.linkedin.com/in/anna-lee', firstName: 'Anna', lastName: 'Lee',
-    company: 'Acme, Staffing "West"', email: 'anna@acme-staffing.example', leadId: '' });
+    company: 'Acme, Staffing "West"', email: 'anna@acme-staffing.example', leadId: '', arm: '', score: '', title: '' });
   assert.equal(rows[1].lastName, 'O\'Neil\nJr');
   // Other header spellings, and a single name column.
-  const alt = rowsFromCsv('Person Linkedin Url,Name,Company Name,Work Email,lead_id\nhttps://www.linkedin.com/in/c,Carla De Soto,Gamma,c@gamma.example,L9\n');
-  assert.deepEqual(alt[0], { line: 2, linkedinUrl: 'https://www.linkedin.com/in/c', firstName: 'Carla', lastName: 'De Soto', company: 'Gamma', email: 'c@gamma.example', leadId: 'L9' });
+  const alt = rowsFromCsv('Person Linkedin Url,Name,Company Name,Work Email,lead_id,Arm,Score,Job Title\nhttps://www.linkedin.com/in/c,Carla De Soto,Gamma,c@gamma.example,L9,Side-by-side,87.5,Owner\n');
+  assert.deepEqual(alt[0], { line: 2, linkedinUrl: 'https://www.linkedin.com/in/c', firstName: 'Carla', lastName: 'De Soto', company: 'Gamma',
+    email: 'c@gamma.example', leadId: 'L9', arm: 'Side-by-side', score: '87.5', title: 'Owner' });
   assert.throws(() => rowsFromCsv('name,email\nA,a@b.example\n'), /no LinkedIn URL column/);
   assert.throws(() => rowsFromCsv('linkedin_url,name\nhttps://www.linkedin.com/in/a,A\n'), /email or lead_id column/);
   assert.throws(() => rowsFromCsv(''), /empty/);
-});
-
-test('push: suppressed leads and leads in an active sequence are skipped, each with its reason', () => {
-  const leads = [
-    lead({ id: 'ok', email: 'ok@a.example', stage: 'Done', emailStatus: 'done' }),
-    lead({ id: 'exhausted', email: 'exhausted@a.example', stage: 'Contacted', emailStatus: 'emailed', emailStep: '99' }),
-    lead({ id: 'replied', email: 'replied@a.example', stage: 'Replied', emailStatus: 'replied' }),
-    lead({ id: 'unsub', email: 'unsub@a.example', notes: '[REPLY: Unsubscribed]', stage: 'Unsub' }),
-    lead({ id: 'stage-unsub', email: 'stage-unsub@a.example', notes: '', stage: 'Unsubscribed' }),
-    lead({ id: 'notint', email: 'notint@a.example', notes: '[REPLY: Not Interested]' }),
-    lead({ id: 'bounced', email: 'bounced@a.example', notes: '[BOUNCED: hard]' }),
-    lead({ id: 'held', email: 'held@a.example', notes: '[MANUAL HOLD] talking' }),
-    lead({ id: 'archived', email: 'archived@a.example', notes: '[ARCHIVED: campaign_completed]', stage: 'Archived' }),
-    lead({ id: 'listed', email: 'listed@a.example' }),
-    lead({ id: 'queued', email: 'queued@a.example', stage: 'Queued', emailStatus: '', emailStep: '' }),
-    lead({ id: 'midseq', email: 'midseq@a.example', stage: 'Contacted', emailStatus: 'emailed', emailStep: '1' }),
-    lead({ id: 'scheduled', email: 'scheduled@a.example', stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', notes: '[MANUAL HOLD] [RESUME: 2027-06-01T15:00:00.000Z]' }),
-    lead({ id: 'stageseq', email: 'stageseq@a.example' }),
-    lead({ id: 'odd', email: 'odd@a.example', emailStatus: 'mystery' }),
-    lead({ id: 'jole', email: 'jole@a.example', clientId: 'jole' }),
-    lead({ id: 'pushed', email: 'pushed@a.example' }),
-  ];
-  const urls = Object.fromEntries(leads.map(item => [item.id, `https://www.linkedin.com/in/${item.id}`]));
-  const rows = [
-    ...leads.map((item, index) => ({ line: index + 2, linkedinUrl: urls[item.id], firstName: 'F', lastName: 'L', company: 'C', email: item.email, leadId: '' })),
-    { line: 90, linkedinUrl: urls.ok, firstName: 'F', lastName: 'L', company: 'C', email: 'ok@a.example', leadId: '' },
-    { line: 91, linkedinUrl: 'https://www.linkedin.com/company/acme', firstName: 'F', lastName: 'L', company: 'C', email: 'ok@a.example', leadId: '' },
-    { line: 92, linkedinUrl: 'https://www.linkedin.com/in/stranger', firstName: 'F', lastName: 'L', company: 'C', email: 'stranger@a.example', leadId: '' },
-  ];
-  const plan = planPush({
-    rows, leads, suppressedEmails: new Set(['listed@a.example']), campaignId: '48213',
-    activitiesByLead: new Map([['stageseq', [{ eventType: 'sequence_enrolled', occurredAt: '2026-11-20T00:00:00Z', metadata: '{"sequenceId":"no_show_recovery_v1"}' }]]]),
-    leadMap: [{ profile_key: 'linkedin.com/in/pushed', lead_id: 'pushed', heyreach_campaign_id: '48213', source: 'push' }],
-    now: Date.parse('2026-12-01T18:00:00Z'),
-  });
-  assert.deepEqual(plan.eligible.map(item => item.leadId), ['ok', 'exhausted', 'replied']);
-  const reasons = Object.fromEntries(plan.skipped.map(item => [item.line >= 90 ? `line${item.line}` : item.email.split('@')[0], item.reason]));
-  assert.deepEqual(reasons, {
-    unsub: SKIP.UNSUBSCRIBED, 'stage-unsub': SKIP.UNSUBSCRIBED, notint: SKIP.NOT_INTERESTED, bounced: SKIP.BOUNCED, held: SKIP.MANUAL_HOLD,
-    archived: SKIP.ARCHIVED, listed: SKIP.SUPPRESSION_LIST, queued: SKIP.ACTIVE_SEQUENCE, midseq: SKIP.ACTIVE_SEQUENCE,
-    // Held with a resume date still ahead: a person scheduled it, and it is not sendable now.
-    scheduled: SKIP.MANUAL_HOLD,
-    stageseq: SKIP.ACTIVE_SEQUENCE, odd: SKIP.STATE_UNKNOWN,
-    // Another client's lead does not answer for an address: the row is unknown to ScaleLab.
-    jole: SKIP.UNKNOWN_LEAD, pushed: SKIP.ALREADY_PUSHED,
-    line90: SKIP.DUPLICATE, line91: SKIP.NO_LINKEDIN_URL, line92: SKIP.UNKNOWN_LEAD,
-  });
-  assert.equal(plan.summary.rows, rows.length);
-  assert.equal(plan.summary.eligible, 3);
-  assert.equal(plan.summary.skipped, rows.length - 3);
-  assert.equal(plan.summary.reasons[SKIP.ACTIVE_SEQUENCE], 3);
-  assert.equal(plan.summary.eligibleRepliedByEmail, 1);
-  assert.deepEqual(plan.eligible[0], { line: 2, profileKey: 'linkedin.com/in/ok', profileUrl: 'https://www.linkedin.com/in/ok', leadId: 'ok',
-    firstName: 'F', lastName: 'L', company: 'C', email: 'ok@a.example', repliedByEmail: false });
-
-  // A scheduled resume whose time has passed means the email sequence is live again.
-  const resumedLead = lead({ id: 'resumed', email: 'resumed@a.example', stage: 'Contacted', emailStatus: 'emailed', emailStep: '1',
-    notes: '[MANUAL HOLD] [RESUME: 2026-06-01T15:00:00.000Z]' });
-  const resumed = planPush({ rows: [{ line: 2, linkedinUrl: 'https://www.linkedin.com/in/resumed', firstName: '', lastName: '', company: '', email: 'resumed@a.example', leadId: '' }],
-    leads: [resumedLead], suppressedEmails: new Set() });
-  assert.equal(resumed.skipped[0].reason, SKIP.ACTIVE_SEQUENCE);
-  // Another client's lead is not matched by lead id either.
-  const byId = planPush({ rows: [{ line: 2, linkedinUrl: urls.jole, firstName: '', lastName: '', company: '', email: '', leadId: 'jole' }], leads, suppressedEmails: new Set() });
-  assert.equal(byId.skipped[0].reason, SKIP.NOT_SCALELAB);
-  // The address in the file is checked even when the lead is matched by id under a different address.
-  const fileAddress = planPush({ rows: [{ line: 2, linkedinUrl: urls.ok, firstName: '', lastName: '', company: '', email: 'old@a.example', leadId: 'ok' }],
-    leads, suppressedEmails: new Set(['old@a.example']) });
-  assert.equal(fileAddress.skipped[0].reason, SKIP.SUPPRESSION_LIST);
-  // Without the Suppression list there is no plan.
-  assert.throws(() => planPush({ rows, leads, suppressedEmails: null }), /Suppression list is required/);
-});
-
-test('push: the digest names exactly the profiles and the campaign', () => {
-  const eligible = [{ profileKey: 'linkedin.com/in/a', leadId: '1' }, { profileKey: 'linkedin.com/in/b', leadId: '2' }];
-  assert.equal(planDigest('5', eligible), planDigest(5, eligible.map(item => ({ ...item, extra: true }))));
-  assert.notEqual(planDigest('5', eligible), planDigest('6', eligible));
-  assert.notEqual(planDigest('5', eligible), planDigest('5', eligible.slice(0, 1)));
-  assert.match(planDigest('5', eligible), /^[0-9a-f]{64}$/);
-});
-
-test('push: executes in chunks, stores each chunk\'s mapping, and stops at the first failed chunk', async () => {
-  const eligible = Array.from({ length: 5 }, (_, i) => ({ profileKey: `linkedin.com/in/p${i}`, profileUrl: `https://www.linkedin.com/in/p${i}`,
-    leadId: `L${i}`, firstName: 'F', lastName: '', company: 'C', email: `p${i}@a.example` }));
-  const store = fakeStore();
-  const sent = [];
-  const client = { addLeadsToCampaign: async (id, leads) => {
-    if (sent.length === 2) throw new HeyReachError('HeyReach 400: Campaign must be active', { status: 400, code: 'VALIDATION_ERROR' });
-    sent.push(leads.map(item => item.profileUrl));
-    return { added: leads.length, updated: 0, failed: 0, requests: 1 };
-  } };
-  const result = await executePush({ plan: { eligible }, campaign: { id: '48213', name: 'LinkedIn Reengage Dec' }, client, store, batchId: 'b1', chunkSize: 2 });
-  assert.equal(result.ok, false);
-  assert.equal(result.stoppedAt, 4);
-  assert.equal(result.code, 'VALIDATION_ERROR');
-  assert.deepEqual(result.totals, { attempted: 4, added: 4, updated: 0, failed: 0, requests: 2, mapped: 4 });
-  assert.deepEqual([...store.leadMap.keys()], ['linkedin.com/in/p0', 'linkedin.com/in/p1', 'linkedin.com/in/p2', 'linkedin.com/in/p3']);
-  assert.deepEqual({ ...store.leadMap.get('linkedin.com/in/p0') }, { profile_key: 'linkedin.com/in/p0', lead_id: 'L0', email: 'p0@a.example',
-    heyreach_campaign_id: '48213', heyreach_campaign_name: 'LinkedIn Reengage Dec', source: 'push', batch_id: 'b1' });
-  assert.deepEqual(toHeyReachLead(eligible[0]), { profileUrl: 'https://www.linkedin.com/in/p0', firstName: 'F', companyName: 'C', emailAddress: 'p0@a.example',
-    customUserFields: [{ name: 'first_name', value: 'F' }, { name: 'company', value: 'C' }, { name: 'email', value: 'p0@a.example' }] });
 });
 
 // ── HTTP: webhook ───────────────────────────────────────────────────────────
@@ -1123,7 +1026,7 @@ test('webhook route: unauthenticated is 401, disabled is 503, bad JSON is 400, a
     assert.deepEqual(await response.json(), { status: 'processed' });
 
     // An event type that is not handled is acknowledged and not stored.
-    response = await post(base, { token: SECRET, data: JSON.stringify(payload('message_sent')) });
+    response = await post(base, { token: SECRET, data: JSON.stringify(payload('campaign_completed')) });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { status: 'ignored' });
     assert.equal(crm.store.events.size, 2);
@@ -1160,14 +1063,13 @@ test('webhook route: with no secret configured nothing is accepted, and repeated
 
 // ── HTTP: dashboard ─────────────────────────────────────────────────────────
 
-function dashboardApp({ crm, env, client, inputs }) {
+function dashboardApp({ crm, env, client }) {
   const requireAuth = (req, res, next) => (req.headers.authorization === 'Basic ok' ? next() : res.status(401).send('Unauthorized'));
   return app => {
     app.use(express.json());
     registerHeyReachDashboardRoutes(app, requireAuth, {
       getDeps: () => crm.deps, getClient: () => client, env, logger: silent,
       readLeadStates: async ids => ({ leads: new Map(ids.filter(id => crm.byId.has(id)).map(id => [id, { ...crm.byId.get(id) }])), suppressedEmails: new Set(crm.suppression.keys()) }),
-      readPushInputs: async () => inputs(),
     });
   };
 }
@@ -1175,17 +1077,17 @@ const authed = (base, route, options = {}) => fetch(`${base}${route}`, { ...opti
 
 test('dashboard: every LinkedIn route is behind the dashboard auth', async () => {
   const crm = fakeCrm();
-  await withApp(dashboardApp({ crm, env: ON, client: {}, inputs: async () => ({}) }), async base => {
+  await withApp(dashboardApp({ crm, env: ON, client: {} }), async base => {
     for (const [method, route] of [['GET', '/api/linkedin/overview'], ['POST', `/api/linkedin/tasks/${'a'.repeat(64)}/done`],
-      ['POST', `/api/linkedin/events/${'a'.repeat(64)}/retry`], ['GET', '/api/linkedin/heyreach/status'], ['GET', '/api/linkedin/heyreach/campaigns'],
-      ['POST', '/api/linkedin/heyreach/push']]) {
+      ['POST', `/api/linkedin/events/${'a'.repeat(64)}/retry`], ['GET', '/api/linkedin/heyreach/status'], ['GET', '/api/linkedin/heyreach/campaigns']]) {
       assert.equal((await fetch(`${base}${route}`, { method })).status, 401, `${method} ${route}`);
     }
   });
   const source = fs.readFileSync(path.join(root, 'integrations/heyreach-routes.js'), 'utf8');
   const routes = source.match(/app\.(get|post)\('\/api\/linkedin[^']*', [a-zA-Z]+/g) || [];
-  assert.equal(routes.length, 6);
+  assert.equal(routes.length, 5);
   assert.ok(routes.every(line => line.endsWith('requireAuth')));
+  assert.equal(source.includes('/api/linkedin/heyreach/push'), false, 'no route pushes a list past the caps');
 });
 
 test('dashboard: per-campaign counts, events and replies per lead, orphans, and the reply task', async () => {
@@ -1199,7 +1101,7 @@ test('dashboard: per-campaign counts, events and replies per lead, orphans, and 
   for (const body of [payload('connection_request_sent'), payload('connection_request_accepted'), replyPayload('Yes, lets talk next week'),
     bo('connection_request_sent'), stranger]) await receiveHeyReachEvent(body, crm.deps);
 
-  await withApp(dashboardApp({ crm, env: ON, client: {}, inputs: async () => ({}) }), async base => {
+  await withApp(dashboardApp({ crm, env: ON, client: {} }), async base => {
     const overview = await (await authed(base, '/api/linkedin/overview')).json();
     assert.deepEqual(overview.status, { enabled: true, apiKeyConfigured: true, webhookSecretConfigured: true, requestsPerMinute: 120 });
     assert.equal(JSON.stringify(overview).includes(API_KEY) || JSON.stringify(overview).includes(SECRET), false, 'no secret in the response');
@@ -1255,92 +1157,6 @@ test('dashboard read model: a lead that could not be read shows an unknown hold,
   assert.deepEqual(buildOverview({}).totals, { pushed: 0, sent: 0, accepted: 0, replied: 0 });
 });
 
-test('push route: a dry run pushes nothing; the real run needs the switch on and the dry run\'s digest', async () => {
-  const crm = fakeCrm({ leads: [lead({ id: 'ok', email: 'ok@a.example' }), lead({ id: 'unsub', email: 'unsub@a.example', notes: '[REPLY: Unsubscribed]' }),
-    lead({ id: 'midseq', email: 'midseq@a.example', stage: 'Contacted', emailStatus: 'emailed', emailStep: '1' })] });
-  const rows = ['ok', 'unsub', 'midseq'].map((id, i) => ({ line: i + 2, linkedinUrl: `https://www.linkedin.com/in/${id}`, firstName: 'F', lastName: 'L', company: 'C', email: `${id}@a.example` }));
-  const added = [];
-  let lookups = 0;
-  const client = {
-    findCampaignByName: async name => { lookups += 1; if (name !== 'LinkedIn Reengage Dec') throw new HeyReachError('no HeyReach campaign is named that', { code: 'CAMPAIGN_NOT_FOUND', status: 404 }); return { id: '48213', name, status: 'IN_PROGRESS' }; },
-    addLeadsToCampaign: async (id, leads) => { added.push({ id, leads }); return { added: leads.length, updated: 0, failed: 0, requests: 1 }; },
-  };
-  const env = { ...ON };
-  let inputsFail = false;
-  const inputs = async () => {
-    if (inputsFail) throw Object.assign(new Error('outreach corpus unreadable: HTTP 503'), { code: 'corpus_unavailable' });
-    return { leads: [...crm.byId.values()], suppressedEmails: new Set(), activitiesByLead: new Map() };
-  };
-  const push = (base, body) => authed(base, '/api/linkedin/heyreach/push', { method: 'POST', body: JSON.stringify(body) });
-  await withApp(dashboardApp({ crm, env, client, inputs }), async base => {
-    // Kill switch off: the dry run still plans, without contacting HeyReach.
-    env.HEYREACH_ENABLED = 'false';
-    let response = await push(base, { campaignName: 'LinkedIn Reengage Dec', rows });
-    let data = await response.json();
-    assert.equal(response.status, 200);
-    assert.equal(data.dryRun, true);
-    assert.equal(data.pushed, false);
-    assert.equal(data.campaign, null);
-    assert.equal(lookups, 0);
-    assert.deepEqual(data.summary.reasons, { [SKIP.UNSUBSCRIBED]: 1, [SKIP.ACTIVE_SEQUENCE]: 1 });
-    response = await push(base, { campaignName: 'LinkedIn Reengage Dec', rows, apply: true, confirm: data.digest });
-    assert.equal(response.status, 503);
-    assert.equal((await response.json()).code, 'INTEGRATION_DISABLED');
-    assert.equal(added.length, 0);
-
-    env.HEYREACH_ENABLED = 'true';
-    response = await push(base, { campaignName: 'LinkedIn Reengage Dec', rows });
-    data = await response.json();
-    assert.deepEqual(data.campaign, { id: '48213', name: 'LinkedIn Reengage Dec', status: 'IN_PROGRESS' });
-    assert.deepEqual(data.eligible.map(item => item.leadId), ['ok']);
-    assert.equal(data.skipped.length, 2);
-    assert.equal(added.length, 0, 'a dry run never adds a lead');
-    assert.equal(crm.store.leadMap.size, 0);
-    const digest = data.digest;
-
-    // The real run without, or with the wrong, confirmation is refused.
-    for (const confirm of [undefined, '', 'f'.repeat(64)]) {
-      response = await push(base, { campaignName: 'LinkedIn Reengage Dec', rows, apply: true, confirm });
-      assert.equal(response.status, 409);
-      assert.equal((await response.json()).code, 'plan_changed');
-    }
-    // Lead state changed since the dry run: the same digest no longer applies.
-    crm.byId.get('ok').notes = '[MANUAL HOLD] replied yesterday';
-    response = await push(base, { campaignName: 'LinkedIn Reengage Dec', rows, apply: true, confirm: digest });
-    assert.equal(response.status, 409);
-    assert.equal(added.length, 0);
-    crm.byId.get('ok').notes = '';
-
-    // Unknown campaign, unreadable lead state: refused, nothing pushed.
-    assert.equal((await push(base, { campaignName: 'Nope', rows, apply: true, confirm: digest })).status, 404);
-    inputsFail = true;
-    response = await push(base, { campaignName: 'LinkedIn Reengage Dec', rows, apply: true, confirm: digest });
-    assert.equal(response.status, 503);
-    assert.equal((await response.json()).pushed, false);
-    inputsFail = false;
-    assert.equal(added.length, 0);
-
-    // The confirmed real run.
-    response = await push(base, { campaignName: 'LinkedIn Reengage Dec', rows, apply: true, confirm: digest, accountId: 7606 });
-    data = await response.json();
-    assert.equal(response.status, 200);
-    assert.equal(data.pushed, true);
-    assert.deepEqual(data.result.totals, { attempted: 1, added: 1, updated: 0, failed: 0, requests: 1, mapped: 1 });
-    assert.equal(added.length, 1);
-    assert.equal(added[0].id, '48213');
-    assert.deepEqual(added[0].leads.map(item => item.profileUrl), ['https://www.linkedin.com/in/ok']);
-    assert.equal(crm.store.leadMap.get('linkedin.com/in/ok').lead_id, 'ok');
-
-    // Running it again pushes nobody: the lead is already in that campaign.
-    data = await (await push(base, { campaignName: 'LinkedIn Reengage Dec', rows })).json();
-    assert.equal(data.summary.eligible, 0);
-    assert.equal(data.summary.reasons[SKIP.ALREADY_PUSHED], 1);
-
-    assert.equal((await push(base, { rows })).status, 400);
-    assert.equal((await push(base, { campaignName: 'x' })).status, 400);
-  });
-});
-
 // ── wiring and configuration pins ───────────────────────────────────────────
 
 test('wiring: the webhook is public and registered before the JSON parser and the dashboard auth', () => {
@@ -1361,15 +1177,16 @@ test('wiring: the webhook is public and registered before the JSON parser and th
   assert.match(block, /await readCanonicalOutreachRecipient\(email\)/);
   assert.match(block, /if \(canonical\.reason === 'lead not found in Supabase'\) return null;\s*throw new Error/, 'only "not found" is a missing lead; any other failure throws');
   assert.equal((block.match(/readOutreachCorpus\(\)/g) || []).length, 1, 'one corpus read, in the operator-invoked push only');
-  assert.ok(block.indexOf('readOutreachCorpus()') > block.indexOf('async function heyreachPushInputs()'));
+  assert.ok(block.indexOf('readOutreachCorpus()') > block.indexOf('async function linkedinCorpusInputs()'));
   // The boot line reports whether each secret is set, never its value.
   assert.match(server, /apiKey=\$\{hr\.apiKeyConfigured \? 'set' : 'unset'\}/);
   assert.equal(/console\.[a-z]+\([^)]*HEYREACH_(API_KEY|WEBHOOK_SECRET)/.test(server), false);
 });
 
 test('wiring: the HeyReach modules cannot send email or write a lead row themselves', () => {
-  const files = fs.readdirSync(path.join(root, 'integrations')).filter(name => /^heyreach-.*\.js$/.test(name));
-  assert.deepEqual(files.sort(), ['heyreach-client.js', 'heyreach-events.js', 'heyreach-push.js', 'heyreach-routes.js', 'heyreach-store.js', 'heyreach-webhook.js']);
+  const files = fs.readdirSync(path.join(root, 'integrations')).filter(name => /^(heyreach|linkedin)-.*\.js$/.test(name));
+  assert.deepEqual(files.sort(), ['heyreach-client.js', 'heyreach-events.js', 'heyreach-routes.js', 'heyreach-store.js', 'heyreach-webhook.js',
+    'linkedin-config.js', 'linkedin-list.js', 'linkedin-notes.js', 'linkedin-outreach-store.js', 'linkedin-outreach.js', 'linkedin-routes.js', 'linkedin-runner.js']);
   for (const file of files) {
     const source = fs.readFileSync(path.join(root, 'integrations', file), 'utf8');
     const requires = [...source.matchAll(/require\('([^']+)'\)/g)].map(match => match[1]);
@@ -1411,9 +1228,12 @@ test('configuration: the switch defaults off, no secret is committed, the worksp
     assert.match(sql, new RegExp(`REVOKE ALL ON public\\.${table} FROM PUBLIC, anon, authenticated;`));
   }
   assert.equal(/\bDROP\b|ALTER TABLE public\.(?!heyreach_)|\bDELETE\b|\bUPDATE public\.|\bTRUNCATE\b/.test(sql), false, 'additive only');
-  for (const type of SUPPORTED_EVENTS) assert.ok(sql.includes(`'${type}'`), type);
+  // The first migration knows the four requested events; the second (not applied
+  // until approved) widens the check for the two tracked "sent" events.
+  const later = fs.readFileSync(path.join(root, 'supabase/migrations/20261201130000_linkedin_outreach.sql'), 'utf8');
+  for (const type of SUPPORTED_EVENTS) assert.ok((['message_sent', 'inmail_sent'].includes(type) ? later : sql).includes(`'${type}'`), type);
 
   const script = fs.readFileSync(path.join(root, 'scripts/heyreach-push-linkedin-list.js'), 'utf8');
-  assert.match(script, /if \(args\.apply && !\/\^\[0-9a-f\]\{64\}\$\/\.test\(args\.confirm\)\) throw new Error\('--apply needs --confirm <digest> from the dry run'\);/);
+  assert.match(script, /if \(args\.command === 'push' && args\.apply && !\/\^\[0-9a-f\]\{64\}\$\/\.test\(args\.confirm\)\) throw new Error\('push --apply needs --confirm <digest> from the dry run'\);/);
   assert.equal(/HEYREACH_API_KEY/.test(script), false, 'the script holds no HeyReach key');
 });

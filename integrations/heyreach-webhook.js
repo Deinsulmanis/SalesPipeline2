@@ -153,7 +153,7 @@ async function matchLead(event, deps) {
   return { orphan: 'no_match' };
 }
 
-async function runSteps(row, deps) {
+async function runSteps(row, deps, live = null) {
   const key = row.event_key;
   const event = eventFromRow(row);
   const now = deps.now();
@@ -197,11 +197,22 @@ async function runSteps(row, deps) {
       .catch(error => deps.log(`profile mapping not saved for event ${key.slice(0, 12)}: ${safeError(error)}`));
   }
 
+  // The lead's LinkedIn outreach row, when it has one. Always the last step:
+  // nothing that protects the lead waits on it, and a failure here is retried.
+  // HeyReach's member id is only in the live payload, so a retry goes without it.
+  const track = async () => {
+    if (!deps.trackOutreach || steps.outreach === 'done') return;
+    await deps.trackOutreach({ leadId: lead.id, type: event.type, at: event.occurredAt,
+      memberId: (live && live.lead && live.lead.heyreachId) || '' });
+    await save({}, { outreach: 'done' });
+  };
+
   if (!event.isReply) {
     if (steps.timeline !== 'done') {
       await appendOnce(timelineActivity({ key, event, lead, matchedBy }));
       await save({}, { timeline: 'done' });
     }
+    await track();
     return { leadId: lead.id, matchedBy };
   }
 
@@ -243,6 +254,7 @@ async function runSteps(row, deps) {
     await save({ alert_status: config.smsEnabled || deps.env.OWNER_PUSH_URL ? 'pending' : 'disabled',
       alert_send_after: nextAlertTime(now).toISOString() }, { alert: 'queued' });
   }
+  await track();
   return { leadId: lead.id, matchedBy, classification, optOut, reply: true };
 }
 
@@ -251,7 +263,7 @@ async function runSteps(row, deps) {
  * { status: 'processed' | 'already_processed' | 'in_progress', ... }; throws
  * when a step failed (the row is marked failed and is retried later).
  */
-async function processStoredEvent(row, deps, { force = false } = {}) {
+async function processStoredEvent(row, deps, { force = false, live = null } = {}) {
   const key = row.event_key;
   if (row.status === 'processed') return { status: 'already_processed', key };
   const stale = row.status === 'processing'
@@ -262,7 +274,7 @@ async function processStoredEvent(row, deps, { force = false } = {}) {
     { status: 'processing', attempts: (row.attempts || 0) + 1, last_error: null });
   if (!claimed) return { status: 'in_progress', key };
   try {
-    const outcome = await runSteps(claimed, deps);
+    const outcome = await runSteps(claimed, deps, live);
     const done = await deps.store.transition(key, { status: 'processing' }, { status: 'processed', processed_at: deps.now().toISOString() });
     if (!done) throw new Error('HeyReach event claim was lost');
     return { status: 'processed', key, ...outcome };
@@ -280,7 +292,7 @@ async function receiveHeyReachEvent(payload, deps) {
   const key = eventKey(event);
   return deps.locks.run(key, async () => {
     const { row } = await deps.store.insertEvent(eventRow(key, event, now));
-    return processStoredEvent(row, deps);
+    return processStoredEvent(row, deps, { live: event });
   });
 }
 

@@ -12,17 +12,15 @@
  *   POST /api/linkedin/events/:key/retry    retry an event that did not finish
  *   GET  /api/linkedin/heyreach/status      switches and counters; never a secret
  *   GET  /api/linkedin/heyreach/campaigns   campaigns in HeyReach
- *   POST /api/linkedin/heyreach/push        plan (dry run, default) or push a LinkedIn list
  *
- * Nothing here sends email. The push is the only call that changes anything in
- * HeyReach, and only with apply: true plus the digest of a dry run.
+ * Nothing here sends email or changes anything in HeyReach. Queueing a list,
+ * the capped daily push and the summary are in linkedin-routes.js.
  */
 
 const crypto = require('node:crypto');
 const { verifyWebhookAuth, REPLY_EVENTS, CLASSIFICATION_LABEL, profileUrlFromKey } = require('./heyreach-events');
 const { heyreachConfig, HeyReachError } = require('./heyreach-client');
 const { receiveHeyReachEvent, processStoredEvent, dispatchLinkedInAlerts, safeError } = require('./heyreach-webhook');
-const { planPush, executePush, MAX_ROWS } = require('./heyreach-push');
 const { createAuthAttemptGuard, clientKey } = require('./dashboard-auth');
 const { hasManualHold, manualHoldReleased, sendSuppressionReason } = require('./pipeline-state');
 
@@ -140,7 +138,7 @@ function buildOverview({ events = [], leadMap = [], leadStates = new Map(), supp
   };
 }
 
-function registerHeyReachDashboardRoutes(app, requireAuth, { getDeps, getClient, readLeadStates, readPushInputs,
+function registerHeyReachDashboardRoutes(app, requireAuth, { getDeps, getClient, readLeadStates,
   env = process.env, logger = console } = {}) {
   const unavailable = (res, error, what) => {
     logger.warn(`[heyreach] ${what} unavailable: ${safeError(error)}`);
@@ -212,65 +210,6 @@ function registerHeyReachDashboardRoutes(app, requireAuth, { getDeps, getClient,
     } catch (error) {
       const known = error instanceof HeyReachError;
       res.status(known && error.code === 'INTEGRATION_DISABLED' ? 503 : 502).json({ error: known ? error.message : 'HeyReach request failed', code: known ? error.code : '' });
-    }
-  });
-
-  let pushRunning = false;
-  app.post('/api/linkedin/heyreach/push', requireAuth, async (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    const body = req.body || {};
-    const apply = body.apply === true;
-    const campaignName = String(body.campaignName || '').trim();
-    const rows = Array.isArray(body.rows) ? body.rows : null;
-    if (!campaignName) return res.status(400).json({ error: 'campaignName is required' });
-    if (!rows || !rows.length) return res.status(400).json({ error: 'rows (the parsed list) are required' });
-    if (rows.length > MAX_ROWS) return res.status(400).json({ error: `a list may hold at most ${MAX_ROWS} rows` });
-    const config = heyreachConfig(env);
-    if (apply && !config.enabled) return res.status(503).json({ error: 'HeyReach integration is disabled (HEYREACH_ENABLED is not "true"). Nothing was pushed.', code: 'INTEGRATION_DISABLED' });
-    if (apply && pushRunning) return res.status(409).json({ error: 'a push is already running' });
-    if (apply) pushRunning = true;
-    try {
-      // The campaign is looked up only when the integration is on. With it off
-      // the dry run still shows who would be skipped; it cannot name the campaign.
-      let campaign = null;
-      let campaignNote = '';
-      if (config.enabled) {
-        try { campaign = await getClient().findCampaignByName(campaignName); }
-        catch (error) {
-          if (!(error instanceof HeyReachError)) throw error;
-          if (apply) return res.status(error.status === 404 ? 404 : error.status === 409 ? 409 : 502).json({ error: error.message, code: error.code });
-          campaignNote = error.message;
-        }
-      } else campaignNote = 'HeyReach integration is disabled, so the campaign was not looked up';
-      const inputs = await readPushInputs();
-      const { store } = getDeps();
-      const leadMap = await store.listLeadMap();
-      const clean = rows.map((row, index) => ({
-        line: Number.isInteger(row && row.line) ? row.line : index + 2,
-        linkedinUrl: String((row && row.linkedinUrl) || '').slice(0, 400), firstName: String((row && row.firstName) || '').slice(0, 120),
-        lastName: String((row && row.lastName) || '').slice(0, 120), company: String((row && row.company) || '').slice(0, 200),
-        email: String((row && row.email) || '').trim().toLowerCase().slice(0, 254), leadId: String((row && row.leadId) || '').slice(0, 80),
-      }));
-      const plan = planPush({ rows: clean, leads: inputs.leads, suppressedEmails: inputs.suppressedEmails,
-        activitiesByLead: inputs.activitiesByLead, leadMap, campaignId: campaign ? campaign.id : '' });
-      const report = { campaign: campaign ? { id: campaign.id, name: campaign.name, status: campaign.status } : null, campaignNote,
-        summary: plan.summary, digest: plan.digest, eligible: plan.eligible, skipped: plan.skipped };
-      if (!apply) return res.json({ dryRun: true, pushed: false, ...report });
-      if (!campaign) return res.status(409).json({ error: campaignNote || 'the HeyReach campaign could not be resolved', pushed: false });
-      if (String(body.confirm || '') !== plan.digest) {
-        return res.status(409).json({ error: 'The plan is not the one the dry run showed (the list, the campaign or lead state changed). Run the dry run again and confirm its digest.',
-          code: 'plan_changed', pushed: false, digest: plan.digest, summary: plan.summary });
-      }
-      const batchId = `push-${new Date().toISOString()}-${plan.digest.slice(0, 8)}`;
-      const result = await executePush({ plan, campaign, client: getClient(), store, batchId,
-        linkedInAccountId: body.accountId === undefined || body.accountId === null || body.accountId === '' ? null : body.accountId });
-      logger.log(`[heyreach] push ${batchId}: ok=${result.ok} attempted=${result.totals.attempted} added=${result.totals.added} updated=${result.totals.updated} failed=${result.totals.failed}`);
-      return res.status(result.ok ? 200 : 502).json({ dryRun: false, pushed: result.totals.attempted > 0, batchId, result, ...report });
-    } catch (error) {
-      if (error && error.code === 'corpus_unavailable') return res.status(503).json({ error: 'Lead state could not be read, so nothing was planned or pushed.', pushed: false });
-      return unavailable(res, error, 'The LinkedIn push');
-    } finally {
-      if (apply) pushRunning = false;
     }
   });
 }

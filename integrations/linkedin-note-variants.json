@@ -1,0 +1,10 @@
+{
+  "_comment": "Connection request notes for LinkedIn outreach. Two or three variants, 300 characters at most once rendered, no pricing. Placeholders: {{first_name}}, {{company}}. While \"placeholder\" is true the text below is NOT final copy and no note can be sent: the owner replaces the text and sets it to false.",
+  "placeholder": true,
+  "customField": "linkedin_note",
+  "variants": [
+    { "id": "note_a", "text": "[PLACEHOLDER NOTE A] Hi {{first_name}}, final copy to come." },
+    { "id": "note_b", "text": "[PLACEHOLDER NOTE B] Hi {{first_name}}, final copy to come for {{company}}." },
+    { "id": "note_c", "text": "[PLACEHOLDER NOTE C] {{first_name}}, final copy to come." }
+  ]
+}
