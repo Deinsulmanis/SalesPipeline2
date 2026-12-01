@@ -44,10 +44,9 @@ const DAY_MS = 86400000;
 const BOOKED_STAGES = Object.freeze(['promoted', 'hot', 'call_booked', 'call_held', 'proposal_sent', 'closed_won', 'closed_lost', 'closed', 'won', 'lost']);
 const lower = value => String(value || '').trim().toLowerCase();
 const ms = value => { const at = Date.parse(value || ''); return Number.isFinite(at) ? at : null; };
-// An out-of-office autoresponder is not the person replying: email pauses and
-// resumes by itself, so it does not end LinkedIn outreach. The marker is removed
-// before the reply check because "[REPLY: OOO until <date>]" is not recognised as
-// out-of-office by the analytics label parser.
+// An out-of-office autoresponder is not the person replying, so it does not end
+// LinkedIn outreach. leadHasReply already sets every OOO marker aside; the
+// markers are also removed here so this rule holds on its own.
 const withoutOutOfOffice = lead => ({ ...lead, notes: String(lead.notes || '').replace(/\[REPLY:\s*OOO[^\]]*\]/gi, '') });
 
 /**

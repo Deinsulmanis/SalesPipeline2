@@ -45,8 +45,18 @@ function analyticsCategoryFor(value) {
   return ANALYTICS_CATEGORY.UNCLASSIFIED;
 }
 
+// Every out-of-office marker the reply pass writes is an autoresponder, not the
+// prospect writing back: "[REPLY: OOO until 2026-12-10]", "[REPLY: OOO — retry
+// in 7d]", "[REPLY: OOO — no return date, review]" (outreach-agent.js
+// handleOutOfOffice). Only the last two were cut at their dash; the dated form
+// reached analyticsCategoryFor whole ("OOO_UNTIL_2026_12_10"), was not
+// recognised, and so counted as a human reply.
+const AUTORESPONDER_LABEL = /^(?:ooo|out[\s_-]+of[\s_-]+office|auto[\s_-]?reply|automated)(?![a-z])/i;
+
 function categoryFromNoteLabel(label) {
-  return analyticsCategoryFor(String(label || '').split(/[—|]/)[0].trim());
+  const head = String(label || '').split(/[—|]/)[0].trim();
+  if (AUTORESPONDER_LABEL.test(head)) return ANALYTICS_CATEGORY.EXCLUDED;
+  return analyticsCategoryFor(head);
 }
 
 function categoriesFromNotes(notes) {

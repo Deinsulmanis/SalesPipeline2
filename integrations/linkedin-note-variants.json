@@ -3,7 +3,7 @@
   "customField": "linkedin_note",
   "variants": {
     "side_by_side": [
-      { "id": "A1", "text": "Hi {first_name}, I sent you an email about booking meetings with employers who need workers for {company}. Figured I'd connect here too in case LinkedIn is easier." },
+      { "id": "A1", "text": "Hi {first_name}, I emailed you about getting {company} in front of employers who need workers. Figured I'd connect here too in case LinkedIn is easier." },
       { "id": "A2", "text": "Hi {first_name}, I help industrial staffing agencies land meetings with employers who are hiring, and we only get paid for meetings that actually happen. Would be great to connect." }
     ],
     "re_engage": [

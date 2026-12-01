@@ -589,7 +589,7 @@ test('notes: two variants per arm with the owner\'s copy, variables filled in pe
   // The copy, exactly as the owner gave it.
   assert.deepEqual(config.variants, {
     side_by_side: [
-      { id: 'A1', text: "Hi {first_name}, I sent you an email about booking meetings with employers who need workers for {company}. Figured I'd connect here too in case LinkedIn is easier." },
+      { id: 'A1', text: "Hi {first_name}, I emailed you about getting {company} in front of employers who need workers. Figured I'd connect here too in case LinkedIn is easier." },
       { id: 'A2', text: 'Hi {first_name}, I help industrial staffing agencies land meetings with employers who are hiring, and we only get paid for meetings that actually happen. Would be great to connect.' }],
     re_engage: [
       { id: 'B1', text: 'Hi {first_name}, I reached out by email a while back about winning more employer accounts for {company}. Not sure it landed, so connecting here instead.' },
@@ -603,7 +603,7 @@ test('notes: two variants per arm with the owner\'s copy, variables filled in pe
   const idFor = (arm, variant) => Array.from({ length: 60 }, (_, i) => `lead-${i}`).find(id => assignVariant(id, config.variants[arm]).id === variant);
   const render = (arm, variant, who = {}) => noteFor({ leadId: idFor(arm, variant), arm, contactName: 'Anna Lee', company: 'Acme Staffing', ...who }, { enabled: true });
   // Rendered here, per lead: nothing is left for HeyReach to fill in.
-  assert.deepEqual(render('side_by_side', 'A1'), { variant: 'A1', text: "Hi Anna, I sent you an email about booking meetings with employers who need workers for Acme Staffing. Figured I'd connect here too in case LinkedIn is easier." });
+  assert.deepEqual(render('side_by_side', 'A1'), { variant: 'A1', text: "Hi Anna, I emailed you about getting Acme Staffing in front of employers who need workers. Figured I'd connect here too in case LinkedIn is easier." });
   assert.deepEqual(render('side_by_side', 'A2'), { variant: 'A2', text: 'Hi Anna, I help industrial staffing agencies land meetings with employers who are hiring, and we only get paid for meetings that actually happen. Would be great to connect.' });
   assert.deepEqual(render('re_engage', 'B1'), { variant: 'B1', text: 'Hi Anna, I reached out by email a while back about winning more employer accounts for Acme Staffing. Not sure it landed, so connecting here instead.' });
   assert.deepEqual(render('re_engage', 'B2'), { variant: 'B2', text: 'Hi Anna, I work with staffing agencies on landing new employer accounts. Always good to connect with agency owners.' });
@@ -618,13 +618,13 @@ test('notes: two variants per arm with the owner\'s copy, variables filled in pe
   assert.deepEqual(render('re_engage', 'B1', { company: '   ' }), { problem: 'note_unfilled_company', variant: 'B1' });
   assert.equal(render('side_by_side', 'A2', { company: '' }).variant, 'A2', 'a variant that does not name the company does not need one');
   // Fail closed over 280 characters: a long company name is not trimmed to fit, the lead is not pushed.
-  assert.deepEqual(render('side_by_side', 'A1', { company: 'X'.repeat(140) }), { problem: 'note_too_long', variant: 'A1' });
-  assert.equal(render('side_by_side', 'A1', { company: 'X'.repeat(134) }).text.length, 280, 'exactly 280 is allowed');
-  assert.deepEqual(render('side_by_side', 'A1', { company: 'X'.repeat(135) }), { problem: 'note_too_long', variant: 'A1' });
+  assert.deepEqual(render('side_by_side', 'A1', { company: 'X'.repeat(160) }), { problem: 'note_too_long', variant: 'A1' });
+  assert.equal(render('side_by_side', 'A1', { company: 'X'.repeat(146) }).text.length, 280, 'exactly 280 is allowed');
+  assert.deepEqual(render('side_by_side', 'A1', { company: 'X'.repeat(147) }), { problem: 'note_too_long', variant: 'A1' });
   // The name and the company as the emails write them; a brace in a CRM value can never read as a variable.
   assert.deepEqual(['Dr. Anna Lee', 'Mary-Anne Cole', 'AJ Bless', 'J. Smith', 'X'].map(noteFirstName), ['Anna', 'Mary-Anne', 'AJ', '', '']);
   assert.deepEqual(['Acme Staffing | Home', 'Acme - Staffing Agency', 'Mary-Anne\'s Crew', '  Acme   Labor '].map(noteCompany), ['Acme Staffing', 'Acme', 'Mary-Anne\'s Crew', 'Acme Labor']);
-  assert.match(render('side_by_side', 'A1', { company: 'Acme {Labor}' }).text, /workers for Acme Labor\./);
+  assert.match(render('side_by_side', 'A1', { company: 'Acme {Labor}' }).text, /getting Acme Labor in front of/);
 
   assert.equal(noteProblem('Hi Anna, would like to connect.'), '');
   assert.equal(noteProblem('x'.repeat(280)), '');
@@ -668,7 +668,7 @@ test('notes: a push sends each lead its own arm\'s note; a lead whose note canno
   const back = h.rowOf('BACK');
   assert.ok(['A1', 'A2'].includes(side.note_variant) && ['B1', 'B2'].includes(back.note_variant), `${side.note_variant} ${back.note_variant}`);
   assert.ok(side.note_text.startsWith('Hi Sam, ') && back.note_text.startsWith('Hi Bea, '));
-  if (side.note_variant === 'A1') assert.ok(side.note_text.includes('workers for Ortiz Labor.'), 'the company as the emails write it');
+  if (side.note_variant === 'A1') assert.ok(side.note_text.includes('getting Ortiz Labor in front of'), 'the company as the emails write it');
   for (const stored of [side, back]) assert.ok(stored.note_text.length <= 280 && !/[{}]/.test(stored.note_text));
   // What HeyReach receives: the rendered text as the lead's custom field, for {linkedin_note} in the step.
   const sent = h.calls.add.flatMap(call => call.leads);
