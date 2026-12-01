@@ -8305,6 +8305,7 @@ async function loadLinkedInOutreach() {
   const config = data.config || {};
   host.innerHTML = `<p class="client-note">${esc([
     `Pushed today ${r.pushedToday}/${r.dailyCap}${r.week1 ? ' (week 1 cap)' : ''}, last 7 days ${r.pushedLast7}/${r.weeklyCap}.`,
+    r.shares ? `Daily shares: side by side ${r.shares.side_by_side}, re-engage ${r.shares.re_engage}; unused slots go to the other arm.` : '',
     `Requests sent today ${r.sentToday}, last 7 days ${r.sentLast7}.`,
     r.block ? `No push today: ${r.block}.` : `${r.remainingToday} more may be pushed today.`,
     `Acceptance ${data.acceptance.accepted}/${data.acceptance.sent}${data.acceptance.rate === null ? '' : ` (${data.acceptance.rate}%)`}; replies ${data.replies.total}.`,

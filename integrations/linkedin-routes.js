@@ -8,6 +8,9 @@
  *   POST /api/linkedin/outreach/:leadId/inmail-sent  record an InMail the owner sent by hand
  *   POST /api/linkedin/outreach/:leadId/stopped      record that the owner stopped the lead in HeyReach
  *   GET  /api/linkedin/summary                       the daily summary
+ *   POST /api/linkedin/heyreach/test/add             test mode: add one named profile to the test campaign (dry run unless apply)
+ *   POST /api/linkedin/heyreach/test/stop            test mode: stop that profile in the test campaign (dry run unless apply)
+ *   GET  /api/linkedin/heyreach/test/events          test mode: the webhook events received from the test campaign
  *
  * Only a real push adds leads to HeyReach, and only a real sweep stops one
  * there. Both refuse while HEYREACH_ENABLED is not "true". Nothing here sends
@@ -15,7 +18,7 @@
  */
 
 const { heyreachConfig, HeyReachError } = require('./heyreach-client');
-const { loadList, runDailyPush, runSweep, markInmailSent, markStoppedByHand, buildSummary } = require('./linkedin-runner');
+const { loadList, runDailyPush, runSweep, markInmailSent, markStoppedByHand, buildSummary, testAdd, testStop, testEvents } = require('./linkedin-runner');
 const { MAX_ROWS } = require('./linkedin-list');
 
 const short = error => String((error && error.message) || 'failed').replace(/[\r\n\x00-\x1f]+/g, ' ').replace(/\S+@\S+/g, '[email]').slice(0, 200);
@@ -84,6 +87,25 @@ function registerLinkedInOutreachRoutes(app, requireAuth, { getDeps, env = proce
       const deps = getDeps();
       res.json(await markStoppedByHand({ store: deps.store, leadId, now: deps.now() }));
     } catch (error) { fail(res, error, 'Recording the manual stop'); }
+  });
+
+  // Test mode. One profile per call, in the test campaign only; no cap, ledger or lead table is involved.
+  const text = (value, max) => String(value === undefined || value === null ? '' : value).slice(0, max);
+  app.post('/api/linkedin/heyreach/test/add', requireAuth, async (req, res) => {
+    const body = req.body || {};
+    try {
+      res.json(await testAdd({ deps: getDeps(), linkedinUrl: text(body.linkedinUrl, 400), firstName: text(body.firstName, 100), lastName: text(body.lastName, 100),
+        company: text(body.company, 100), note: text(body.note, 1000), apply: body.apply === true }));
+    } catch (error) { fail(res, error, 'The HeyReach test add'); }
+  });
+  app.post('/api/linkedin/heyreach/test/stop', requireAuth, async (req, res) => {
+    const body = req.body || {};
+    try { res.json(await testStop({ deps: getDeps(), linkedinUrl: text(body.linkedinUrl, 400), apply: body.apply === true })); }
+    catch (error) { fail(res, error, 'The HeyReach test stop'); }
+  });
+  app.get('/api/linkedin/heyreach/test/events', requireAuth, async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try { res.json(await testEvents({ deps: getDeps() })); } catch (error) { fail(res, error, 'The HeyReach test events'); }
   });
 
   app.get('/api/linkedin/summary', requireAuth, async (_req, res) => {

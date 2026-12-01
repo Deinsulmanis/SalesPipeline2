@@ -11,7 +11,12 @@ CREATE TABLE IF NOT EXISTS public.linkedin_outreach (
   client_id text NOT NULL DEFAULT 'scalelab' CHECK (client_id = 'scalelab'),
   linkedin_url text NOT NULL CHECK (linkedin_url ~ '^https://www\.linkedin\.com/in/[^/[:space:]]+$'),
   profile_key text NOT NULL UNIQUE CHECK (profile_key ~ '^linkedin\.com/in/[^/[:space:]]+$'),
+  -- The pool the lead is in now, and the arm it was loaded with. They differ only
+  -- for a side_by_side lead whose email sequence ended before it was pushed: it
+  -- moves to re_engage (arm_moved_at) and reporting still shows where it came from.
   arm text NOT NULL CHECK (arm IN ('side_by_side', 're_engage')),
+  original_arm text NOT NULL CHECK (original_arm IN ('side_by_side', 're_engage')),
+  arm_moved_at timestamptz,
   score numeric NOT NULL DEFAULT 0,
   title text NOT NULL DEFAULT '',
   heyreach_campaign_id text NOT NULL DEFAULT '',

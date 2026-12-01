@@ -75,12 +75,12 @@ const OUTREACH_STATUSES = ['queued', 'pushed', 'request_sent', 'accepted', 'mess
   'inmail_replied', 'not_accepted', 'suppressed', 'withdrawn'];
 TABLES.linkedin_outreach = {
   key: 'lead_id',
-  columns: { lead_id: 'text', client_id: 'text', linkedin_url: 'text', profile_key: 'text', arm: 'text', score: 'num', title: 'text',
+  columns: { lead_id: 'text', client_id: 'text', linkedin_url: 'text', profile_key: 'text', arm: 'text', original_arm: 'text', arm_moved_at: 'ts', score: 'num', title: 'text',
     heyreach_campaign_id: 'text', heyreach_member_id: 'text', status: 'text', note_variant: 'text', note_text: 'text', pushed_at: 'ts',
     request_sent_at: 'ts', accepted_at: 'ts', message_sent_at: 'ts', inmail_recommended_at: 'ts', inmail_sent_at: 'ts',
     inmail_refunded_at: 'ts', replied_at: 'ts', not_accepted_at: 'ts', suppressed_at: 'ts', suppressed_reason: 'text',
     heyreach_stopped_at: 'ts', heyreach_stop_attempts: 'int', heyreach_stop_error: 'text', manual_stop_alert_at: 'ts', source_batch: 'text', created_at: 'ts', updated_at: 'ts' },
-  defaults: now => ({ client_id: 'scalelab', score: 0, title: '', heyreach_campaign_id: '', heyreach_member_id: '', status: 'queued',
+  defaults: now => ({ client_id: 'scalelab', original_arm: null, arm_moved_at: null, score: 0, title: '', heyreach_campaign_id: '', heyreach_member_id: '', status: 'queued',
     note_variant: '', note_text: '', pushed_at: null, request_sent_at: null, accepted_at: null, message_sent_at: null,
     inmail_recommended_at: null, inmail_sent_at: null, inmail_refunded_at: null, replied_at: null, not_accepted_at: null,
     suppressed_at: null, suppressed_reason: null, heyreach_stopped_at: null, heyreach_stop_attempts: 0, heyreach_stop_error: null, manual_stop_alert_at: null,
@@ -91,6 +91,7 @@ TABLES.linkedin_outreach = {
     if (!/^https:\/\/www\.linkedin\.com\/in\/[^/\s]+$/.test(String(row.linkedin_url))) return 'linkedin_outreach_linkedin_url_check';
     if (!/^linkedin\.com\/in\/[^/\s]+$/.test(String(row.profile_key))) return 'linkedin_outreach_profile_key_check';
     if (!['side_by_side', 're_engage'].includes(row.arm)) return 'linkedin_outreach_arm_check';
+    if (!['side_by_side', 're_engage'].includes(row.original_arm)) return 'linkedin_outreach_original_arm_check';
     if (!OUTREACH_STATUSES.includes(row.status)) return 'linkedin_outreach_status_check';
     if (String(row.note_text || '').length > 300) return 'linkedin_outreach_note_text_check';
     if (row.heyreach_stop_attempts < 0) return 'linkedin_outreach_heyreach_stop_attempts_check';

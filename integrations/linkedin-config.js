@@ -6,6 +6,10 @@
  *   LINKEDIN_WEEKLY_CAP          leads pushed in any 7 days (default 100)
  *   LINKEDIN_DAILY_CAP           leads pushed per day (default 20)
  *   LINKEDIN_DAILY_CAP_WEEK1     the same for the first seven days (default 15)
+ *   LINKEDIN_DAILY_SIDE_BY_SIDE / LINKEDIN_DAILY_RE_ENGAGE
+ *                                each arm's share of the daily cap (default 14 + 6)
+ *   LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1 / LINKEDIN_DAILY_RE_ENGAGE_WEEK1
+ *                                the same for week 1 (default 10 + 5)
  *   LINKEDIN_START_DATE          YYYY-MM-DD, the first day of week 1. Optional:
  *                                without it, week 1 starts on the first day a lead was pushed.
  *   SEND_BLACKOUT_DAYS           shared with email (send-calendar.js): no push on these days
@@ -15,17 +19,22 @@
  *   HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE / HEYREACH_CAMPAIGN_ID_RE_ENGAGE
  *                                the HeyReach campaign each arm is pushed to
  *   HEYREACH_LINKEDIN_ACCOUNT_ID optional: the HeyReach sender every lead is assigned to
+ *   HEYREACH_CAMPAIGN_ID_TEST    the campaign test mode adds one named profile to. It must
+ *                                not be either arm's campaign.
  *
  * A cap that is set but is not a whole number fails closed: it reads as 0, so
- * nothing is pushed, and the error names the variable. Pushes happen on
- * weekdays only, never on a blackout day, and never above either cap.
+ * nothing is pushed, and the error names the variable. The two shares of a
+ * period must add up to that period's daily cap; if they do not, nothing is
+ * pushed until they do. Pushes happen on weekdays only, never on a blackout
+ * day, and never above either cap.
  */
 
 const { sendCalendarDay, vancouverDayKey } = require('./send-calendar');
 
 const ARMS = Object.freeze(['side_by_side', 're_engage']);
 const WEEK_DAYS = 7;
-const DEFAULTS = Object.freeze({ weeklyCap: 100, dailyCap: 20, dailyCapWeek1: 15, inmailMonthlyCredits: 50 });
+const DEFAULTS = Object.freeze({ weeklyCap: 100, dailyCap: 20, dailyCapWeek1: 15, inmailMonthlyCredits: 50,
+  split: Object.freeze({ side_by_side: 14, re_engage: 6 }), splitWeek1: Object.freeze({ side_by_side: 10, re_engage: 5 }) });
 
 const isDayKey = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))
   && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
@@ -56,18 +65,40 @@ function linkedinConfig(env = process.env) {
   };
   const startDate = String(env.LINKEDIN_START_DATE || '').trim();
   if (startDate && !isDayKey(startDate)) errors.push('LINKEDIN_START_DATE is not YYYY-MM-DD');
+  const capsBefore = errors.length;
   const dailyCap = cap('LINKEDIN_DAILY_CAP', DEFAULTS.dailyCap);
+  // Week 1 is never looser than the weeks after it.
+  const dailyCapWeek1 = Math.min(cap('LINKEDIN_DAILY_CAP_WEEK1', DEFAULTS.dailyCapWeek1), dailyCap);
+  const capsValid = errors.length === capsBefore;
+  // Each arm's reserved share of the day. The two must add up to the day's cap:
+  // a split that disagrees with the cap is a mistake to correct, not to guess around.
+  const split = (suffix, defaults, total, totalName) => {
+    const names = [`LINKEDIN_DAILY_SIDE_BY_SIDE${suffix}`, `LINKEDIN_DAILY_RE_ENGAGE${suffix}`];
+    const before = errors.length;
+    const shares = { side_by_side: cap(names[0], defaults.side_by_side), re_engage: cap(names[1], defaults.re_engage) };
+    if (capsValid && errors.length === before && shares.side_by_side + shares.re_engage !== total) {
+      errors.push(`${names[0]} + ${names[1]} (${shares.side_by_side} + ${shares.re_engage}) must equal ${totalName} (${total})`);
+    }
+    return shares;
+  };
+  const campaignIds = { side_by_side: id('HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE'), re_engage: id('HEYREACH_CAMPAIGN_ID_RE_ENGAGE') };
+  const testCampaignId = id('HEYREACH_CAMPAIGN_ID_TEST');
   return {
     weeklyCap: cap('LINKEDIN_WEEKLY_CAP', DEFAULTS.weeklyCap),
     dailyCap,
-    // Week 1 is never looser than the weeks after it.
-    dailyCapWeek1: Math.min(cap('LINKEDIN_DAILY_CAP_WEEK1', DEFAULTS.dailyCapWeek1), dailyCap),
+    dailyCapWeek1,
+    split: split('', DEFAULTS.split, dailyCap, 'LINKEDIN_DAILY_CAP'),
+    splitWeek1: split('_WEEK1', DEFAULTS.splitWeek1, dailyCapWeek1, 'LINKEDIN_DAILY_CAP_WEEK1'),
     startDate: isDayKey(startDate) ? startDate : '',
     inmailMonthlyCredits: cap('INMAIL_MONTHLY_CREDITS', DEFAULTS.inmailMonthlyCredits),
     notesEnabled: env.LINKEDIN_NOTES_ENABLED === 'true',
     autoPushEnabled: env.LINKEDIN_AUTO_PUSH_ENABLED === 'true',
-    campaignIds: { side_by_side: id('HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE'), re_engage: id('HEYREACH_CAMPAIGN_ID_RE_ENGAGE') },
+    campaignIds,
     linkedInAccountId: id('HEYREACH_LINKEDIN_ACCOUNT_ID'),
+    // Test mode's campaign. Unusable (and reported) when it is one of the real campaigns.
+    testCampaignId: testCampaignId && Object.values(campaignIds).includes(testCampaignId) ? '' : testCampaignId,
+    testCampaignProblem: testCampaignId && Object.values(campaignIds).includes(testCampaignId)
+      ? 'HEYREACH_CAMPAIGN_ID_TEST must not be the campaign of either arm' : '',
     errors,
   };
 }
@@ -107,7 +138,42 @@ function pushQuota({ config, todayKey, ledger = [], env = process.env }) {
   const remainingToday = Math.max(0, dailyCap - pushedToday);
   const remainingWeek = Math.max(0, config.weeklyCap - pushedLast7);
   return { todayKey, week1, startDate: start, dailyCap, weeklyCap: config.weeklyCap, pushedToday, pushedLast7,
-    remainingToday, remainingWeek, block, allowed: block ? 0 : Math.min(remainingToday, remainingWeek) };
+    remainingToday, remainingWeek, block, allowed: block ? 0 : Math.min(remainingToday, remainingWeek),
+    shares: week1 ? config.splitWeek1 : config.split };
+}
+
+/**
+ * How today's slots are divided between the arms. Each arm has a reserved
+ * share of the day; what it already used today comes off it. When fewer slots
+ * are left than the shares (the weekly cap binds) the shares shrink in
+ * proportion, side_by_side keeping the odd slot. An arm with fewer eligible
+ * leads than its share gives the unused slots to the other arm.
+ *
+ *   allowed   slots left today (pushQuota().allowed)
+ *   shares    { side_by_side, re_engage } for this period
+ *   used      leads already pushed today, per arm
+ *   eligible  leads that could be pushed today, per arm
+ *
+ * Returns { shares, take }: the share each arm had today, and how many of each to push.
+ */
+function armAllocation({ allowed, shares, used = {}, eligible }) {
+  const room = Math.max(0, Number(allowed) || 0);
+  const left = { side_by_side: Math.max(0, (shares.side_by_side || 0) - (used.side_by_side || 0)),
+    re_engage: Math.max(0, (shares.re_engage || 0) - (used.re_engage || 0)) };
+  const sum = left.side_by_side + left.re_engage;
+  let share = left;
+  if (sum > room) {
+    const sideBySide = sum ? Math.min(left.side_by_side, Math.ceil((room * left.side_by_side) / sum)) : 0;
+    share = { side_by_side: sideBySide, re_engage: room - sideBySide };
+  }
+  const take = { side_by_side: Math.min(eligible.side_by_side || 0, share.side_by_side), re_engage: Math.min(eligible.re_engage || 0, share.re_engage) };
+  let spare = share.side_by_side + share.re_engage - take.side_by_side - take.re_engage;
+  for (const arm of ARMS) {
+    const extra = Math.max(0, Math.min(spare, (eligible[arm] || 0) - take[arm]));
+    take[arm] += extra;
+    spare -= extra;
+  }
+  return { shares: share, take };
 }
 
 /** InMail credits left this calendar month: the monthly allowance, minus used, plus refunded. */
@@ -123,5 +189,5 @@ function inmailCredits({ config, todayKey, ledger = [] }) {
   return { month, monthly: config.inmailMonthlyCredits, used, refunded, remaining: Math.max(0, config.inmailMonthlyCredits - used + refunded) };
 }
 
-module.exports = { ARMS, WEEK_DAYS, DEFAULTS, linkedinConfig, pushDayBlock, businessDaysBetween, pushQuota, inmailCredits,
+module.exports = { ARMS, WEEK_DAYS, DEFAULTS, linkedinConfig, pushDayBlock, businessDaysBetween, pushQuota, armAllocation, inmailCredits,
   addDays, weekdayOf, isDayKey, dayKeyOf: vancouverDayKey };

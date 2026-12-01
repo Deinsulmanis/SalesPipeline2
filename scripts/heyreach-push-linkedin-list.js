@@ -20,6 +20,13 @@
 //       The daily summary. Counts are printed; the InMail candidate list names
 //       people, so it is written to a file (default: runs-private/) and not printed.
 //
+//   test-add <linkedin profile url> [--first-name X] [--last-name Y] [--company Z] [--note "text"] [--apply]
+//   test-stop <linkedin profile url> [--apply]
+//   test-events
+//       Test mode: one named profile in the test campaign (HEYREACH_CAMPAIGN_ID_TEST),
+//       to prove the add, the webhooks and the stop against the real HeyReach API.
+//       Outside the caps and the lead tables. Without --apply nothing is sent.
+//
 // The list never leaves runs-private/ (git-ignored). This script holds no
 // HeyReach key: it talks to this CRM's own dashboard API, which checks every
 // lead against canonical state and talks to HeyReach with the key in Railway.
@@ -32,10 +39,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { rowsFromCsv } = require('../integrations/linkedin-list');
 
-const COMMANDS = ['load', 'push', 'sweep', 'summary'];
+const COMMANDS = ['load', 'push', 'sweep', 'summary', 'test-add', 'test-stop', 'test-events'];
 
 function parseArgs(argv) {
-  const args = { command: '', file: '', apply: false, confirm: '', defaultArm: '', baseUrl: '', out: '' };
+  const args = { command: '', file: '', apply: false, confirm: '', defaultArm: '', baseUrl: '', out: '', firstName: '', lastName: '', company: '', note: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const next = () => { i += 1; if (argv[i] === undefined) throw new Error(`${arg} needs a value`); return argv[i]; };
@@ -44,6 +51,10 @@ function parseArgs(argv) {
     else if (arg === '--default-arm') args.defaultArm = next();
     else if (arg === '--base-url') args.baseUrl = next();
     else if (arg === '--out') args.out = next();
+    else if (arg === '--first-name') args.firstName = next();
+    else if (arg === '--last-name') args.lastName = next();
+    else if (arg === '--company') args.company = next();
+    else if (arg === '--note') args.note = next();
     else if (arg.startsWith('--')) throw new Error(`unknown option ${arg}`);
     else if (!args.command) args.command = arg;
     else if (!args.file) args.file = arg;
@@ -51,6 +62,7 @@ function parseArgs(argv) {
   }
   if (!COMMANDS.includes(args.command)) throw new Error(`give a command: ${COMMANDS.join(', ')}`);
   if (args.command === 'load' && !args.file) throw new Error('load needs the path to linkedin_list.csv');
+  if (['test-add', 'test-stop'].includes(args.command) && !args.file) throw new Error(`${args.command} needs one LinkedIn profile URL`);
   if (args.command === 'push' && args.apply && !/^[0-9a-f]{64}$/.test(args.confirm)) throw new Error('push --apply needs --confirm <digest> from the dry run');
   return args;
 }
@@ -94,6 +106,27 @@ async function main() {
     return;
   }
 
+  if (args.command === 'test-add' || args.command === 'test-stop') {
+    const adding = args.command === 'test-add';
+    const { ok, data } = await call('POST', `/api/linkedin/heyreach/test/${adding ? 'add' : 'stop'}`, { linkedinUrl: args.file, apply: args.apply,
+      ...(adding ? { firstName: args.firstName, lastName: args.lastName, company: args.company, note: args.note } : {}) });
+    if (!ok) return;
+    console.log(`${data.dryRun ? 'DRY RUN' : 'TEST'}: ${adding ? 'add to' : 'stop in'} test campaign ${data.campaignId}: ${data.profileUrl}`);
+    if (adding) console.log(`Fields sent with the lead: ${(data.fields || []).join(', ') || 'none'}${data.noteLength ? `; note of ${data.noteLength} characters` : ''}`);
+    if (data.dryRun) { console.log('Nothing was sent to HeyReach. Add --apply to do it.'); return; }
+    if (adding) console.log(`HeyReach campaign "${data.campaign.name}" (${data.campaign.status}): added ${data.added}, updated ${data.updated}, failed ${data.failed}. Now check test-events for the webhooks.`);
+    else console.log(`HeyReach accepted the stop (lead member id ${data.memberId}).`);
+    return;
+  }
+
+  if (args.command === 'test-events') {
+    const { ok, data } = await call('GET', '/api/linkedin/heyreach/test/events');
+    if (!ok) return;
+    console.log(`Webhook events received from test campaign ${data.campaignId}: ${data.count}`);
+    for (const event of data.events) console.log(`  ${event.occurredAt}  ${event.type}  ${event.profileUrl}  ${event.status}${event.touchedALead ? '  TOUCHED A LEAD (unexpected)' : ''}`);
+    return;
+  }
+
   if (args.command === 'push') {
     const { ok, data } = await call('POST', '/api/linkedin/outreach/push', { apply: args.apply, confirm: args.confirm });
     if (!ok) { if (data.digest) console.error(`Current digest: ${data.digest}`); return; }
@@ -101,6 +134,8 @@ async function main() {
     console.log(`${data.dryRun ? 'DRY RUN' : 'PUSH'} for ${data.date}: daily ${quota.pushedToday}/${quota.dailyCap}${quota.week1 ? ' (week 1)' : ''}, last 7 days ${quota.pushedLast7}/${quota.weeklyCap}${quota.block ? `, no push today: ${quota.block}` : ''}`);
     for (const note of data.notes || []) console.log(`  note: ${note}`);
     console.log(`To push: ${data.summary.toPush} (side_by_side ${data.summary.byArm.side_by_side}, re_engage ${data.summary.byArm.re_engage}), notes ${data.summary.notes}`);
+    if (data.summary.split) console.log(`Shares today: side_by_side ${data.summary.split.shares.side_by_side}, re_engage ${data.summary.split.shares.re_engage}; eligible: side_by_side ${data.summary.split.eligible.side_by_side}, re_engage ${data.summary.split.eligible.re_engage}`);
+    if (data.summary.movedToReEngage) console.log(`Moved from side_by_side to the re_engage pool (email sequence finished without a push): ${data.summary.movedToReEngage}, of which pushed today ${data.summary.movedPushedToday}`);
     console.log(`Waiting: ${data.summary.waiting}`); console.log(lines(data.summary.waitingReasons).join('\n') || '  none');
     console.log(`Leaving the queue (never to be pushed): ${data.summary.toSuppress}`); console.log(lines(data.summary.suppressReasons).join('\n') || '  none');
     if (data.dryRun) console.log(data.summary.toPush ? `Nothing was pushed. To push exactly this plan: push --apply --confirm ${data.digest}` : 'Nothing to push.');

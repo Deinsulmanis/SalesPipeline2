@@ -29,6 +29,10 @@ const {
   CLIENT_ID, OPT_OUT_CLASSIFICATIONS, REPLY_EVENTS, EVENT_TYPES,
   normalizeWebhookEvent, eventKey, timelineActivity, replyTaskActivity, alertIntent, profileUrlFromKey,
 } = require('./heyreach-events');
+const { linkedinConfig } = require('./linkedin-config');
+
+// The orphan reason of an event from the test campaign (test mode): it never touches a lead.
+const TEST_CAMPAIGN_REASON = 'test_campaign';
 const { MAX_AUTO_ATTEMPTS } = require('./heyreach-store');
 const { fastReplyConfig, nextAlertTime, smsText, smsLeaksPersonal } = require('./scalelab-fast-reply');
 const { namesFor } = require('./scalelab-reply-alerts');
@@ -167,6 +171,14 @@ async function runSteps(row, deps, live = null) {
     const saved = await deps.store.transition(key, { status: 'processing' }, { ...patch, steps });
     if (!saved) throw new Error('HeyReach event claim was lost');
   };
+
+  // Test mode: an event from the test campaign is recorded and nothing else happens.
+  // No lead is looked up, held or suppressed, nothing is classified, nobody is alerted.
+  const testCampaignId = linkedinConfig(deps.env || {}).testCampaignId;
+  if (testCampaignId && String(event.campaign.id) === testCampaignId) {
+    await save({ orphan: true, orphan_reason: TEST_CAMPAIGN_REASON, lead_id: null, matched_by: null, classification: null }, { match: TEST_CAMPAIGN_REASON });
+    return { orphan: TEST_CAMPAIGN_REASON };
+  }
 
   const match = await matchLead(event, deps);
   if (!match.lead) {
@@ -359,7 +371,7 @@ async function dispatchLinkedInAlerts({ store, sendSms, notify, now = new Date()
 }
 
 module.exports = {
-  STALE_PROCESSING_MS, SUPPRESSION_SOURCE, OPT_OUT_TAG, OPT_OUT_STAGE, holdPlan, heldUntilCleared, createLeadActions,
+  STALE_PROCESSING_MS, SUPPRESSION_SOURCE, OPT_OUT_TAG, OPT_OUT_STAGE, TEST_CAMPAIGN_REASON, holdPlan, heldUntilCleared, createLeadActions,
   eventRow, eventFromRow, matchLead,
   processStoredEvent, receiveHeyReachEvent, retryUnfinishedEvents, dispatchLinkedInAlerts, safeError,
 };

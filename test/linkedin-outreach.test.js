@@ -9,14 +9,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 
-const { linkedinConfig, pushQuota, inmailCredits, pushDayBlock, businessDaysBetween, addDays, dayKeyOf } = require('../integrations/linkedin-config');
-const { noteFor, noteProblem, validateNoteConfig, loadNoteConfig, assignVariant, NO_NOTE, MAX_NOTE_CHARS } = require('../integrations/linkedin-notes');
+const { linkedinConfig, pushQuota, armAllocation, inmailCredits, pushDayBlock, businessDaysBetween, addDays, dayKeyOf } = require('../integrations/linkedin-config');
+const { noteFor, noteProblem, validateNoteConfig, loadNoteConfig, assignVariant, noteFirstName, noteCompany, NO_NOTE, MAX_NOTE_CHARS } = require('../integrations/linkedin-notes');
 const { STATUSES, emailStop, excludedCampaign, nextEmailDay, pushVerdict, planDailyPush, heyreachLead, eventPatch, agingPlan,
   topQuarterScore, inmailPlan, summarize, manualStopText } = require('../integrations/linkedin-outreach');
 const { planLoad, normalizeArm } = require('../integrations/linkedin-list');
 const { createLinkedInStore } = require('../integrations/linkedin-outreach-store');
 const { createHeyReachStore } = require('../integrations/heyreach-store');
-const { loadList, runDailyPush, runSweep, trackEvent, markInmailSent, markStoppedByHand, buildSummary, MAX_STOP_ATTEMPTS } = require('../integrations/linkedin-runner');
+const { loadList, runDailyPush, runSweep, trackEvent, markInmailSent, markStoppedByHand, buildSummary, MAX_STOP_ATTEMPTS, testAdd, testStop, testEvents } = require('../integrations/linkedin-runner');
 const { registerLinkedInOutreachRoutes } = require('../integrations/linkedin-routes');
 const { receiveHeyReachEvent, retryUnfinishedEvents, createLeadActions } = require('../integrations/heyreach-webhook');
 const { HeyReachError, createHeyReachClient } = require('../integrations/heyreach-client');
@@ -33,10 +33,8 @@ const silent = { warn() {}, log() {}, error() {} };
 const TUESDAY = '2026-12-01';
 const at = (day, time = '18:00:00') => new Date(`${day}T${time}Z`);          // mid-morning Pacific on that day
 const DAY_MS = 86400000;
-const FINAL_NOTES = { placeholder: false, customField: 'linkedin_note', variants: [
-  { id: 'note_a', text: 'Hi {{first_name}}, I work with staffing firms like {{company}} and would like to connect.' },
-  { id: 'note_b', text: 'Hi {{first_name}}, good to see what {{company}} is building. Open to connecting?' },
-] };
+const NOTE_FILE = require('../integrations/linkedin-note-variants.json');
+const withVariants = change => ({ ...NOTE_FILE, variants: { ...NOTE_FILE.variants, ...change } });
 
 // ── fixtures ────────────────────────────────────────────────────────────────
 
@@ -59,16 +57,19 @@ const BASE_ENV = { HEYREACH_ENABLED: 'true', HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE: 
 function harness({ leads = [], env = {}, now = at(TUESDAY) } = {}) {
   const db = createHeyReachPostgrestDouble();
   const h = { db, now, env: { ...BASE_ENV, ...env }, leads: new Map(leads.map(item => [item.id, item])), suppressed: new Set(),
-    activities: new Map(), calls: { add: [], stop: [], stopTried: 0, list: 0 }, addError: null, stopError: null, log: [], sms: [], smsResult: null };
+    activities: new Map(), calls: { add: [], stop: [], stopTried: 0, lookups: [], list: 0 }, addError: null, stopError: null, lookupError: null, memberIds: {}, log: [], sms: [], smsResult: null };
   h.store = createLinkedInStore({ env: db.env, fetchImpl: db.fetchImpl });
   h.leadMapStore = createHeyReachStore({ env: db.env, fetchImpl: db.fetchImpl });
   h.client = {
-    listCampaigns: async () => { h.calls.list += 1; return [{ id: '101', name: 'Side by side', status: 'IN_PROGRESS' }, { id: '102', name: 'Re-engage', status: 'IN_PROGRESS' }]; },
+    listCampaigns: async () => { h.calls.list += 1; return [{ id: '101', name: 'Side by side', status: 'IN_PROGRESS' }, { id: '102', name: 'Re-engage', status: 'IN_PROGRESS' },
+      { id: '999', name: 'API test', status: 'IN_PROGRESS' }]; },
     addLeadsToCampaign: async (campaignId, list, options) => {
       if (h.addError) throw h.addError;
       h.calls.add.push({ campaignId, leads: list, options });
       return { added: list.length, updated: 0, failed: 0, requests: 1 };
     },
+    // HeyReach's own record of a profile: where the member id a stop needs comes from.
+    getLead: async url => { h.calls.lookups.push(url); if (h.lookupError) throw h.lookupError; return { memberId: url in h.memberIds ? h.memberIds[url] : `member-${url.split('/').pop()}` }; },
     stopLeadInCampaign: async args => { h.calls.stopTried += 1; if (h.stopError) throw h.stopError; h.calls.stop.push(args); return { stopped: true }; },
   };
   h.deps = {
@@ -145,7 +146,8 @@ test('caps: weekdays only, the email blackout days apply, and the weekly cap is 
   let quota = pushQuota({ config, todayKey: '2026-12-04', ledger: week, env: {} });
   assert.deepEqual([quota.pushedLast7, quota.remainingWeek, quota.remainingToday, quota.allowed], [80, 20, 20, 20]);
   // The weekly cap binds even when the daily cap would allow more.
-  const heavy = linkedinConfig({ LINKEDIN_START_DATE: '2026-11-02', LINKEDIN_DAILY_CAP: '40' });
+  const heavy = linkedinConfig({ LINKEDIN_START_DATE: '2026-11-02', LINKEDIN_DAILY_CAP: '40', LINKEDIN_DAILY_SIDE_BY_SIDE: '28', LINKEDIN_DAILY_RE_ENGAGE: '12' });
+  assert.deepEqual(heavy.errors, []);
   quota = pushQuota({ config: heavy, todayKey: '2026-12-02', ledger: [{ day: '2026-11-30', requests_pushed: 40 }, { day: '2026-12-01', requests_pushed: 40 }], env: {} });
   assert.deepEqual([quota.remainingToday, quota.remainingWeek, quota.allowed], [40, 20, 20]);
   quota = pushQuota({ config: heavy, todayKey: '2026-12-03', ledger: [{ day: '2026-11-30', requests_pushed: 40 }, { day: '2026-12-01', requests_pushed: 40 }, { day: '2026-12-02', requests_pushed: 20 }], env: {} });
@@ -181,7 +183,8 @@ test('caps: the ledger reservation never grants more than the caps, however many
 
 test('caps: a real push takes only the day\'s quota, a second run the same day takes nothing, and no seven days exceed the weekly cap', async () => {
   const leads = Array.from({ length: 160 }, (_, i) => lead(`R${String(i).padStart(3, '0')}`));
-  const h = harness({ leads, env: { LINKEDIN_DAILY_CAP: '30', LINKEDIN_DAILY_CAP_WEEK1: '30' } });
+  const h = harness({ leads, env: { LINKEDIN_DAILY_CAP: '30', LINKEDIN_DAILY_CAP_WEEK1: '30', LINKEDIN_DAILY_SIDE_BY_SIDE: '20', LINKEDIN_DAILY_RE_ENGAGE: '10',
+    LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1: '20', LINKEDIN_DAILY_RE_ENGAGE_WEEK1: '10' } });
   await h.store.insertQueued(leads.map((item, i) => queuedRow(item.id, { score: 1000 - i })));
 
   const dry = await runDailyPush({ deps: h.deps });
@@ -276,6 +279,140 @@ test('caps: a push whose plan was made before another run spent the quota takes 
   assert.equal(h.rows().filter(item => item.status === 'queued').length, 17);
 });
 
+// ── the daily split between the arms ─────────────────────────────────────────
+
+test('arm split: each arm has a reserved share of the day, set by env vars; unused slots go to the other arm', () => {
+  const config = linkedinConfig({});
+  assert.deepEqual([config.splitWeek1, config.split], [{ side_by_side: 10, re_engage: 5 }, { side_by_side: 14, re_engage: 6 }]);
+  const custom = linkedinConfig({ LINKEDIN_DAILY_SIDE_BY_SIDE: '12', LINKEDIN_DAILY_RE_ENGAGE: '8', LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1: '9', LINKEDIN_DAILY_RE_ENGAGE_WEEK1: '6' });
+  assert.deepEqual([custom.errors, custom.split, custom.splitWeek1], [[], { side_by_side: 12, re_engage: 8 }, { side_by_side: 9, re_engage: 6 }]);
+  // The period's shares travel with the quota.
+  const started = linkedinConfig({ LINKEDIN_START_DATE: TUESDAY });
+  assert.deepEqual(pushQuota({ config: started, todayKey: '2026-12-07', ledger: [], env: {} }).shares, { side_by_side: 10, re_engage: 5 });
+  assert.deepEqual(pushQuota({ config: started, todayKey: '2026-12-08', ledger: [], env: {} }).shares, { side_by_side: 14, re_engage: 6 });
+  // The two shares must add up to the day's cap. If they do not, nothing is pushed until they do: no guess is made.
+  for (const env of [{ LINKEDIN_DAILY_CAP: '25' }, { LINKEDIN_DAILY_SIDE_BY_SIDE: '15' }, { LINKEDIN_DAILY_RE_ENGAGE_WEEK1: '4' }, { LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1: 'ten' }]) {
+    const bad = linkedinConfig(env);
+    assert.equal(bad.errors.length, 1, JSON.stringify([env, bad.errors]));
+    const quota = pushQuota({ config: bad, todayKey: TUESDAY, ledger: [], env: {} });
+    assert.deepEqual([quota.allowed, /^configuration: /.test(quota.block)], [0, true]);
+  }
+  assert.equal(linkedinConfig({ LINKEDIN_DAILY_CAP: '25' }).errors[0], 'LINKEDIN_DAILY_SIDE_BY_SIDE + LINKEDIN_DAILY_RE_ENGAGE (14 + 6) must equal LINKEDIN_DAILY_CAP (25)');
+  // Lowering the daily cap also lowers week 1 (never looser than the weeks after), so both periods' shares need setting.
+  assert.deepEqual(linkedinConfig({ LINKEDIN_DAILY_CAP: '10' }).errors, ['LINKEDIN_DAILY_SIDE_BY_SIDE + LINKEDIN_DAILY_RE_ENGAGE (14 + 6) must equal LINKEDIN_DAILY_CAP (10)',
+    'LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1 + LINKEDIN_DAILY_RE_ENGAGE_WEEK1 (10 + 5) must equal LINKEDIN_DAILY_CAP_WEEK1 (10)']);
+  // A cap that is itself invalid is reported once, not three times.
+  assert.deepEqual(linkedinConfig({ LINKEDIN_DAILY_CAP: 'lots' }).errors, ['LINKEDIN_DAILY_CAP is not a whole number']);
+  assert.deepEqual(linkedinConfig({ LINKEDIN_DAILY_CAP: '25', LINKEDIN_DAILY_SIDE_BY_SIDE: '17', LINKEDIN_DAILY_RE_ENGAGE: '8' }).errors, []);
+
+  const week1 = { side_by_side: 10, re_engage: 5 };
+  const later = { side_by_side: 14, re_engage: 6 };
+  const take = input => armAllocation(input).take;
+  assert.deepEqual(take({ allowed: 15, shares: week1, eligible: { side_by_side: 258, re_engage: 150 } }), { side_by_side: 10, re_engage: 5 });
+  assert.deepEqual(take({ allowed: 20, shares: later, eligible: { side_by_side: 258, re_engage: 150 } }), { side_by_side: 14, re_engage: 6 });
+  // One arm is short: its unused slots go to the other, in either direction.
+  assert.deepEqual(take({ allowed: 15, shares: week1, eligible: { side_by_side: 3, re_engage: 150 } }), { side_by_side: 3, re_engage: 12 });
+  assert.deepEqual(take({ allowed: 15, shares: week1, eligible: { side_by_side: 50, re_engage: 2 } }), { side_by_side: 13, re_engage: 2 });
+  assert.deepEqual(take({ allowed: 15, shares: week1, eligible: { side_by_side: 0, re_engage: 0 } }), { side_by_side: 0, re_engage: 0 });
+  assert.deepEqual(take({ allowed: 15, shares: week1, eligible: { side_by_side: 4, re_engage: 3 } }), { side_by_side: 4, re_engage: 3 });
+  // Fewer slots than the shares (the weekly cap binds): the shares shrink in proportion, and the total never exceeds what is left.
+  assert.deepEqual(take({ allowed: 5, shares: later, eligible: { side_by_side: 50, re_engage: 50 } }), { side_by_side: 4, re_engage: 1 });
+  assert.deepEqual(take({ allowed: 1, shares: later, eligible: { side_by_side: 0, re_engage: 9 } }), { side_by_side: 0, re_engage: 1 });
+  assert.deepEqual(take({ allowed: 0, shares: week1, eligible: { side_by_side: 50, re_engage: 50 } }), { side_by_side: 0, re_engage: 0 });
+  // A second run the same day: what each arm already used comes off its share.
+  assert.deepEqual(take({ allowed: 4, shares: week1, used: { side_by_side: 10, re_engage: 1 }, eligible: { side_by_side: 50, re_engage: 50 } }), { side_by_side: 0, re_engage: 4 });
+  assert.deepEqual(take({ allowed: 9, shares: week1, used: { side_by_side: 4, re_engage: 2 }, eligible: { side_by_side: 20, re_engage: 0 } }), { side_by_side: 9, re_engage: 0 });
+  for (let allowed = 0; allowed <= 25; allowed += 1) {
+    for (const eligible of [{ side_by_side: 30, re_engage: 30 }, { side_by_side: 2, re_engage: 30 }, { side_by_side: 30, re_engage: 1 }]) {
+      const result = take({ allowed, shares: later, eligible });
+      assert.ok(result.side_by_side + result.re_engage <= Math.min(allowed, 20), `allowed ${allowed}`);
+      assert.equal(result.side_by_side + result.re_engage, Math.min(allowed, 20, eligible.side_by_side + eligible.re_engage), `allowed ${allowed}: no slot is left unused while a lead is eligible`);
+    }
+  }
+});
+
+test('arm split: a real day pushes 10 side_by_side and 5 re_engage in week 1, 14 and 6 after, and a second run respects what was used', async () => {
+  const emailed = { stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', lastEmailedAt: '2026-11-30T18:00:00.000Z' };
+  const side = Array.from({ length: 40 }, (_, i) => lead(`S${String(i).padStart(2, '0')}`, emailed));
+  const back = Array.from({ length: 40 }, (_, i) => lead(`B${String(i).padStart(2, '0')}`));
+  const h = harness({ leads: [...side, ...back] });
+  await h.store.insertQueued([...side.map((item, i) => queuedRow(item.id, { arm: 'side_by_side', score: 70 - i })), ...back.map((item, i) => queuedRow(item.id, { score: 99 - i }))]);
+  const armsOf = call => call.leads.length;
+  const dry = await runDailyPush({ deps: h.deps });
+  assert.deepEqual([dry.summary.byArm, dry.summary.split.shares, dry.summary.split.eligible], [{ side_by_side: 10, re_engage: 5 }, { side_by_side: 10, re_engage: 5 }, { side_by_side: 40, re_engage: 40 }]);
+  assert.deepEqual(dry.push.map(item => item.leadId), ['S00', 'S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'B00', 'B01', 'B02', 'B03', 'B04'],
+    're_engage keeps its five slots although every side_by_side lead qualifies and some re_engage leads score higher');
+  const first = await h.push();
+  assert.equal(first.pushed, 15);
+  assert.deepEqual(h.calls.add.map(call => [call.campaignId, armsOf(call)]), [['101', 10], ['102', 5]]);
+  assert.equal((await h.push()).pushed, 0, 'the day is full');
+  // After week 1 the shares are 14 and 6.
+  h.now = at('2026-12-08');
+  for (const item of side) item.lastEmailedAt = '2026-12-07T18:00:00.000Z';
+  const later = await h.push();
+  assert.deepEqual([later.pushed, later.summary.byArm], [20, { side_by_side: 14, re_engage: 6 }]);
+
+  // A day that starts short of leads: the first run pushes what there is, and a later run the same day
+  // gives each arm only what is left of its share before sharing out the rest.
+  const g = harness({ leads: [...side.slice(0, 20), ...back.slice(0, 20)] });
+  for (const item of side) item.lastEmailedAt = '2026-11-30T18:00:00.000Z';
+  await g.store.insertQueued(side.slice(0, 10).map(item => queuedRow(item.id, { arm: 'side_by_side' })));
+  assert.deepEqual((await g.push()).summary.byArm, { side_by_side: 10, re_engage: 0 }, 'only side_by_side leads are queued so far');
+  await g.store.insertQueued([...side.slice(10, 20).map(item => queuedRow(item.id, { arm: 'side_by_side' })), ...back.slice(0, 20).map(item => queuedRow(item.id))]);
+  const second = await g.push();
+  assert.deepEqual([second.summary.split.usedToday, second.summary.split.shares, second.summary.byArm], [{ side_by_side: 10, re_engage: 0 }, { side_by_side: 0, re_engage: 5 }, { side_by_side: 0, re_engage: 5 }],
+    'side_by_side has used its ten for today: the five slots left are re_engage\'s');
+  assert.equal(g.ledger(TUESDAY).requests_pushed, 15);
+  assert.equal(g.rows().filter(item => item.status === 'pushed' && item.arm === 'side_by_side').length, 10);
+  assert.equal(g.rows().filter(item => item.status === 'pushed' && item.arm === 're_engage').length, 5);
+});
+
+test('pool move: a side_by_side lead whose email sequence ended without a push joins the re_engage pool and keeps its history', async () => {
+  const emailed = { stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', lastEmailedAt: '2026-11-30T18:00:00.000Z' };
+  const leads = [lead('DONEA', { contactName: 'Dana Ames' }), lead('DONEB', { stage: 'Contacted', emailStatus: 'emailed', emailStep: '3' }), lead('LIVE', emailed),
+    lead('WAITING', { stage: 'Queued', emailStatus: '', emailStep: '' }), lead('OLD'), lead('GONE', { emailStatus: 'replied' })];
+  const queue = [queuedRow('DONEA', { arm: 'side_by_side', score: 90 }), queuedRow('DONEB', { arm: 'side_by_side', score: 40 }), queuedRow('LIVE', { arm: 'side_by_side', score: 70 }),
+    queuedRow('WAITING', { arm: 'side_by_side', score: 95 }), queuedRow('OLD', { score: 70 }), queuedRow('GONE', { arm: 'side_by_side', score: 99 })];
+  const h = harness({ leads, env: { LINKEDIN_DAILY_CAP_WEEK1: '3', LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1: '2', LINKEDIN_DAILY_RE_ENGAGE_WEEK1: '1', LINKEDIN_NOTES_ENABLED: 'true' } });
+  await h.store.insertQueued(queue);
+  assert.ok(h.rows().every(item => item.original_arm === item.arm), 'a lead is loaded with its arm as its origin');
+
+  // Dry run: the plan shows the move and writes nothing.
+  const dry = await runDailyPush({ deps: h.deps });
+  assert.deepEqual(dry.move, [{ leadId: 'DONEA', from: 'side_by_side', to: 're_engage' }, { leadId: 'DONEB', from: 'side_by_side', to: 're_engage' }]);
+  assert.deepEqual([dry.summary.movedToReEngage, dry.summary.movedPushedToday, dry.summary.split.eligible], [2, 1, { side_by_side: 1, re_engage: 3 }]);
+  assert.ok(h.rows().every(item => item.arm === item.original_arm && item.arm_moved_at === null));
+  // side_by_side has one eligible lead for its two slots, so re_engage gets the spare one: DONEA (90) then OLD (70).
+  assert.deepEqual(dry.push.map(item => [item.leadId, item.arm, item.originalArm, item.campaignId]), [['LIVE', 'side_by_side', 'side_by_side', '101'],
+    ['DONEA', 're_engage', 'side_by_side', '102'], ['OLD', 're_engage', 're_engage', '102']]);
+  // A lead still waiting for Email 1 is not moved, and a lead that replied leaves the queue instead.
+  assert.deepEqual(dry.waiting.filter(item => item.leadId === 'WAITING').map(item => [item.arm, item.reason]), [['side_by_side', 'email_1_not_sent_yet']]);
+  assert.deepEqual(dry.suppress, [{ leadId: 'GONE', reason: 'email_reply' }]);
+
+  const result = await runDailyPush({ deps: h.deps, apply: true, confirm: dry.digest });
+  assert.deepEqual([result.pushed, result.totals.moved], [3, 2]);
+  const moved = h.rowOf('DONEA');
+  assert.deepEqual([moved.status, moved.arm, moved.original_arm, moved.arm_moved_at, moved.heyreach_campaign_id], ['pushed', 're_engage', 'side_by_side', h.now.toISOString(), '102']);
+  assert.ok(['B1', 'B2'].includes(moved.note_variant) && moved.note_text.startsWith('Hi Dana, '), 'it gets a re_engage note, pushed to the re_engage campaign');
+  // Moved but not pushed today: it is in the re_engage pool from now on.
+  assert.deepEqual((({ status, arm, original_arm, arm_moved_at }) => [status, arm, original_arm, arm_moved_at])(h.rowOf('DONEB')), ['queued', 're_engage', 'side_by_side', h.now.toISOString()]);
+  assert.deepEqual([h.rowOf('LIVE').arm, h.rowOf('WAITING').arm, h.rowOf('OLD').original_arm], ['side_by_side', 'side_by_side', 're_engage']);
+  assert.deepEqual(h.calls.add.map(call => [call.campaignId, call.leads.map(item => item.profileUrl.split('/').pop())]), [['101', ['live']], ['102', ['donea', 'old']]]);
+  // The next day it is pushed as a re_engage lead and counts against the re_engage share.
+  h.now = at('2026-12-02');
+  h.leads.get('LIVE').lastEmailedAt = '2026-12-01T18:00:00.000Z';
+  const next = await h.push();
+  assert.deepEqual(next.push.map(item => [item.leadId, item.arm, item.originalArm]), [['DONEB', 're_engage', 'side_by_side']]);
+  assert.deepEqual(next.move, [], 'a lead is moved once');
+
+  // Reporting still shows where each lead came from: moved leads are their own group.
+  await trackEvent({ store: h.store, leadId: 'DONEA', type: 'connection_request_sent', at: h.now.toISOString() });
+  await trackEvent({ store: h.store, leadId: 'DONEA', type: 'connection_request_accepted', at: h.now.toISOString() });
+  const summary = await buildSummary({ deps: h.deps });
+  assert.deepEqual(summary.byArm.map(group => [group.key, group.pushed, group.sent, group.accepted]),
+    [['re_engage', 1, 0, 0], ['re_engage_from_side_by_side', 2, 1, 1], ['side_by_side', 1, 0, 0]]);
+});
+
 // ── who is pushed, and when ─────────────────────────────────────────────────
 
 test('eligibility: a reply, an opt-out, a bounce, a booking or a hold on the email side stops LinkedIn outreach', () => {
@@ -357,11 +494,18 @@ test('Arm A (side_by_side): pushed only when the next email, by the real sends a
   const sentMonday = contacted({ emailStep: '1', lastEmailedAt: '2026-11-30T16:30:00.000Z' });
   assert.equal(verdict(sentMonday, { when: at('2026-11-30', '19:00:00').getTime() }).reason, 'email_not_due_yet');
   assert.equal(verdict(sentMonday).ok, true);
-  // No email is coming at all: the lead waits; it is not dropped.
+  // The sequence is over and the lead was never pushed: it joins the re_engage pool.
   for (const overrides of [{ stage: 'Done', emailStatus: 'done' }, contacted({ emailStep: '3' })]) {
-    const none = verdict(overrides);
-    assert.deepEqual([none.ok, none.reason, none.final], [false, 'no_email_due', false]);
+    assert.deepEqual(verdict(overrides), { ok: true, moveTo: 're_engage' });
   }
+  // Email still owns the lead but its next email cannot be dated (the ledger already shows that step sent): it waits where it is.
+  const stale = contacted({ emailStep: '1', lastEmailedAt: '2026-11-27T18:00:00.000Z' });
+  const staleLedger = [{ leadId: 'L', sourceLeadId: 'L', eventType: 'initial_email_sent', occurredAt: '2026-11-27T18:00:00.000Z' },
+    { leadId: 'L', sourceLeadId: 'L', eventType: 'follow_up_sent', occurredAt: '2026-11-30T18:00:00.000Z', metadata: { sequenceStep: 2 } }];
+  const waits = verdict(stale, { activities: staleLedger });
+  assert.deepEqual([waits.ok, waits.reason, waits.final], [false, 'no_email_due', false]);
+  // A re_engage row is never moved anywhere.
+  assert.deepEqual(pushVerdict(row('L'), lead('L'), { suppressedEmails: new Set(), now, env: {}, todayKey: TUESDAY }), { ok: true });
 });
 
 test('Arm B (re_engage) waits while email is still working the lead; nobody replied, opted out, bounced, booked or in an excluded campaign is ever pushed', () => {
@@ -387,7 +531,7 @@ test('Arm B (re_engage) waits while email is still working the lead; nobody repl
   assert.equal(pushVerdict(row('L', { status: 'pushed' }), lead('L'), { suppressedEmails: new Set(), now, env: {}, todayKey: TUESDAY }).reason, 'status_pushed');
 });
 
-test('the daily plan: Arm A first, then Arm B fills the rest, highest score first, inside the quota', () => {
+test('the daily plan: side_by_side then re_engage, highest score first in each, inside the quota', () => {
   const emailed = at1 => ({ stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', lastEmailedAt: at1 });
   const leads = [
     lead('A1', emailed('2026-11-30T18:00:00.000Z')), lead('A2', emailed('2026-11-30T18:00:00.000Z')),   // Email 2 on Thursday
@@ -404,15 +548,16 @@ test('the daily plan: Arm A first, then Arm B fills the rest, highest score firs
   const quota = allowed => ({ ...pushQuota({ config, todayKey: TUESDAY, ledger: [], env: {} }), allowed });
 
   let plan = planDailyPush({ ...args, quota: quota(4) });
-  assert.deepEqual(plan.push.map(item => item.leadId), ['A2', 'A1', 'B1', 'B2'], 'both Arm A leads before any Arm B lead, even a higher-scoring one');
+  assert.deepEqual(plan.push.map(item => item.leadId), ['A2', 'A1', 'B1', 'B2'], 'each arm in score order; only two side_by_side leads qualify, so re_engage takes the other two slots');
   assert.deepEqual(plan.push.map(item => item.campaignId), ['101', '101', '102', '102']);
   assert.deepEqual(plan.suppress, [{ leadId: 'GONE', reason: 'email_reply' }]);
   assert.deepEqual(plan.summary.waitingReasons, { email_not_due_yet: 1, email_1_not_sent_yet: 1, over_quota: 1 });
   assert.deepEqual(plan.summary.byArm, { side_by_side: 2, re_engage: 2 });
   assert.ok(plan.push.every(item => item.noteVariant === NO_NOTE && item.noteText === ''), 'notes are off unless LINKEDIN_NOTES_ENABLED is true');
-  assert.deepEqual(plan.push[0], { leadId: 'A2', arm: 'side_by_side', score: 70, profileKey: 'linkedin.com/in/a2', profileUrl: 'https://www.linkedin.com/in/a2',
-    campaignId: '101', campaignName: 'Side by side', firstName: 'FirstA2', lastName: 'LastA2', company: 'Company A2', email: 'a2@example.test',
-    noteVariant: NO_NOTE, noteText: '', emailStep: 2, emailDay: '2026-12-03' });
+  assert.deepEqual(plan.push[0], { leadId: 'A2', arm: 'side_by_side', originalArm: 'side_by_side', moved: false, score: 70, profileKey: 'linkedin.com/in/a2',
+    profileUrl: 'https://www.linkedin.com/in/a2', campaignId: '101', campaignName: 'Side by side', firstName: 'FirstA2', lastName: 'LastA2',
+    company: 'Company A2', email: 'a2@example.test', noteVariant: NO_NOTE, noteText: '', emailStep: 2, emailDay: '2026-12-03' });
+  assert.deepEqual(plan.move, []);
 
   // A quota of one takes the best Arm A lead only. Zero (a weekend) takes nobody.
   assert.deepEqual(planDailyPush({ ...args, quota: quota(1) }).push.map(item => item.leadId), ['A2']);
@@ -438,78 +583,124 @@ test('the daily plan: Arm A first, then Arm B fills the rest, highest score firs
 
 // ── notes ───────────────────────────────────────────────────────────────────
 
-test('notes: two or three variants, 300 characters at most, no pricing, assigned per lead and rendered', () => {
-  const config = validateNoteConfig(FINAL_NOTES);
-  assert.equal(config.placeholder, false);
-  // The same lead always gets the same variant, and the split is close to even.
-  const counts = { note_a: 0, note_b: 0 };
-  for (let i = 0; i < 400; i += 1) counts[assignVariant(`lead-${i}`, config.variants).id] += 1;
-  assert.ok(counts.note_a > 150 && counts.note_b > 150, JSON.stringify(counts));
-  assert.equal(assignVariant('lead-7', config.variants).id, assignVariant('lead-7', config.variants).id);
+test('notes: two variants per arm with the owner\'s copy, variables filled in per lead, 280 characters at most', () => {
+  const config = loadNoteConfig();
+  assert.deepEqual([config.placeholder, config.customField, MAX_NOTE_CHARS], [false, 'linkedin_note', 280]);
+  // The copy, exactly as the owner gave it.
+  assert.deepEqual(config.variants, {
+    side_by_side: [
+      { id: 'A1', text: "Hi {first_name}, I sent you an email about booking meetings with employers who need workers for {company}. Figured I'd connect here too in case LinkedIn is easier." },
+      { id: 'A2', text: 'Hi {first_name}, I help industrial staffing agencies land meetings with employers who are hiring, and we only get paid for meetings that actually happen. Would be great to connect.' }],
+    re_engage: [
+      { id: 'B1', text: 'Hi {first_name}, I reached out by email a while back about winning more employer accounts for {company}. Not sure it landed, so connecting here instead.' },
+      { id: 'B2', text: 'Hi {first_name}, I work with staffing agencies on landing new employer accounts. Always good to connect with agency owners.' }],
+  });
 
-  const note = noteFor({ leadId: 'lead-7', firstName: 'Anna', company: 'Acme Staffing' }, { enabled: true, config });
-  assert.ok(['note_a', 'note_b'].includes(note.variant));
-  assert.ok(note.text.includes('Anna') && note.text.includes('Acme Staffing') && !note.text.includes('{{'));
-  assert.ok(note.text.length <= MAX_NOTE_CHARS);
+  // A lead gets one of its own arm's variants, always the same one, and each arm's split is close to even.
+  const counts = { A1: 0, A2: 0, B1: 0, B2: 0 };
+  for (let i = 0; i < 400; i += 1) for (const arm of ['side_by_side', 're_engage']) counts[assignVariant(`lead-${i}`, config.variants[arm]).id] += 1;
+  assert.ok(Object.values(counts).every(count => count > 150), JSON.stringify(counts));
+  const idFor = (arm, variant) => Array.from({ length: 60 }, (_, i) => `lead-${i}`).find(id => assignVariant(id, config.variants[arm]).id === variant);
+  const render = (arm, variant, who = {}) => noteFor({ leadId: idFor(arm, variant), arm, contactName: 'Anna Lee', company: 'Acme Staffing', ...who }, { enabled: true });
+  // Rendered here, per lead: nothing is left for HeyReach to fill in.
+  assert.deepEqual(render('side_by_side', 'A1'), { variant: 'A1', text: "Hi Anna, I sent you an email about booking meetings with employers who need workers for Acme Staffing. Figured I'd connect here too in case LinkedIn is easier." });
+  assert.deepEqual(render('side_by_side', 'A2'), { variant: 'A2', text: 'Hi Anna, I help industrial staffing agencies land meetings with employers who are hiring, and we only get paid for meetings that actually happen. Would be great to connect.' });
+  assert.deepEqual(render('re_engage', 'B1'), { variant: 'B1', text: 'Hi Anna, I reached out by email a while back about winning more employer accounts for Acme Staffing. Not sure it landed, so connecting here instead.' });
+  assert.deepEqual(render('re_engage', 'B2'), { variant: 'B2', text: 'Hi Anna, I work with staffing agencies on landing new employer accounts. Always good to connect with agency owners.' });
   // Off: no note at all, and it is recorded as such.
-  assert.deepEqual(noteFor({ leadId: 'lead-7', firstName: 'Anna', company: 'Acme' }, { enabled: false, config }), { variant: NO_NOTE, text: '' });
-  // A lead with no first name is not sent "Hi ,": it is not pushed.
-  assert.equal(noteFor({ leadId: 'lead-7', firstName: '', company: 'Acme' }, { enabled: true, config }).problem, 'note_needs_first_name');
-  // A long company name can push a note over the limit: that lead is not pushed either.
-  assert.equal(noteFor({ leadId: 'lead-7', firstName: 'Anna', company: 'X'.repeat(280) }, { enabled: true, config }).problem, 'note_too_long');
+  assert.deepEqual(noteFor({ leadId: 'lead-7', arm: 're_engage', contactName: 'Anna Lee', company: 'Acme' }, { enabled: false }), { variant: NO_NOTE, text: '' });
+
+  // Fail closed on an unfilled variable: no usable first name, or no company where the variant names one.
+  for (const contactName of ['', 'J. Smith', 'info@acme.example', 'Dr.', '{first_name}']) {
+    assert.deepEqual(render('re_engage', 'B2', { contactName }), { problem: 'note_unfilled_first_name', variant: 'B2' }, contactName);
+  }
+  assert.deepEqual(render('side_by_side', 'A1', { company: '' }), { problem: 'note_unfilled_company', variant: 'A1' });
+  assert.deepEqual(render('re_engage', 'B1', { company: '   ' }), { problem: 'note_unfilled_company', variant: 'B1' });
+  assert.equal(render('side_by_side', 'A2', { company: '' }).variant, 'A2', 'a variant that does not name the company does not need one');
+  // Fail closed over 280 characters: a long company name is not trimmed to fit, the lead is not pushed.
+  assert.deepEqual(render('side_by_side', 'A1', { company: 'X'.repeat(140) }), { problem: 'note_too_long', variant: 'A1' });
+  assert.equal(render('side_by_side', 'A1', { company: 'X'.repeat(134) }).text.length, 280, 'exactly 280 is allowed');
+  assert.deepEqual(render('side_by_side', 'A1', { company: 'X'.repeat(135) }), { problem: 'note_too_long', variant: 'A1' });
+  // The name and the company as the emails write them; a brace in a CRM value can never read as a variable.
+  assert.deepEqual(['Dr. Anna Lee', 'Mary-Anne Cole', 'AJ Bless', 'J. Smith', 'X'].map(noteFirstName), ['Anna', 'Mary-Anne', 'AJ', '', '']);
+  assert.deepEqual(['Acme Staffing | Home', 'Acme - Staffing Agency', 'Mary-Anne\'s Crew', '  Acme   Labor '].map(noteCompany), ['Acme Staffing', 'Acme', 'Mary-Anne\'s Crew', 'Acme Labor']);
+  assert.match(render('side_by_side', 'A1', { company: 'Acme {Labor}' }).text, /workers for Acme Labor\./);
 
   assert.equal(noteProblem('Hi Anna, would like to connect.'), '');
+  assert.equal(noteProblem('x'.repeat(280)), '');
+  assert.match(noteProblem('x'.repeat(281)), /281 characters; the limit is 280/);
+  for (const text of ['Hi {first_name}, hello', 'Hi Anna } hello', 'Hi {{first_name}}']) assert.equal(noteProblem(text), 'the note has an unfilled variable', text);
   for (const text of ['We charge $500 per meeting', 'Our pricing is simple', 'No retainer and no fee', 'Free trial for 30 days', 'only 10% of firms']) {
     assert.equal(noteProblem(text), 'the note mentions pricing', text);
   }
-  assert.match(noteProblem('x'.repeat(301)), /301 characters/);
   assert.equal(noteProblem(''), 'the note is empty');
 
-  const bad = change => () => validateNoteConfig({ ...FINAL_NOTES, ...change });
-  assert.throws(bad({ variants: [FINAL_NOTES.variants[0]] }), /two or three variants/);
-  assert.throws(bad({ variants: [...FINAL_NOTES.variants, ...FINAL_NOTES.variants] }), /two or three variants/);
-  assert.throws(bad({ variants: [FINAL_NOTES.variants[0], { id: 'note_a', text: 'Hi {{first_name}}' }] }), /defined twice/);
-  assert.throws(bad({ variants: [FINAL_NOTES.variants[0], { id: 'note_b', text: 'Hi {{first_name}}, only $99 a month' }] }), /mentions pricing/);
-  assert.throws(bad({ variants: [FINAL_NOTES.variants[0], { id: 'note_b', text: 'Hi {{nickname}}' }] }), /unknown placeholder/);
-  assert.throws(bad({ variants: [FINAL_NOTES.variants[0], { id: 'note_b', text: 'x'.repeat(301) }] }), /longer than 300/);
-  assert.throws(bad({ customField: 'note text' }), /customField/);
+  // The file is checked when it is read.
+  const [a1, a2] = NOTE_FILE.variants.side_by_side;
+  assert.throws(() => validateNoteConfig(withVariants({ re_engage: [NOTE_FILE.variants.re_engage[0]] })), /re_engage needs two or three variants/);
+  assert.throws(() => validateNoteConfig(withVariants({ side_by_side: [a1, a2, a1, a2] })), /side_by_side needs two or three variants/);
+  assert.throws(() => validateNoteConfig(withVariants({ re_engage: [a1, { id: 'B2', text: 'Hi {first_name}' }] })), /variant A1 is defined twice/);
+  assert.throws(() => validateNoteConfig(withVariants({ side_by_side: [a1, { id: 'A2', text: 'Hi {first_name}, only $99 a month' }] })), /A2 mentions pricing/);
+  assert.throws(() => validateNoteConfig(withVariants({ side_by_side: [a1, { id: 'A2', text: 'Hi {nickname}' }] })), /A2 uses an unknown variable \{nickname\}/);
+  assert.throws(() => validateNoteConfig(withVariants({ side_by_side: [a1, { id: 'A2', text: 'Hi {first_name' }] })), /A2 has a stray brace/);
+  assert.throws(() => validateNoteConfig(withVariants({ side_by_side: [a1, { id: 'A2', text: 'x'.repeat(281) }] })), /A2 is empty or longer than 280/);
+  assert.throws(() => validateNoteConfig({ ...NOTE_FILE, customField: 'note text' }), /customField/);
+  // Copy marked as placeholder can never be sent.
+  assert.deepEqual(noteFor({ leadId: 'L', arm: 're_engage', contactName: 'Anna Lee', company: 'Acme' }, { enabled: true, config: validateNoteConfig({ ...NOTE_FILE, placeholder: true }) }),
+    { problem: 'note_copy_is_placeholder' });
 });
 
-test('notes: the committed copy is placeholder, and placeholder copy can never be sent', async () => {
-  const shipped = loadNoteConfig();
-  assert.equal(shipped.placeholder, true);
-  assert.equal(shipped.customField, 'linkedin_note');
-  assert.ok(shipped.variants.length >= 2 && shipped.variants.length <= 3);
-  assert.ok(shipped.variants.every(variant => /PLACEHOLDER/.test(variant.text)));
-  assert.deepEqual(noteFor({ leadId: 'L', firstName: 'Anna', company: 'Acme' }, { enabled: true }), { problem: 'note_copy_is_placeholder' });
-
-  // LINKEDIN_NOTES_ENABLED=true with placeholder copy: nobody is pushed, with or without a note.
-  const h = harness({ leads: [lead('A'), lead('B')], env: { LINKEDIN_NOTES_ENABLED: 'true' } });
-  await h.store.insertQueued([queuedRow('A'), queuedRow('B')]);
+test('notes: a push sends each lead its own arm\'s note; a lead whose note cannot be rendered is not pushed', async () => {
+  const emailed = { stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', lastEmailedAt: '2026-11-30T18:00:00.000Z' };
+  // A lead id whose variant is B1, the re_engage note that names the company.
+  const LONG = ['LONGA', 'LONGB', 'LONGC', 'LONGD', 'LONGE', 'LONGF'].find(id => assignVariant(id, loadNoteConfig().variants.re_engage).id === 'B1');
+  const leads = [lead('SIDE', { contactName: 'Sam Ortiz', company: 'Ortiz Labor | Home', ...emailed }), lead('BACK', { contactName: 'Bea Novak', company: 'Novak Crews' }),
+    lead('NONAME', { contactName: 'J. Doe', company: 'Doe Staffing' }), lead(LONG, { contactName: 'Lou Vega', company: 'V'.repeat(150) })];
+  const h = harness({ leads, env: { LINKEDIN_NOTES_ENABLED: 'true' } });
+  await h.store.insertQueued([queuedRow('SIDE', { arm: 'side_by_side' }), queuedRow('BACK'), queuedRow('NONAME'), queuedRow(LONG)]);
   const result = await h.push();
-  assert.equal(result.pushed, 0);
-  assert.deepEqual(result.summary.waitingReasons, { note_copy_is_placeholder: 2 });
-  assert.equal(h.calls.add.length, 0);
-  assert.equal(h.ledger(TUESDAY).requests_pushed, 0);
+  assert.equal(result.pushed, 2);
+  // NONAME has no first name to greet; the long company name would take its note over 280 characters. Neither is pushed.
+  assert.deepEqual(result.waiting.filter(item => item.leadId === 'NONAME').map(item => item.reason), ['note_unfilled_first_name']);
+  assert.deepEqual(result.waiting.filter(item => item.leadId === LONG).map(item => [item.reason, item.detail]), [['note_too_long', 'B1']]);
+  assert.deepEqual([h.rowOf('NONAME').status, h.rowOf(LONG).status], ['queued', 'queued']);
+  const side = h.rowOf('SIDE');
+  const back = h.rowOf('BACK');
+  assert.ok(['A1', 'A2'].includes(side.note_variant) && ['B1', 'B2'].includes(back.note_variant), `${side.note_variant} ${back.note_variant}`);
+  assert.ok(side.note_text.startsWith('Hi Sam, ') && back.note_text.startsWith('Hi Bea, '));
+  if (side.note_variant === 'A1') assert.ok(side.note_text.includes('workers for Ortiz Labor.'), 'the company as the emails write it');
+  for (const stored of [side, back]) assert.ok(stored.note_text.length <= 280 && !/[{}]/.test(stored.note_text));
+  // What HeyReach receives: the rendered text as the lead's custom field, for {linkedin_note} in the step.
+  const sent = h.calls.add.flatMap(call => call.leads);
+  assert.equal(sent.find(item => item.profileUrl.endsWith('/side')).customUserFields.find(field => field.name === 'linkedin_note').value, side.note_text);
+  assert.equal(sent.find(item => item.profileUrl.endsWith('/back')).customUserFields.find(field => field.name === 'linkedin_note').value, back.note_text);
+  assert.equal(sent.some(item => item.profileUrl.endsWith('/noname')), false);
+
+  // Copy marked as placeholder: nobody is pushed, with or without a note.
+  const config = linkedinConfig({ LINKEDIN_START_DATE: TUESDAY, LINKEDIN_NOTES_ENABLED: 'true' });
+  const plan = planDailyPush({ rows: [row('BACK')], leadsById: new Map(leads.map(item => [item.id, item])), suppressedEmails: new Set(), config,
+    campaigns: { side_by_side: null, re_engage: { id: '102', name: 'Re-engage', status: 'IN_PROGRESS' } }, noteConfig: validateNoteConfig({ ...NOTE_FILE, placeholder: true }),
+    quota: pushQuota({ config, todayKey: TUESDAY, ledger: [], env: {} }), now: at(TUESDAY).getTime(), env: {} });
+  assert.deepEqual([plan.push.length, plan.summary.waitingReasons], [0, { note_copy_is_placeholder: 1 }]);
 });
 
 test('notes: the rendered note goes to HeyReach as the lead\'s custom field, and the variant and text are stored on the lead', async () => {
   const item = { profileUrl: 'https://www.linkedin.com/in/a', firstName: 'Anna', lastName: 'Lee', company: 'Acme', email: 'a@example.test',
-    noteVariant: 'note_a', noteText: 'Hi Anna, would like to connect.' };
+    noteVariant: 'B2', noteText: 'Hi Anna, would like to connect.' };
   assert.deepEqual(heyreachLead(item, 'linkedin_note'), { profileUrl: 'https://www.linkedin.com/in/a', firstName: 'Anna', lastName: 'Lee',
     companyName: 'Acme', emailAddress: 'a@example.test', customUserFields: [{ name: 'first_name', value: 'Anna' }, { name: 'last_name', value: 'Lee' },
       { name: 'company', value: 'Acme' }, { name: 'email', value: 'a@example.test' }, { name: 'linkedin_note', value: 'Hi Anna, would like to connect.' }] });
   // Notes off: the field is not sent at all, so HeyReach has no value for the variable.
   assert.equal(heyreachLead({ ...item, noteVariant: NO_NOTE, noteText: '' }, 'linkedin_note').customUserFields.some(field => field.name === 'linkedin_note'), false);
 
-  // With final copy the plan carries each lead's variant and text, and the real client accepts the payload.
-  const leads = [lead('A'), lead('B'), lead('C')];
+  // The real client accepts a planned push, note included.
+  const leads = [lead('A', { contactName: 'Anna Lee' }), lead('B', { contactName: 'Bo Chen' }), lead('C', { contactName: 'Cy Diaz' })];
   const config = linkedinConfig({ LINKEDIN_START_DATE: TUESDAY, LINKEDIN_NOTES_ENABLED: 'true' });
   const plan = planDailyPush({ rows: leads.map(l => row(l.id)), leadsById: new Map(leads.map(l => [l.id, l])), suppressedEmails: new Set(), config,
-    campaigns: { side_by_side: null, re_engage: { id: '102', name: 'Re-engage', status: 'IN_PROGRESS' } }, noteConfig: validateNoteConfig(FINAL_NOTES),
+    campaigns: { side_by_side: null, re_engage: { id: '102', name: 'Re-engage', status: 'IN_PROGRESS' } },
     quota: pushQuota({ config, todayKey: TUESDAY, ledger: [], env: {} }), now: at(TUESDAY).getTime(), env: {} });
   assert.equal(plan.push.length, 3);
-  assert.ok(plan.push.every(i => ['note_a', 'note_b'].includes(i.noteVariant) && i.noteText.includes(i.firstName) && i.noteText.length <= 300));
+  assert.ok(plan.push.every(i => ['B1', 'B2'].includes(i.noteVariant) && i.noteText.startsWith(`Hi ${i.firstName}, `) && i.noteText.length <= 280));
   const sent = [];
   const client = createHeyReachClient({ env: { HEYREACH_ENABLED: 'true', HEYREACH_API_KEY: 'test-key-not-real-0123456789' },
     fetchImpl: async (_url, options) => { sent.push(JSON.parse(options.body)); return { ok: true, status: 200, headers: { get: () => null }, text: async () => '{"addedLeadsCount":3}' }; } });
@@ -521,7 +712,7 @@ test('notes: the rendered note goes to HeyReach as the lead\'s custom field, and
   await h.store.insertQueued([queuedRow('A')]);
   await h.push();
   const stored = h.rowOf('A');
-  assert.deepEqual([stored.status, stored.note_variant, stored.note_text, stored.heyreach_campaign_id], ['pushed', NO_NOTE, '', '102']);
+  assert.deepEqual([stored.status, stored.note_variant, stored.note_text, stored.heyreach_campaign_id, stored.arm, stored.original_arm], ['pushed', NO_NOTE, '', '102', 're_engage', 're_engage']);
   assert.equal(stored.pushed_at, at(TUESDAY).toISOString());
   assert.equal(h.db.rows.heyreach_leads.get('linkedin.com/in/a').lead_id, 'A', 'the profile mapping lets webhook events find the lead');
 });
@@ -626,13 +817,13 @@ test('tracking: events update the row and the ledger exactly once, through the r
 // ── suppression, both directions ────────────────────────────────────────────
 
 /** The webhook pipeline with real stores, a CRM double and LinkedIn tracking wired as in server.js. */
-function webhookDeps(h, { failTracking = () => false } = {}) {
+function webhookDeps(h, { failTracking = () => false, env = {} } = {}) {
   const log = [];
   const readLead = async id => (h.leads.has(id) ? { ...h.leads.get(id) } : null);
   const writeLead = async (id, patch) => { log.push(`write:${Object.keys(patch).sort().join('+')}`); Object.assign(h.leads.get(id), patch); };
   const ledger = [];
   return { log, ledger, deps: {
-    store: h.leadMapStore, locks: new KeyedLock(), env: { SCALELAB_FAST_REPLY_ENABLED: 'true', SCALELAB_REPLY_SMS_ENABLED: 'true' }, now: () => h.now, log: () => {},
+    store: h.leadMapStore, locks: new KeyedLock(), env: { SCALELAB_FAST_REPLY_ENABLED: 'true', SCALELAB_REPLY_SMS_ENABLED: 'true', ...env }, now: () => h.now, log: () => {},
     getLeadById: readLead, getLeadByEmail: async email => [...h.leads.values()].find(item => item.email === email) || null,
     ...createLeadActions({ readLead, writeLead }),
     addSuppression: async email => { log.push('suppress'); h.suppressed.add(email); },
@@ -715,7 +906,7 @@ test('suppression, email to LinkedIn: an email reply, opt-out, bounce or booking
   const h = harness({ leads: ids.map(id => lead(id)) });
   await h.store.insertQueued(ids.map(id => queuedRow(id)));
   await h.store.transition('QUEUED', { status: 'queued' }, { score: 1 });
-  h.env.LINKEDIN_DAILY_CAP_WEEK1 = '5';
+  Object.assign(h.env, { LINKEDIN_DAILY_CAP_WEEK1: '5', LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1: '3', LINKEDIN_DAILY_RE_ENGAGE_WEEK1: '2' });
   await h.push();                                                   // five pushed; QUEUED (lowest score) waits
   assert.equal(h.rowOf('QUEUED').status, 'queued');
   await trackEvent({ store: h.store, leadId: 'REPLY', type: 'connection_request_sent', at: h.now.toISOString(), memberId: '900' });
@@ -743,8 +934,11 @@ test('suppression, email to LinkedIn: an email reply, opt-out, bounce or booking
   }
   assert.equal(h.rowOf('FINE').status, 'pushed', 'a lead with no email-side stop is left alone');
   // The stop names the campaign and the profile, and HeyReach's member id when an event supplied it.
-  assert.deepEqual(h.calls.stop.find(call => call.leadUrl.endsWith('/reply')), { campaignId: '102', leadUrl: 'https://www.linkedin.com/in/reply', leadMemberId: '900' });
-  assert.deepEqual(h.calls.stop.find(call => call.leadUrl.endsWith('/optout')), { campaignId: '102', leadUrl: 'https://www.linkedin.com/in/optout', leadMemberId: '' });
+  // The stop names the campaign, the profile and the member id HeyReach requires, read from HeyReach's own record of the profile.
+  assert.deepEqual(h.calls.stop.find(call => call.leadUrl.endsWith('/reply')), { campaignId: '102', leadUrl: 'https://www.linkedin.com/in/reply', leadMemberId: 'member-reply' });
+  assert.deepEqual(h.calls.stop.find(call => call.leadUrl.endsWith('/optout')), { campaignId: '102', leadUrl: 'https://www.linkedin.com/in/optout', leadMemberId: 'member-optout' });
+  assert.equal(h.calls.lookups.length, 4, 'one lookup per stop');
+  assert.equal(h.rowOf('OPTOUT').heyreach_member_id, 'member-optout', 'and it is kept on the row');
   // A second sweep stops nobody again.
   assert.equal((await runSweep({ deps: h.deps, apply: true })).stopped, 0);
   assert.equal(h.calls.stop.length, 4);
@@ -866,6 +1060,153 @@ test('suppression, email to LinkedIn: an owner alert that is not delivered is ne
   u.deps.readLeadStates = async () => { throw new Error('lead state unreadable (HTTP 503)'); };
   await assert.rejects(() => runSweep({ deps: u.deps, apply: true }), /unreadable/);
   assert.equal(u.rowOf('E').status, 'pushed');
+});
+
+test('stopping a lead: the member id HeyReach requires comes from its own record of the profile, and no id means no silent success', async () => {
+  // The real client: GetLead by profile URL returns linkedin_id; StopLeadInCampaign is sent campaignId, leadMemberId and leadUrl.
+  const sent = [];
+  const client = createHeyReachClient({ env: { HEYREACH_ENABLED: 'true', HEYREACH_API_KEY: 'test-key-not-real-0123456789' },
+    fetchImpl: async (url, options) => {
+      sent.push([String(url).replace(/^https:\/\/[^/]+/, ''), JSON.parse(options.body), options.headers['X-API-KEY'] ? 'key sent in header' : 'no key']);
+      const body = String(url).endsWith('/lead/GetLead') ? '{"linkedin_id":"58344979","firstName":"John","lastName":"Doe","companyName":"ACME"}' : '';
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => body };
+    } });
+  assert.deepEqual(await client.getLead('https://www.linkedin.com/in/john-doe'), { memberId: '58344979', fullName: 'John Doe', company: 'ACME' });
+  assert.deepEqual(await client.stopLeadInCampaign({ campaignId: '123', leadUrl: 'https://www.linkedin.com/in/john-doe', leadMemberId: '58344979' }), { stopped: true });
+  assert.deepEqual(sent, [['/api/public/lead/GetLead', { profileUrl: 'https://www.linkedin.com/in/john-doe' }, 'key sent in header'],
+    ['/api/public/campaign/StopLeadInCampaign', { campaignId: 123, leadMemberId: '58344979', leadUrl: 'https://www.linkedin.com/in/john-doe' }, 'key sent in header']]);
+  // Without a member id the client refuses before any request: HeyReach would reject it anyway.
+  await assert.rejects(() => client.stopLeadInCampaign({ campaignId: '123', leadUrl: 'https://www.linkedin.com/in/john-doe' }), error => error.code === 'MEMBER_ID_UNKNOWN');
+  await assert.rejects(() => client.getLead('https://example.test/in/john'), error => error.code === 'VALIDATION_ERROR');
+  assert.equal(sent.length, 2);
+
+  const setup = async () => {
+    const h = harness({ leads: [lead('A', { contactName: 'Anna Lee', company: 'Acme Staffing' })] });
+    await h.store.insertQueued([queuedRow('A')]);
+    await h.push();
+    h.leads.get('A').emailStatus = 'replied';
+    return h;
+  };
+  // The lookup cannot be made right now, but a webhook already gave us the id: that one is used.
+  let h = await setup();
+  await trackEvent({ store: h.store, leadId: 'A', type: 'connection_request_sent', at: h.now.toISOString(), memberId: '900' });
+  h.lookupError = new HeyReachError('HeyReach request failed (503)', { status: 503, retryable: true, code: 'REQUEST_ERROR' });
+  assert.equal((await runSweep({ deps: h.deps, apply: true })).stopped, 1);
+  assert.deepEqual(h.calls.stop, [{ campaignId: '102', leadUrl: 'https://www.linkedin.com/in/a', leadMemberId: '900' }]);
+  // The lookup cannot be made and there is no id at all: nothing is sent, the stop stays owed and is tried again.
+  h = await setup();
+  h.lookupError = new HeyReachError('HeyReach request timed out', { retryable: true, code: 'TIMEOUT' });
+  let swept = await runSweep({ deps: h.deps, apply: true });
+  assert.deepEqual([swept.stopped, h.calls.stopTried, h.rowOf('A').heyreach_stop_attempts, h.rowOf('A').status, h.sms.length], [0, 0, 1, 'suppressed', 0]);
+  h.lookupError = null;
+  assert.equal((await runSweep({ deps: h.deps, apply: true })).stopped, 1);
+  assert.equal(h.calls.stop[0].leadMemberId, 'member-a');
+  // HeyReach does not know the profile: that cannot improve on a retry, so the owner is told at once.
+  h = await setup();
+  h.lookupError = new HeyReachError('HeyReach 404: lead not found', { status: 404, code: 'NOT_FOUND' });
+  swept = await runSweep({ deps: h.deps, apply: true });
+  assert.deepEqual([swept.stopped, h.calls.stopTried, swept.manualStops.alerted, h.rowOf('A').status], [0, 0, 1, 'suppressed']);
+  assert.match(h.sms[0], /^Stop Anna Lee at Acme Staffing in HeyReach by hand \(replied by email\)\./);
+  // HeyReach knows the profile but gives no id: the same.
+  h = await setup();
+  h.memberIds['https://www.linkedin.com/in/a'] = '';
+  swept = await runSweep({ deps: h.deps, apply: true });
+  assert.deepEqual([swept.stopped, h.calls.stopTried, swept.manualStops.alerted], [0, 0, 1]);
+  assert.match(h.rowOf('A').heyreach_stop_error, /MEMBER_ID_UNKNOWN/);
+});
+
+// ── test mode ───────────────────────────────────────────────────────────────
+
+test('test mode: one named profile in the test campaign, outside the caps and the lead tables', async () => {
+  const TESTER = 'https://www.linkedin.com/in/owner-test/';
+  const h = harness({ leads: [lead('REAL', { email: 'real@example.test' })], env: { HEYREACH_CAMPAIGN_ID_TEST: '999' } });
+  await h.store.insertQueued([queuedRow('REAL')]);
+  const untouched = () => [h.ledger(TUESDAY).requests_pushed, h.rows().length, h.rowOf('REAL').status, h.db.rows.heyreach_leads.size];
+
+  // Dry run: shows what would be sent, sends nothing.
+  const dry = await testAdd({ deps: h.deps, linkedinUrl: TESTER, firstName: 'Owner', company: 'ScaleLab', note: 'Hi Owner, this is a test note.' });
+  assert.deepEqual(dry, { dryRun: true, campaignId: '999', profileUrl: 'https://www.linkedin.com/in/owner-test', fields: ['first_name', 'company', 'linkedin_note'], noteLength: 30 });
+  assert.deepEqual([h.calls.add.length, h.calls.list], [0, 0]);
+  // Real: exactly one lead, to the test campaign, with the note as the same custom field a real push uses.
+  const added = await testAdd({ deps: h.deps, linkedinUrl: TESTER, firstName: 'Owner', company: 'ScaleLab', note: 'Hi Owner, this is a test note.', apply: true });
+  assert.deepEqual([added.dryRun, added.campaign, added.added], [false, { name: 'API test', status: 'IN_PROGRESS' }, 1]);
+  assert.deepEqual(h.calls.add, [{ campaignId: '999', options: { linkedInAccountId: null }, leads: [{ profileUrl: 'https://www.linkedin.com/in/owner-test', firstName: 'Owner',
+    companyName: 'ScaleLab', customUserFields: [{ name: 'first_name', value: 'Owner' }, { name: 'company', value: 'ScaleLab' }, { name: 'linkedin_note', value: 'Hi Owner, this is a test note.' }] }] }]);
+  // Outside the caps and the lead tables: no quota spent, no queue row, no profile mapping.
+  assert.deepEqual(untouched(), [0, 1, 'queued', 0]);
+
+  // The stop is the same lookup and call a real stop makes.
+  assert.deepEqual(await testStop({ deps: h.deps, linkedinUrl: TESTER }), { dryRun: true, campaignId: '999', profileUrl: 'https://www.linkedin.com/in/owner-test' });
+  assert.equal(h.calls.stopTried, 0);
+  assert.deepEqual(await testStop({ deps: h.deps, linkedinUrl: TESTER, apply: true }),
+    { dryRun: false, campaignId: '999', profileUrl: 'https://www.linkedin.com/in/owner-test', stopped: true, memberId: 'member-owner-test' });
+  assert.deepEqual(h.calls.stop, [{ campaignId: '999', leadUrl: 'https://www.linkedin.com/in/owner-test', leadMemberId: 'member-owner-test' }]);
+  h.stopError = new HeyReachError('HeyReach 400: lead is not in this campaign', { status: 400, code: 'VALIDATION_ERROR' });
+  await assert.rejects(() => testStop({ deps: h.deps, linkedinUrl: TESTER, apply: true }), error => error.code === 'VALIDATION_ERROR', 'a refusal from HeyReach is shown, not hidden');
+  h.stopError = null;
+  assert.deepEqual(untouched(), [0, 1, 'queued', 0]);
+
+  // Refusals.
+  const refused = async (run, code) => assert.rejects(run, error => error.code === code, code);
+  await refused(() => testAdd({ deps: h.deps, linkedinUrl: 'https://www.linkedin.com/company/acme', apply: true }), 'invalid_profile');
+  await refused(() => testAdd({ deps: h.deps, linkedinUrl: 'https://www.linkedin.com/in/real', apply: true }), 'profile_is_a_lead');
+  await refused(() => testStop({ deps: h.deps, linkedinUrl: 'https://www.linkedin.com/in/real', apply: true }), 'profile_is_a_lead');
+  await h.leadMapStore.upsertLeadMap([{ profile_key: 'linkedin.com/in/mapped', lead_id: 'REAL', source: 'push' }]);
+  await refused(() => testAdd({ deps: h.deps, linkedinUrl: 'https://www.linkedin.com/in/mapped' }), 'profile_is_a_lead');
+  for (const note of ['x'.repeat(281), 'Hi {first_name}', 'Only $5 a meeting']) await refused(() => testAdd({ deps: h.deps, linkedinUrl: TESTER, note }), 'invalid_note');
+  h.env.HEYREACH_ENABLED = 'false';
+  await refused(() => testAdd({ deps: h.deps, linkedinUrl: TESTER, apply: true }), 'INTEGRATION_DISABLED');
+  await refused(() => testStop({ deps: h.deps, linkedinUrl: TESTER, apply: true }), 'INTEGRATION_DISABLED');
+  assert.equal((await testAdd({ deps: h.deps, linkedinUrl: TESTER })).dryRun, true, 'the dry run works while the switch is off');
+  h.env.HEYREACH_ENABLED = 'true';
+  h.env.HEYREACH_CAMPAIGN_ID_TEST = '102';
+  await refused(() => testAdd({ deps: h.deps, linkedinUrl: TESTER, apply: true }), 'test_campaign_invalid');
+  assert.equal(linkedinConfig(h.env).testCampaignProblem, 'HEYREACH_CAMPAIGN_ID_TEST must not be the campaign of either arm');
+  h.env.HEYREACH_CAMPAIGN_ID_TEST = '555';
+  await refused(() => testAdd({ deps: h.deps, linkedinUrl: TESTER, apply: true }), 'test_campaign_missing');
+  delete h.env.HEYREACH_CAMPAIGN_ID_TEST;
+  await refused(() => testAdd({ deps: h.deps, linkedinUrl: TESTER }), 'test_campaign_unset');
+  await refused(() => testEvents({ deps: h.deps }), 'test_campaign_unset');
+  assert.equal(h.calls.add.length, 1, 'no refusal reached HeyReach');
+  // Before the outreach tables exist, test mode still works: only the profile mapping is checked.
+  h.env.HEYREACH_CAMPAIGN_ID_TEST = '999';
+  const early = { ...h.deps, store: { ...h.store, listIdentities: async () => { throw new Error('LinkedIn outreach storage returned 404 for linkedin_outreach'); } } };
+  assert.equal((await testAdd({ deps: early, linkedinUrl: TESTER })).dryRun, true);
+});
+
+test('test mode: webhook events from the test campaign are recorded and touch nothing, even when they name a real lead\'s address', async () => {
+  const h = harness({ leads: [lead('REAL', { email: 'real@example.test', stage: 'Contacted', emailStatus: 'emailed', emailStep: '1' })], env: { HEYREACH_CAMPAIGN_ID_TEST: '999' } });
+  const { deps, log, ledger } = webhookDeps(h, { env: { HEYREACH_CAMPAIGN_ID_TEST: '999' } });
+  const fromTest = (payload, extraLead = {}) => ({ ...payload, campaign: { id: 999, name: 'API test' },
+    lead: { ...payload.lead, profile_url: 'https://www.linkedin.com/in/owner-test', email_address: 'real@example.test', ...extraLead } });
+  for (const type of ['connection_request_sent', 'connection_request_accepted', 'message_sent']) {
+    const result = await receiveHeyReachEvent(fromTest(event(type, 'TESTER')), deps);
+    assert.deepEqual([result.status, result.orphan], ['processed', 'test_campaign'], type);
+  }
+  // A reply, and one that reads as an opt-out: on a real campaign this would hold the lead and suppress the address.
+  const reply = await receiveHeyReachEvent(fromTest(replyEvent('TESTER', 'Please unsubscribe me')), deps);
+  assert.deepEqual([reply.status, reply.orphan], ['processed', 'test_campaign']);
+  assert.deepEqual(log, [], 'no lead write, no timeline row, no suppression, no tracking');
+  assert.deepEqual([ledger.length, h.suppressed.size, h.leads.get('REAL').notes, h.sms.length], [0, 0, '', 0]);
+  const stored = [...h.db.rows.heyreach_events.values()];
+  assert.equal(stored.length, 4);
+  assert.ok(stored.every(item => item.status === 'processed' && item.orphan === true && item.orphan_reason === 'test_campaign' && item.lead_id === null
+    && !item.classification && !item.alert_status && !item.task_status), 'recorded, and nothing else');
+  // What the owner checks after a test: the events that arrived.
+  const seen = await testEvents({ deps: h.deps });
+  assert.deepEqual([seen.campaignId, seen.count, seen.events.map(item => item.type).sort(), seen.events.every(item => item.touchedALead === false && item.recordedAs === 'test_campaign')],
+    ['999', 4, ['connection_request_accepted', 'connection_request_sent', 'message_reply_received', 'message_sent'], true]);
+  assert.equal(seen.events[0].profileUrl, 'https://www.linkedin.com/in/owner-test');
+
+  // The same events from a real campaign still do their job (the address matches the real lead).
+  const real = await receiveHeyReachEvent({ ...replyEvent('TESTER', 'Please unsubscribe me'), conversation_id: 'conv-real',
+    lead: { id: '1', profile_url: 'https://www.linkedin.com/in/owner-test', email_address: 'real@example.test' } }, deps);
+  assert.equal(real.status, 'processed');
+  assert.ok(h.leads.get('REAL').notes.includes('[REPLY: Unsubscribed]') && h.suppressed.has('real@example.test'));
+  // With no test campaign configured, nothing is treated as a test.
+  const plain = webhookDeps(harness({ leads: [] }));
+  const orphan = await receiveHeyReachEvent(fromTest(event('connection_request_sent', 'TESTER')), plain.deps);
+  assert.deepEqual([orphan.status, orphan.orphan], ['processed', 'no_match']);
 });
 
 // ── 14 days, and InMail recommendations ─────────────────────────────────────
@@ -1008,7 +1349,8 @@ test('summary: requests against the caps, acceptance, replies, credits, the cand
   const leadsById = new Map([['B2', lead('B2', { contactName: 'Bo Chen', company: 'Beta Labor', emailStep: '3', lastEmailedAt: '2026-11-12T18:00:00.000Z' })],
     ['B1', lead('B1', { contactName: 'Cy Diaz', company: 'Gamma Trades', emailStep: '', campaign: '' })]]);
   const summary = summarize({ rows, ledger, quota, credits, leadsById, todayKey: '2026-12-10' });
-  assert.deepEqual(summary.requests, { pushedToday: 3, dailyCap: 20, pushedLast7: 4, weeklyCap: 100, sentToday: 2, sentLast7: 3, remainingToday: 17, week1: false, block: '' });
+  assert.deepEqual(summary.requests, { pushedToday: 3, dailyCap: 20, pushedLast7: 4, weeklyCap: 100, sentToday: 2, sentLast7: 3, remainingToday: 17, week1: false, block: '',
+    shares: { side_by_side: 14, re_engage: 6 } });
   assert.deepEqual(summary.acceptance, { sent: 6, accepted: 2, rate: 33.3 });
   assert.deepEqual(summary.replies, { total: 2, today: 1, message: 1, inmail: 1 });
   assert.deepEqual({ used: summary.inmail.used, refunded: summary.inmail.refunded, remaining: summary.inmail.remaining, recommended: summary.inmail.recommended }, { used: 1, refunded: 1, remaining: 50, recommended: 2 });
@@ -1070,7 +1412,8 @@ test('routes: all behind the dashboard auth; a real push needs the switch and th
   const call = (base, method, route, body) => fetch(`${base}${route}`, { method, headers: { authorization: 'Basic ok', 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
   await withApp(app => { app.use(express.json()); registerLinkedInOutreachRoutes(app, requireAuth, { getDeps: () => deps, env: h.env, logger: silent }); }, async base => {
     for (const [method, route] of [['POST', '/api/linkedin/outreach/load'], ['POST', '/api/linkedin/outreach/push'], ['POST', '/api/linkedin/outreach/sweep'],
-      ['POST', '/api/linkedin/outreach/A/inmail-sent'], ['POST', '/api/linkedin/outreach/A/stopped'], ['GET', '/api/linkedin/summary']]) {
+      ['POST', '/api/linkedin/outreach/A/inmail-sent'], ['POST', '/api/linkedin/outreach/A/stopped'], ['GET', '/api/linkedin/summary'],
+      ['POST', '/api/linkedin/heyreach/test/add'], ['POST', '/api/linkedin/heyreach/test/stop'], ['GET', '/api/linkedin/heyreach/test/events']]) {
       assert.equal((await fetch(`${base}${route}`, { method })).status, 401, `${method} ${route}`);
     }
     let response = await call(base, 'POST', '/api/linkedin/outreach/push', {});
@@ -1092,7 +1435,22 @@ test('routes: all behind the dashboard auth; a real push needs the switch and th
 
     response = await call(base, 'GET', '/api/linkedin/summary');
     const summary = await response.json();
-    assert.deepEqual([response.status, summary.requests.pushedToday, summary.config.notes, summary.config.notePlaceholder], [200, 2, false, true]);
+    assert.deepEqual([response.status, summary.requests.pushedToday, summary.config.notes, summary.config.notePlaceholder], [200, 2, false, false]);
+    // Test mode: refused until its own campaign id is set; then one profile per call, dry run unless apply.
+    response = await call(base, 'POST', '/api/linkedin/heyreach/test/add', { linkedinUrl: 'https://www.linkedin.com/in/owner-test', apply: true });
+    assert.deepEqual([response.status, (await response.json()).code], [409, 'test_campaign_unset']);
+    h.env.HEYREACH_CAMPAIGN_ID_TEST = '999';
+    response = await call(base, 'POST', '/api/linkedin/heyreach/test/add', { linkedinUrl: 'not a profile' });
+    assert.deepEqual([response.status, (await response.json()).code], [400, 'invalid_profile']);
+    const addsBefore = h.calls.add.length;
+    response = await call(base, 'POST', '/api/linkedin/heyreach/test/add', { linkedinUrl: 'https://www.linkedin.com/in/owner-test', apply: 'yes' });
+    assert.deepEqual([response.status, (await response.json()).dryRun, h.calls.add.length], [200, true, addsBefore], 'only apply === true is a real run');
+    response = await call(base, 'POST', '/api/linkedin/heyreach/test/add', { linkedinUrl: 'https://www.linkedin.com/in/owner-test', apply: true });
+    assert.deepEqual([response.status, (await response.json()).added, h.calls.add.length], [200, 1, addsBefore + 1]);
+    response = await call(base, 'POST', '/api/linkedin/heyreach/test/stop', { linkedinUrl: 'https://www.linkedin.com/in/owner-test', apply: true });
+    assert.deepEqual([response.status, (await response.json()).stopped], [200, true]);
+    response = await call(base, 'GET', '/api/linkedin/heyreach/test/events');
+    assert.deepEqual([response.status, (await response.json()).count], [200, 0]);
     assert.equal((await call(base, 'POST', '/api/linkedin/outreach/load', {})).status, 400);
     assert.equal((await call(base, 'POST', '/api/linkedin/outreach/bad id!/inmail-sent', {})).status, 400);
     assert.equal((await call(base, 'POST', '/api/linkedin/outreach/NOBODY/inmail-sent', {})).status, 404);
@@ -1124,8 +1482,16 @@ test('wiring: both jobs are off by default, tracking tolerates missing tables, a
   // The uncapped list push is gone: a list is loaded into the queue, and only the capped daily push reaches HeyReach.
   assert.equal(server.includes('heyreachPushInputs') || server.includes('/api/linkedin/heyreach/push'), false);
   const runner = fs.readFileSync(path.join(root, 'integrations/linkedin-runner.js'), 'utf8');
-  assert.equal((runner.match(/addLeadsToCampaign\(/g) || []).length, 1, 'one place adds leads to HeyReach');
-  assert.ok(runner.indexOf('reservePushes(') < runner.indexOf('addLeadsToCampaign('), 'and the quota is spent before it');
+  // Two places add leads to HeyReach: the capped daily push, after the quota is spent, and test mode, which
+  // adds exactly one named profile to the test campaign and nothing else.
+  assert.equal((runner.match(/addLeadsToCampaign\(/g) || []).length, 2);
+  assert.ok(runner.indexOf('reservePushes(') < runner.indexOf('addLeadsToCampaign('), 'the quota is spent before the push');
+  const testAddSource = runner.slice(runner.indexOf('async function testAdd('), runner.indexOf('async function testStop('));
+  assert.match(testAddSource, /client\.addLeadsToCampaign\(ctx\.campaignId, \[lead\], /);
+  const testMode = runner.slice(runner.indexOf('// ── Test mode'));
+  assert.equal(/reservePushes|releasePushes|insertQueued|upsertLeadMap|insertLeadMapIfAbsent|\.transition\(|\.bump\(/.test(testMode), false, 'test mode writes no ledger, queue or mapping row');
+  const webhook = fs.readFileSync(path.join(root, 'integrations/heyreach-webhook.js'), 'utf8');
+  assert.ok(webhook.indexOf('String(event.campaign.id) === testCampaignId') < webhook.indexOf('const match = await matchLead(event, deps);'), 'a test-campaign event is set aside before any lead is looked up');
   for (const file of ['linkedin-routes.js', 'linkedin-outreach.js', 'linkedin-list.js', 'linkedin-notes.js', 'linkedin-config.js', 'linkedin-outreach-store.js']) {
     assert.equal(/addLeadsToCampaign\(|sendMessage|SendMessage/.test(fs.readFileSync(path.join(root, 'integrations', file), 'utf8')), false, file);
   }
@@ -1137,7 +1503,7 @@ test('wiring: both jobs are off by default, tracking tolerates missing tables, a
     assert.match(sql, new RegExp(`REVOKE ALL ON public\\.${table} FROM PUBLIC, anon, authenticated;`));
   }
   for (const status of STATUSES) assert.ok(sql.includes(`'${status}'`), status);
-  for (const column of ['lead_id', 'linkedin_url', 'arm', 'score', 'heyreach_campaign_id', 'status', 'note_variant', 'note_text', 'pushed_at', 'request_sent_at',
+  for (const column of ['lead_id', 'linkedin_url', 'arm', 'original_arm', 'arm_moved_at', 'score', 'heyreach_campaign_id', 'status', 'note_variant', 'note_text', 'pushed_at', 'request_sent_at',
     'accepted_at', 'message_sent_at', 'inmail_sent_at', 'replied_at', 'suppressed_reason', 'manual_stop_alert_at', 'requests_pushed', 'requests_sent', 'inmail_credits_used', 'inmail_credits_refunded']) {
     assert.match(sql, new RegExp(`\\n  ${column} `), column);
   }
@@ -1146,10 +1512,11 @@ test('wiring: both jobs are off by default, tracking tolerates missing tables, a
 
   const env = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
   for (const line of ['LINKEDIN_WEEKLY_CAP=100', 'LINKEDIN_DAILY_CAP=20', 'LINKEDIN_DAILY_CAP_WEEK1=15', 'INMAIL_MONTHLY_CREDITS=50', 'LINKEDIN_NOTES_ENABLED=false',
-    'LINKEDIN_AUTO_PUSH_ENABLED=false', 'HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE=', 'HEYREACH_CAMPAIGN_ID_RE_ENGAGE=', 'LINKEDIN_START_DATE=']) {
+    'LINKEDIN_AUTO_PUSH_ENABLED=false', 'HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE=', 'HEYREACH_CAMPAIGN_ID_RE_ENGAGE=', 'LINKEDIN_START_DATE=',
+    'LINKEDIN_DAILY_SIDE_BY_SIDE=14', 'LINKEDIN_DAILY_RE_ENGAGE=6', 'LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1=10', 'LINKEDIN_DAILY_RE_ENGAGE_WEEK1=5', 'HEYREACH_CAMPAIGN_ID_TEST=']) {
     assert.match(env, new RegExp(`^${line}$`, 'm'), line);
   }
   const script = fs.readFileSync(path.join(root, 'scripts/heyreach-push-linkedin-list.js'), 'utf8');
   assert.equal(/HEYREACH_API_KEY/.test(script), false);
-  assert.match(script, /const COMMANDS = \['load', 'push', 'sweep', 'summary'\];/);
+  assert.match(script, /const COMMANDS = \['load', 'push', 'sweep', 'summary', 'test-add', 'test-stop', 'test-events'\];/);
 });

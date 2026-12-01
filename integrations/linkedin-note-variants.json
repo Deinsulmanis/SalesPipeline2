@@ -1,10 +1,14 @@
 {
-  "_comment": "Connection request notes for LinkedIn outreach. Two or three variants, 300 characters at most once rendered, no pricing. Placeholders: {{first_name}}, {{company}}. While \"placeholder\" is true the text below is NOT final copy and no note can be sent: the owner replaces the text and sets it to false.",
-  "placeholder": true,
+  "_comment": "Connection request notes for LinkedIn outreach: two variants per arm. Variables: {first_name}, {company}. They are filled in here, per lead, before anything reaches HeyReach. A rendered note over 280 characters, or one with a variable left unfilled, is never sent: that lead is not pushed. No pricing.",
   "customField": "linkedin_note",
-  "variants": [
-    { "id": "note_a", "text": "[PLACEHOLDER NOTE A] Hi {{first_name}}, final copy to come." },
-    { "id": "note_b", "text": "[PLACEHOLDER NOTE B] Hi {{first_name}}, final copy to come for {{company}}." },
-    { "id": "note_c", "text": "[PLACEHOLDER NOTE C] {{first_name}}, final copy to come." }
-  ]
+  "variants": {
+    "side_by_side": [
+      { "id": "A1", "text": "Hi {first_name}, I sent you an email about booking meetings with employers who need workers for {company}. Figured I'd connect here too in case LinkedIn is easier." },
+      { "id": "A2", "text": "Hi {first_name}, I help industrial staffing agencies land meetings with employers who are hiring, and we only get paid for meetings that actually happen. Would be great to connect." }
+    ],
+    "re_engage": [
+      { "id": "B1", "text": "Hi {first_name}, I reached out by email a while back about winning more employer accounts for {company}. Not sure it landed, so connecting here instead." },
+      { "id": "B2", "text": "Hi {first_name}, I work with staffing agencies on landing new employer accounts. Always good to connect with agency owners." }
+    ]
+  }
 }

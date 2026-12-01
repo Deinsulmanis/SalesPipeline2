@@ -221,10 +221,24 @@ function createHeyReachClient({
   }
 
   /**
-   * Stop a lead's progression in a campaign (POST /campaign/StopLeadInCampaign:
-   * campaignId, leadUrl, leadMemberId). HeyReach's member id is the `lead.id`
-   * of a webhook event; it is sent when known. This does not withdraw a
-   * connection request already sent: HeyReach has no call for that.
+   * HeyReach's own record of a profile (POST /lead/GetLead). `memberId` is its
+   * `linkedin_id`: the "lead member id" StopLeadInCampaign requires.
+   */
+  async function getLead(profileUrl) {
+    if (!/^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\/[^/?#\s]+\/?$/i.test(String(profileUrl || ''))) {
+      throw new HeyReachError('a LinkedIn profile URL is required to look a lead up', { code: 'VALIDATION_ERROR' });
+    }
+    const { data } = await request('POST', '/lead/GetLead', { profileUrl: String(profileUrl) });
+    const memberId = String((data && data.linkedin_id) ?? '').trim();
+    return { memberId, fullName: String((data && (data.fullName || [data.firstName, data.lastName].filter(Boolean).join(' '))) || ''),
+      company: String((data && data.companyName) || '') };
+  }
+
+  /**
+   * Stop a lead's progression in a campaign (POST /campaign/StopLeadInCampaign).
+   * HeyReach requires all three: campaignId, leadUrl and leadMemberId (the
+   * profile's `linkedin_id`, from getLead). This does not withdraw a connection
+   * request already sent: HeyReach has no call for that.
    */
   async function stopLeadInCampaign({ campaignId, leadUrl, leadMemberId = '' }) {
     const id = Number(campaignId);
@@ -232,12 +246,13 @@ function createHeyReachClient({
     if (!/^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\/[^/?#\s]+\/?$/i.test(String(leadUrl || ''))) {
       throw new HeyReachError('a LinkedIn profile URL is required to stop a lead', { code: 'VALIDATION_ERROR' });
     }
-    await request('POST', '/campaign/StopLeadInCampaign', { campaignId: id, leadUrl: String(leadUrl),
-      ...(leadMemberId ? { leadMemberId: String(leadMemberId) } : {}) });
+    const memberId = String(leadMemberId || '').trim();
+    if (!memberId) throw new HeyReachError('the lead member id is required to stop a lead', { code: 'MEMBER_ID_UNKNOWN' });
+    await request('POST', '/campaign/StopLeadInCampaign', { campaignId: id, leadMemberId: memberId, leadUrl: String(leadUrl) });
     return { stopped: true };
   }
 
-  return { checkApiKey, listCampaigns, findCampaignByName, addLeadsToCampaign, stopLeadInCampaign };
+  return { checkApiKey, listCampaigns, findCampaignByName, addLeadsToCampaign, getLead, stopLeadInCampaign };
 }
 
 module.exports = { HeyReachError, heyreachConfig, createHeyReachClient, providerMessage,

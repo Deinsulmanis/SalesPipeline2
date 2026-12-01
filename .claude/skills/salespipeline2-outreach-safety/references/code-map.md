@@ -103,11 +103,12 @@ Off unless `HEYREACH_ENABLED` is exactly `true`. Never sends email. Details: `do
 | Prospect's own words only | `heyreach-events.js` → `ownReplyText` (only `is_reply` messages after our last one) |
 | Lead reads and writes | `server.js` block "HEYREACH": `readCanonicalLead` / `readCanonicalOutreachRecipient` (refused unless Supabase is canonical), `applyLeadChange`; strict Suppression read and read-back |
 | Outreach queue and ledger (compare-and-set claims; quota spent before a lead is sent) | `integrations/linkedin-outreach-store.js` (tables `linkedin_outreach`, `linkedin_ledger`) |
-| Caps (weekly, daily, week 1, weekdays, `SEND_BLACKOUT_DAYS`; a bad value blocks every push) | `integrations/linkedin-config.js` → `pushQuota` |
+| Caps (weekly, daily, week 1, per-arm shares, weekdays, `SEND_BLACKOUT_DAYS`; a bad value blocks every push) | `integrations/linkedin-config.js` → `pushQuota`, `armAllocation` |
 | Who is pushed and when; email-side stop reasons; InMail rule | `integrations/linkedin-outreach.js` → `emailStop`, `pushVerdict`, `nextEmailDay`, `planDailyPush`, `inmailPlan` |
 | Load, capped daily push (dry run by default; apply needs the dry run's digest), sweep | `integrations/linkedin-runner.js`, `integrations/linkedin-routes.js`, `scripts/heyreach-push-linkedin-list.js` |
 | Email to LinkedIn: suppress, stop in HeyReach, owner SMS when the stop cannot be done | `linkedin-runner.js` → `runSweep`, `alertManualStops`; lead state from `readCanonicalLeadStates` (`outreach-state.js`, refused unless Supabase is canonical) |
 | LinkedIn to email: tracking runs after the hold, never before | `heyreach-webhook.js` → `runSteps` (`track` is the last step) |
+| Test mode (one named profile, test campaign only; its webhook events never touch a lead) | `linkedin-runner.js` → `testAdd`, `testStop`, `testEvents`; `heyreach-webhook.js` → `runSteps` (test-campaign branch before `matchLead`) |
 | API client (kill switch, rate limit, retries) | `integrations/heyreach-client.js` |
 | Timeline types (`linkedin_*`, source LinkedIn; not email reply types) | `integrations/activity-timeline.js` |
 

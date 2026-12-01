@@ -87,21 +87,27 @@ Enforced here, before anything is pushed. HeyReach's own limits are a second fen
 | `LINKEDIN_WEEKLY_CAP` | 100 | Most leads pushed in any 7 consecutive days (today and the 6 before it) |
 | `LINKEDIN_DAILY_CAP` | 20 | Most leads pushed in a day |
 | `LINKEDIN_DAILY_CAP_WEEK1` | 15 | The daily cap during week 1 (never above the normal cap) |
+| `LINKEDIN_DAILY_SIDE_BY_SIDE`, `LINKEDIN_DAILY_RE_ENGAGE` | 14, 6 | Each arm's reserved share of the day after week 1 |
+| `LINKEDIN_DAILY_SIDE_BY_SIDE_WEEK1`, `LINKEDIN_DAILY_RE_ENGAGE_WEEK1` | 10, 5 | The same for week 1 |
 | `LINKEDIN_START_DATE` | first push day | First day of week 1, `YYYY-MM-DD` Pacific. Week 1 is that day and the 6 after it |
 | `INMAIL_MONTHLY_CREDITS` | 50 | InMail credits per calendar month |
 | `LINKEDIN_NOTES_ENABLED` | false | Send each lead's connection note |
 | `LINKEDIN_AUTO_PUSH_ENABLED` | false | The weekday 06:35 Pacific job pushes without a person |
 | `HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE`, `HEYREACH_CAMPAIGN_ID_RE_ENGAGE` | none | The HeyReach campaign of each arm. An arm with no id is not pushed |
 | `HEYREACH_LINKEDIN_ACCOUNT_ID` | none | Optional sender to assign leads to |
+| `HEYREACH_CAMPAIGN_ID_TEST` | none | Test mode's campaign (see Test mode). Never either arm's campaign |
 
 - Weekdays only. `SEND_BLACKOUT_DAYS` (the variable email uses, with the same built-in holidays) also blocks LinkedIn pushes.
 - Only that day's quota is pushed: the smaller of what is left today and what is left in the 7-day window.
 - A value that is not a whole number blocks every push and names the variable. It never falls back to a default.
+- The two shares of a period must add up to that period's daily cap. If they do not (for example the cap was changed and the shares were not), every push is blocked and the message names the variables. Lowering `LINKEDIN_DAILY_CAP` below 15 also lowers week 1's cap, so set week 1's shares too.
 - The quota is spent in `linkedin_ledger` by compare-and-set before a lead is sent, and each lead is claimed (`queued` to `pushed`) before it is sent. Two runs at once cannot exceed a cap or push a lead twice. If HeyReach definitely refuses a batch, those leads go back to the queue and their quota is returned. If the outcome is uncertain (a timeout), they stay `pushed` and the quota stays spent: never resent, never over the cap.
 
 ## Who is pushed, and when
 
-Arm A first, then Arm B fills what is left of the day's quota. Within an arm: highest score first. Scores tie often, so the tie-break matters: in Arm A the lead whose email day is soonest, then the one whose email has been due longest (the order the sender itself works through follow-ups, so on a day with more follow-ups due than can be sent the request goes to the leads who are emailed first), then lead id.
+Each arm has a reserved share of the day: 10 side_by_side and 5 re_engage in week 1, then 14 and 6. An arm with fewer eligible leads than its share gives the unused slots to the other arm. On a second run the same day, what each arm already used comes off its share. When fewer slots are left than the shares (the weekly cap is close), the shares shrink in proportion.
+
+Within an arm: highest score first. Scores tie often, so the tie-break matters: in side_by_side the lead whose email day is soonest, then the one whose email has been due longest (the order the sender itself works through follow-ups, so on a day with more follow-ups due than can be sent the request goes to the leads who are emailed first), then lead id. In re_engage: lead id.
 
 **Arm A, `side_by_side`.** The lead is in an email sequence. It is pushed only when its next email is at most 2 business days away, so the request lands beside an email. The email day is worked out from what was really sent and the real send schedule:
 
@@ -113,6 +119,8 @@ A lead still waiting for Email 1 is not pushed on a guess. Email 1 goes when its
 
 **Arm B, `re_engage`.** The lead's sequence is finished. It waits (`active_sequence`) while email is still working it.
 
+**From side_by_side to re_engage.** A side_by_side lead whose email sequence finishes before it was pushed joins the re_engage pool: it is pushed to the re_engage campaign, gets a re_engage note and counts against the re_engage share. Its row keeps where it came from (`original_arm`, with `arm_moved_at`), and the summary reports these leads as their own group, "re engage from side by side", so neither arm's results are mixed. A lead still waiting for Email 1 is not moved.
+
 **Never pushed, and removed from the queue** (status `suppressed` with the reason): replied, opted out or on the Suppression list, bounced, booked or promoted, on a person's hold, archived, in HOLD Company Test or Insurance Campaign 1, or not a ScaleLab lead. An out-of-office autoresponder is not a reply.
 
 ```bash
@@ -123,11 +131,11 @@ A dry run: it prints the quota, who would be pushed and why the rest wait, and a
 
 ## Notes
 
-`integrations/linkedin-note-variants.json` holds two or three connection-note variants (300 characters at most, no pricing; both are checked when the file is read). Each lead gets one variant, chosen from its lead id so it never changes. The variant and the rendered text are stored on the lead's row (`note_variant`, `note_text`) and the text is sent to HeyReach as the lead's custom field `linkedin_note`.
+`integrations/linkedin-note-variants.json` holds two connection-note variants per arm (A1 and A2 for side_by_side, B1 and B2 for re_engage). Each lead gets one of its arm's variants, chosen from its lead id so it never changes. The variables `{first_name}` and `{company}` are filled in here, per lead, before anything reaches HeyReach: the first name is the first word of the contact name after any title, and the company is written as the emails write it (cut at a `|` or a spaced dash). The variant and the rendered text are stored on the lead's row (`note_variant`, `note_text`) and the text is sent to HeyReach as the lead's custom field `linkedin_note`.
 
 - `LINKEDIN_NOTES_ENABLED=false`: leads are pushed with no note (`note_variant` = `no_note`) and the field is not sent.
-- The committed copy is placeholder text and the file says so (`"placeholder": true`). While it does, `LINKEDIN_NOTES_ENABLED=true` pushes nobody. Replace the three texts and set `"placeholder": false`.
-- With notes on, a lead with no first name, or whose rendered note is over 300 characters, waits instead of being sent a broken note.
+- Fail closed: a lead whose rendered note is over 280 characters, or has a variable left unfilled (no usable first name, or no company where the variant names one), is not pushed. It waits with the reason (`note_too_long`, `note_unfilled_first_name`, `note_unfilled_company`); nothing is trimmed or guessed.
+- The file is checked when it is read: two or three variants per arm, known variables only, 280 characters, no prices or price words. A file that fails the check blocks every push with notes on.
 
 ## Tracking
 
@@ -145,8 +153,8 @@ A status never moves backwards, each time is set once, and a repeated or late ev
 ## Suppression in both directions
 
 - **LinkedIn to email.** A LinkedIn or InMail reply puts `[MANUAL HOLD]` on the lead before anything else, which every email send gate refuses. See "What each event does".
-- **Email to LinkedIn.** Every 30 minutes (06:07 to 20:37 Pacific) a sweep reads the canonical state of the leads that are in HeyReach. A lead that has replied by email, opted out, bounced, been booked or been put on hold becomes `suppressed` with the reason, and is stopped in its campaign (`POST /campaign/StopLeadInCampaign`). A lead that was only queued just leaves the queue.
-- **If HeyReach cannot stop it.** A stop that fails for a passing reason is retried on the next sweeps, 5 tries in all. A stop HeyReach refuses outright, or that still fails after 5 tries, is handed to you: one SMS naming the lead ("Stop Anna Lee at Acme Staffing in HeyReach by hand (replied by email). HeyReach could not remove them."), through the same SMS switches and quiet hours as reply alerts. The lead is listed under "Stop in HeyReach by hand" in the LinkedIn workspace until you press Mark stopped. If the SMS is off or fails, the lead stays on that list and the alert is tried again.
+- **Email to LinkedIn.** Every 30 minutes (06:07 to 20:37 Pacific) a sweep reads the canonical state of the leads that are in HeyReach. A lead that has replied by email, opted out, bounced, been booked or been put on hold becomes `suppressed` with the reason, and is stopped in its campaign (`POST /campaign/StopLeadInCampaign`). HeyReach requires the lead's member id for that call, so it is read first from HeyReach's own record of the profile (`POST /lead/GetLead`, field `linkedin_id`). A lead that was only queued just leaves the queue.
+- **If HeyReach cannot stop it.** A stop that fails for a passing reason is retried on the next sweeps, 5 tries in all. A stop HeyReach refuses outright (including a profile it has no member id for), or that still fails after 5 tries, is handed to you: one SMS naming the lead ("Stop Anna Lee at Acme Staffing in HeyReach by hand (replied by email). HeyReach could not remove them."), through the same SMS switches and quiet hours as reply alerts. The lead is listed under "Stop in HeyReach by hand" in the LinkedIn workspace until you press Mark stopped. If the SMS is off or fails, the lead stays on that list and the alert is tried again.
 - Stopping a lead ends its HeyReach sequence. It does not withdraw a connection request that was already sent.
 
 ## InMail recommendations
@@ -165,16 +173,42 @@ node scripts/heyreach-push-linkedin-list.js summary
 
 Counts are printed; the candidate list names people, so it is written to `runs-private/` and not printed.
 
+## Test mode
+
+For proving the real HeyReach calls and the webhooks before any lead is pushed. It works on one named LinkedIn profile at a time (your own, or a colleague's) in a separate campaign, `HEYREACH_CAMPAIGN_ID_TEST`.
+
+```bash
+node scripts/heyreach-push-linkedin-list.js test-add https://www.linkedin.com/in/<profile> --first-name <name> --note "Hi <name>, test note."
+```
+
+```bash
+node scripts/heyreach-push-linkedin-list.js test-events
+```
+
+```bash
+node scripts/heyreach-push-linkedin-list.js test-stop https://www.linkedin.com/in/<profile>
+```
+
+Each of `test-add` and `test-stop` is a dry run until `--apply` is added, and needs `HEYREACH_ENABLED=true` for the real run.
+
+- **Outside the caps and the lead tables.** Nothing is written to `linkedin_ledger`, `linkedin_outreach` or the profile mapping. No quota is used.
+- **Never a real lead.** A profile that is in the outreach queue, or that a push or an event has mapped to a lead, is refused. The test campaign id may not be either arm's campaign.
+- **Webhooks from the test campaign are recorded and do nothing else.** No lead is looked up, held or suppressed, nothing is classified and nobody is alerted, even if the event carries a real lead's address. `test-events` lists what arrived; the same rows show in the LinkedIn workspace under "Events with no matching lead" with the reason `test_campaign`.
+- `test-add --note` sends the text as the custom field `linkedin_note`, the same field a real push uses, so the campaign step's `{linkedin_note}` can be checked. The note must pass the same checks (280 characters, no unfilled variable, no prices).
+- `test-stop` makes the same two calls a real stop makes: the member id lookup, then `StopLeadInCampaign`. A refusal from HeyReach is shown as it is.
+- What it proves: the API key and campaign id, the add payload, that webhooks reach this server with the secret, and the stop. HeyReach only sends a connection request if the test campaign is running, so use a profile you are happy to send one to.
+
 ## HeyReach settings to match
 
 | Where in HeyReach | Set |
 |---|---|
 | Two campaigns, one per arm, both active (running) | Their ids in `HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE` and `HEYREACH_CAMPAIGN_ID_RE_ENGAGE` |
 | LinkedIn account, daily connection request limit | 15 in week 1, then 20. HeyReach has a daily limit per account and no weekly one; the weekly 100 is enforced here |
-| Connection request step, note | `{linkedin_note}` as the whole note, with an empty fallback message, while notes are on. A step with no note while notes are off |
+| Connection request step, note | `{linkedin_note}` as the whole note, with an empty fallback message, while notes are on. A step with no note while notes are off. The note text is complete when it arrives: do not add `{FIRST_NAME}` or other variables around it |
 | Connection request step, withdraw | Withdraw the request after 14 days |
 | InMail steps | None. InMails are your decision from the candidate list |
 | Webhooks | The four events above (plus Message Sent and InMail Sent if wanted), all to the URL in "Webhook setup" |
+| A third campaign for test mode | Its id in `HEYREACH_CAMPAIGN_ID_TEST`. Same connection step as the real ones, so the note field can be checked. Webhooks must cover it too (all campaigns, or include it) |
 
 ## Dashboard
 
@@ -184,16 +218,16 @@ Growth, LinkedIn (`#linkedin`): caps and results, leads to stop by hand, InMail 
 
 | Piece | Where |
 |---|---|
-| API client (kill switch, rate limit, retries; list campaigns, add leads, stop a lead) | `integrations/heyreach-client.js` |
+| API client (kill switch, rate limit, retries; list campaigns, add leads, look a lead up, stop a lead) | `integrations/heyreach-client.js` |
 | Auth, payload normalisation, event key, own reply text, timeline rows | `integrations/heyreach-events.js` |
 | Event processing, hold and opt-out actions, alert dispatch, tracking hook | `integrations/heyreach-webhook.js` |
 | Event storage (`heyreach_events`, `heyreach_leads`) | `integrations/heyreach-store.js`, `supabase/migrations/20261201120000_heyreach_linkedin.sql` |
-| Caps, week 1, push days, InMail credits | `integrations/linkedin-config.js` |
+| Caps, week 1, the split between arms, push days, InMail credits | `integrations/linkedin-config.js` |
 | Rules: who is pushed and when, event tracking, 14-day rule, InMail rule, summary | `integrations/linkedin-outreach.js` |
 | Note variants | `integrations/linkedin-notes.js`, `integrations/linkedin-note-variants.json` |
 | List parsing and the load plan | `integrations/linkedin-list.js` |
 | Queue and ledger storage (`linkedin_outreach`, `linkedin_ledger`) | `integrations/linkedin-outreach-store.js`, `supabase/migrations/20261201130000_linkedin_outreach.sql` |
-| Load, daily push, sweep, owner alert for a failed stop, summary | `integrations/linkedin-runner.js` |
+| Load, daily push, sweep, owner alert for a failed stop, summary, test mode | `integrations/linkedin-runner.js` |
 | Routes | `integrations/heyreach-routes.js`, `integrations/linkedin-routes.js` |
 | Operator script | `scripts/heyreach-push-linkedin-list.js` |
 | Wiring (canonical lead reads and writes, Suppression list, classifier, SMS, crons) | `server.js`, block "HEYREACH (LinkedIn, ScaleLab only)" |

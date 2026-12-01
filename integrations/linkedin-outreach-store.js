@@ -18,7 +18,7 @@ const LEDGER = 'linkedin_ledger';
 const MAX_CAS_TRIES = 6;
 const COUNTERS = Object.freeze(['requests_pushed', 'requests_sent', 'inmail_credits_used', 'inmail_credits_refunded']);
 // Everything but the rendered note, which only the push itself writes.
-const ROW_COLUMNS = ['lead_id', 'linkedin_url', 'profile_key', 'arm', 'score', 'title', 'heyreach_campaign_id', 'heyreach_member_id',
+const ROW_COLUMNS = ['lead_id', 'linkedin_url', 'profile_key', 'arm', 'original_arm', 'score', 'title', 'heyreach_campaign_id', 'heyreach_member_id',
   'status', 'note_variant', 'pushed_at', 'request_sent_at', 'accepted_at', 'message_sent_at', 'inmail_recommended_at', 'inmail_sent_at',
   'inmail_refunded_at', 'replied_at', 'not_accepted_at', 'suppressed_at', 'suppressed_reason', 'heyreach_stopped_at',
   'heyreach_stop_attempts', 'heyreach_stop_error', 'manual_stop_alert_at'].join(',');
@@ -67,7 +67,7 @@ function createLinkedInStore({ env = process.env, fetchImpl = global.fetch } = {
     /** Queue leads. A lead already in the table is left exactly as it is. Returns the rows inserted. */
     async insertQueued(rows) {
       if (!rows.length) return [];
-      return request(OUTREACH, 'POST', { on_conflict: 'lead_id' }, rows.map(row => ({ client_id: 'scalelab', status: 'queued', ...row })),
+      return request(OUTREACH, 'POST', { on_conflict: 'lead_id' }, rows.map(row => ({ client_id: 'scalelab', status: 'queued', original_arm: row.arm, ...row })),
         'resolution=ignore-duplicates,return=representation');
     },
 
@@ -75,6 +75,11 @@ function createLinkedInStore({ env = process.env, fetchImpl = global.fetch } = {
     async listRows({ statuses = [], limit = 5000 } = {}) {
       return request(OUTREACH, 'GET', { select: ROW_COLUMNS, ...(statuses.length ? { status: `in.(${statuses.join(',')})` } : {}),
         order: 'score.desc', limit: String(limit) });
+    },
+
+    /** The arm of every lead pushed at or after `sinceIso` (today's use of each arm's share). */
+    async listPushedSince(sinceIso) {
+      return request(OUTREACH, 'GET', { select: 'arm,pushed_at', pushed_at: 'gte.' + sinceIso, limit: '2000' });
     },
 
     /** Lead ids and profile keys already in the table: what a load must not queue twice. */

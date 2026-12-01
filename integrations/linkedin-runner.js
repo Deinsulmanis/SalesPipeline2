@@ -11,6 +11,9 @@
  *   trackEvent      what a HeyReach webhook event changes on a lead's row
  *   markInmailSent  record an InMail the owner sent by hand
  *   markStoppedByHand  record that the owner stopped a lead in HeyReach
+ *   testAdd / testStop / testEvents
+ *                   test mode: one named profile in the test campaign, outside
+ *                   the caps and the lead tables
  *   buildSummary    the daily summary
  *
  * deps: { store, leadMapStore, getClient, readCorpus, readLeadStates,
@@ -25,7 +28,9 @@
 
 const { heyreachConfig, HeyReachError, MAX_LEADS_PER_REQUEST } = require('./heyreach-client');
 const { linkedinConfig, pushQuota, inmailCredits, dayKeyOf } = require('./linkedin-config');
-const { loadNoteConfig } = require('./linkedin-notes');
+const { loadNoteConfig, noteProblem } = require('./linkedin-notes');
+const { profileKey, profileUrlFromKey } = require('./heyreach-events');
+const { vancouverDayStart } = require('./sequence-timing');
 const { planLoad } = require('./linkedin-list');
 const { ACTIVE_STATUSES, MAX_STOP_ATTEMPTS, emailStop, planDailyPush, heyreachLead, eventPatch, agingPlan, inmailPlan, summarize,
   stopOwed, needsManualStop, manualStopText } = require('./linkedin-outreach');
@@ -77,13 +82,20 @@ async function readPushState(deps) {
   const now = deps.now();
   const todayKey = dayKeyOf(now.getTime());
   const enabled = heyreachConfig(env).enabled;
-  const [ledger, rows, corpus, resolved] = await Promise.all([
-    deps.store.listLedger(), deps.store.listRows({ statuses: ['queued'] }), deps.readCorpus(), resolveCampaigns({ config, deps, enabled }),
+  const dayStart = new Date(vancouverDayStart(todayKey)).toISOString();
+  const [ledger, rows, pushedRows, corpus, resolved] = await Promise.all([
+    deps.store.listLedger(), deps.store.listRows({ statuses: ['queued'] }), deps.store.listPushedSince(dayStart), deps.readCorpus(),
+    resolveCampaigns({ config, deps, enabled }),
   ]);
   const quota = pushQuota({ config, todayKey, ledger, env });
+  // What each arm already used of its share today.
+  const pushedToday = { side_by_side: 0, re_engage: 0 };
+  for (const row of pushedRows) {
+    if (row.pushed_at && dayKeyOf(Date.parse(row.pushed_at)) === todayKey && pushedToday[row.arm] !== undefined) pushedToday[row.arm] += 1;
+  }
   const leadsById = new Map(corpus.leads.map(lead => [String(lead.id), lead]));
   const plan = planDailyPush({ rows, leadsById, activitiesByLead: corpus.activitiesByLead, suppressedEmails: corpus.suppressedEmails,
-    quota, config, campaigns: resolved.campaigns, noteConfig: loadNoteConfig(), now: now.getTime(), env });
+    quota, config, campaigns: resolved.campaigns, noteConfig: loadNoteConfig(), pushedToday, now: now.getTime(), env });
   return { config, now, todayKey, enabled, quota, plan, resolved };
 }
 
@@ -98,8 +110,9 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
   const state = await readPushState(deps);
   const { config, plan, quota, resolved, todayKey } = state;
   const report = { date: todayKey, quota, campaigns: resolved.campaigns, notes: resolved.notes, summary: plan.summary, digest: plan.digest,
-    push: plan.push.map(item => ({ leadId: item.leadId, arm: item.arm, score: item.score, campaignId: item.campaignId, noteVariant: item.noteVariant, emailStep: item.emailStep })),
-    waiting: plan.waiting, suppress: plan.suppress };
+    push: plan.push.map(item => ({ leadId: item.leadId, arm: item.arm, originalArm: item.originalArm, score: item.score, campaignId: item.campaignId,
+      noteVariant: item.noteVariant, emailStep: item.emailStep, emailDay: item.emailDay })),
+    move: plan.move, waiting: plan.waiting, suppress: plan.suppress };
   if (!apply) return { dryRun: true, pushed: 0, ...report };
   if (!state.enabled) throw refusal('HeyReach integration is disabled (HEYREACH_ENABLED is not "true"). Nothing was pushed.', 'INTEGRATION_DISABLED', 503);
   if (config.errors.length) throw refusal(`LinkedIn configuration error: ${config.errors.join('; ')}. Nothing was pushed.`, 'configuration');
@@ -109,7 +122,7 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
   if (pushRunning) throw refusal('a LinkedIn push is already running', 'push_running');
   pushRunning = true;
   const stamp = state.now.toISOString();
-  const totals = { suppressed: 0, reserved: 0, claimed: 0, pushed: 0, added: 0, updated: 0, failed: 0, returnedToQueue: 0, uncertain: 0, requests: 0 };
+  const totals = { suppressed: 0, moved: 0, reserved: 0, claimed: 0, pushed: 0, added: 0, updated: 0, failed: 0, returnedToQueue: 0, uncertain: 0, requests: 0 };
   const errors = [];
   try {
     // Queued leads that may never be pushed leave the queue. Nothing is sent for them.
@@ -117,6 +130,12 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
       const done = await deps.store.transition(item.leadId, { status: 'queued' },
         { status: 'suppressed', suppressed_reason: item.reason, suppressed_at: stamp }).catch(() => null);
       if (done) totals.suppressed += 1;
+    }
+    // A side_by_side lead whose email sequence ended without a push joins the re_engage pool.
+    // Its row keeps the arm it was loaded with (original_arm).
+    for (const item of plan.move) {
+      const done = await deps.store.transition(item.leadId, { status: 'queued', arm: item.from }, { arm: item.to, arm_moved_at: stamp }).catch(() => null);
+      if (done) totals.moved += 1;
     }
     if (!plan.push.length) return { dryRun: false, pushed: 0, totals, errors, ...report };
 
@@ -136,7 +155,8 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
         const claimed = [];
         for (const item of items.slice(offset, offset + MAX_LEADS_PER_REQUEST)) {
           // Claimed before it is sent: a lead another run already took is not sent again.
-          const row = await deps.store.transition(item.leadId, { status: 'queued' }, { status: 'pushed', pushed_at: stamp,
+          // The claim names the pool the lead is pushed from, so a row can never be pushed under one arm and counted under the other.
+          const row = await deps.store.transition(item.leadId, { status: 'queued', arm: item.arm }, { status: 'pushed', pushed_at: stamp,
             heyreach_campaign_id: campaignId, note_variant: item.noteVariant, note_text: item.noteText });
           if (row) claimed.push(item); else unused += 1;
         }
@@ -163,7 +183,7 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
       }
     }
     if (unused) await deps.store.releasePushes(todayKey, unused).catch(error => errors.push(`quota not returned: ${short(error)}`));
-    deps.log(`daily push ${todayKey}: reserved=${totals.reserved} pushed=${totals.pushed} returned=${totals.returnedToQueue} uncertain=${totals.uncertain} suppressed=${totals.suppressed}`);
+    deps.log(`daily push ${todayKey}: reserved=${totals.reserved} pushed=${totals.pushed} returned=${totals.returnedToQueue} uncertain=${totals.uncertain} suppressed=${totals.suppressed} moved=${totals.moved}`);
     return { dryRun: false, pushed: totals.pushed, totals, errors, ...report };
   } finally {
     pushRunning = false;
@@ -209,6 +229,22 @@ async function markInmailSent({ store, leadId, now }) {
   if (['suppressed', 'replied', 'inmail_replied'].includes(row.status)) throw refusal(`the lead is ${row.status}; no InMail is recorded for it`, 'not_eligible');
   const status = await trackEvent({ store, leadId, type: 'inmail_sent', at: now.toISOString() });
   return { ok: true, already: false, status };
+}
+
+/**
+ * Stop one lead in one campaign. HeyReach requires the lead's member id, so it
+ * is read from HeyReach's own record of the profile; the id a webhook supplied
+ * is the fallback when that lookup cannot be made. Throws when there is no id:
+ * a passing failure keeps its retryable mark, so the stop is tried again.
+ */
+async function stopInHeyReach(client, { campaignId, leadUrl, memberId = '' }) {
+  let id = '';
+  let lookupError = null;
+  try { id = (await client.getLead(leadUrl)).memberId; } catch (error) { lookupError = error; }
+  id = id || String(memberId || '').trim();
+  if (!id) throw lookupError || new HeyReachError('HeyReach has no member id for this profile', { code: 'MEMBER_ID_UNKNOWN' });
+  await client.stopLeadInCampaign({ campaignId, leadUrl, leadMemberId: id });
+  return { memberId: id };
 }
 
 /**
@@ -296,8 +332,8 @@ async function runSweep({ deps, apply = false }) {
     for (const row of [...stopNow, ...owed]) {
       if (!row.pushed_at || !row.heyreach_campaign_id) continue;
       try {
-        await deps.getClient().stopLeadInCampaign({ campaignId: row.heyreach_campaign_id, leadUrl: row.linkedin_url, leadMemberId: row.heyreach_member_id || '' });
-        await deps.store.transition(row.lead_id, { status: 'suppressed' }, { heyreach_stopped_at: stamp, heyreach_stop_error: null });
+        const { memberId } = await stopInHeyReach(deps.getClient(), { campaignId: row.heyreach_campaign_id, leadUrl: row.linkedin_url, memberId: row.heyreach_member_id });
+        await deps.store.transition(row.lead_id, { status: 'suppressed' }, { heyreach_stopped_at: stamp, heyreach_stop_error: null, heyreach_member_id: memberId });
         result.stopped += 1;
       } catch (error) {
         result.stopErrors.push(short(error));
@@ -355,4 +391,76 @@ async function buildSummary({ deps }) {
       notePlaceholder: loadNoteConfig().placeholder, campaignIds: config.campaignIds, errors: config.errors } };
 }
 
-module.exports = { MAX_STOP_ATTEMPTS, loadList, resolveCampaigns, runDailyPush, trackEvent, markInmailSent, markStoppedByHand, runSweep, buildSummary };
+// ── Test mode ────────────────────────────────────────────────────────────────
+// One named LinkedIn profile, added to (or stopped in) the test campaign
+// (HEYREACH_CAMPAIGN_ID_TEST), to prove the real API calls and the webhooks.
+// Outside the caps and the lead tables: the ledger, linkedin_outreach and the
+// profile mapping are never written, and the webhook pipeline records events
+// from the test campaign without touching any lead.
+
+/** The switch, the test campaign, and a profile that is not a lead's. */
+async function testContext({ deps, linkedinUrl }) {
+  const config = linkedinConfig(deps.env);
+  if (config.testCampaignProblem) throw refusal(`${config.testCampaignProblem}.`, 'test_campaign_invalid');
+  if (!config.testCampaignId) throw refusal('HEYREACH_CAMPAIGN_ID_TEST is not set.', 'test_campaign_unset');
+  const key = profileKey(linkedinUrl);
+  if (!key) throw refusal('Give one LinkedIn member profile URL (https://www.linkedin.com/in/...).', 'invalid_profile', 400);
+  // Never a real lead: a profile in the outreach queue, or one a push or an event mapped to a lead, is refused.
+  const [mapped, identities] = await Promise.all([
+    deps.leadMapStore.getLeadMap(key),
+    deps.store.listIdentities().catch(error => { if (/returned 404/.test(String(error.message))) return []; throw error; }),
+  ]);
+  if ((mapped && mapped.lead_id) || identities.some(row => row.profile_key === key)) {
+    throw refusal('That profile belongs to a lead in LinkedIn outreach. Test mode takes only a profile that is not a lead.', 'profile_is_a_lead');
+  }
+  return { config, key, url: profileUrlFromKey(key), campaignId: config.testCampaignId, enabled: heyreachConfig(deps.env).enabled };
+}
+
+const testDisabled = () => refusal('HeyReach integration is disabled (HEYREACH_ENABLED is not "true"). Nothing was sent to HeyReach.', 'INTEGRATION_DISABLED', 503);
+
+/** Add the named profile to the test campaign. Dry run unless apply is true. */
+async function testAdd({ deps, linkedinUrl, firstName = '', lastName = '', company = '', note = '', apply = false }) {
+  const ctx = await testContext({ deps, linkedinUrl });
+  const clean = value => String(value || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const noteText = String(note || '').replace(/\s+/g, ' ').trim();
+  if (noteText) {
+    const problem = noteProblem(noteText);
+    if (problem) throw refusal(`The test note cannot be sent: ${problem}.`, 'invalid_note', 400);
+  }
+  const noteField = loadNoteConfig().customField;
+  const lead = heyreachLead({ profileUrl: ctx.url, firstName: clean(firstName), lastName: clean(lastName), company: clean(company), email: '',
+    noteVariant: noteText ? 'test' : 'no_note', noteText }, noteField);
+  const plan = { campaignId: ctx.campaignId, profileUrl: ctx.url, fields: lead.customUserFields.map(field => field.name), noteLength: noteText.length };
+  if (!apply) return { dryRun: true, ...plan };
+  if (!ctx.enabled) throw testDisabled();
+  const client = deps.getClient();
+  const campaign = (await client.listCampaigns()).find(item => String(item.id) === ctx.campaignId);
+  if (!campaign) throw refusal(`HeyReach has no campaign ${ctx.campaignId}.`, 'test_campaign_missing');
+  const result = await client.addLeadsToCampaign(ctx.campaignId, [lead], { linkedInAccountId: ctx.config.linkedInAccountId || null });
+  deps.log(`test mode: one profile added to the test campaign (added=${result.added} updated=${result.updated} failed=${result.failed})`);
+  return { dryRun: false, ...plan, campaign: { name: campaign.name, status: campaign.status }, added: result.added, updated: result.updated, failed: result.failed };
+}
+
+/** Stop the named profile in the test campaign: the same lookup and call a real stop makes. */
+async function testStop({ deps, linkedinUrl, apply = false }) {
+  const ctx = await testContext({ deps, linkedinUrl });
+  const plan = { campaignId: ctx.campaignId, profileUrl: ctx.url };
+  if (!apply) return { dryRun: true, ...plan };
+  if (!ctx.enabled) throw testDisabled();
+  const { memberId } = await stopInHeyReach(deps.getClient(), { campaignId: ctx.campaignId, leadUrl: ctx.url });
+  deps.log('test mode: one profile stopped in the test campaign');
+  return { dryRun: false, ...plan, stopped: true, memberId };
+}
+
+/** The webhook events received from the test campaign, newest first. */
+async function testEvents({ deps, limit = 50 }) {
+  const config = linkedinConfig(deps.env);
+  if (!config.testCampaignId) throw refusal(config.testCampaignProblem ? `${config.testCampaignProblem}.` : 'HEYREACH_CAMPAIGN_ID_TEST is not set.', 'test_campaign_unset');
+  const since = new Date(deps.now().getTime() - 30 * 86400000).toISOString();
+  const rows = (await deps.leadMapStore.listEvents({ since, limit: 2000 })).filter(row => String(row.heyreach_campaign_id) === config.testCampaignId);
+  return { campaignId: config.testCampaignId, count: rows.length, events: rows.slice(0, limit).map(row => ({ type: row.event_type, occurredAt: row.occurred_at,
+    profileUrl: profileUrlFromKey(row.profile_key) || '', status: row.status, recordedAs: row.orphan_reason || (row.lead_id ? 'matched_a_lead' : ''), touchedALead: Boolean(row.lead_id) })) };
+}
+
+module.exports = { MAX_STOP_ATTEMPTS, loadList, resolveCampaigns, runDailyPush, trackEvent, markInmailSent, markStoppedByHand, runSweep, buildSummary,
+  stopInHeyReach, testAdd, testStop, testEvents };
