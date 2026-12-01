@@ -79,6 +79,18 @@ The run folder (e.g. `runs-private/wave2`) is the working directory for one run.
 
 For a COPY_B lead, add its job ad to `CANDIDATE_ADS` in `build_evidence.py` (domain, a phrase matching the ad text, role, "City, ST"). The copy selector re-checks that the role and location appear in the ad's own text.
 
+## Ranking a finished list: the tier score
+
+`tier_score.py` is the one scoring rule for ranking a reviewed list (owner decision 2026-12-01). It ranks a list file; it
+does not change any send order in the pipeline.
+
+- **Score (0 to 100):** buyer tier 40 / 25 / 10, evidence 30, momentum 20, strong momentum +10.
+- **Evidence:** insurance = workers' comp focus or contractors / manufacturing / trucking lines; staffing = ICP gate PASS.
+- **Momentum:** counts only when the company has 5 or more LinkedIn employees. Unknown signals score nothing.
+- **Order:** catch-all addresses last, then score, growth rate, and the list's current order.
+- **Run:** `python3 -I tier_score.py <insurance|staffing> <leads.json> <out.csv> [<signals.json>]`; tests in
+  `test_tier_score.py`. Keep the CSV in `runs-private/`.
+
 ## Queueing: mailbox eligibility
 
 Before queueing, read `GET /api/ops/cold-delivery-gate` and use only ScaleLab inboxes with `inColdPool: true` and `coldHold: null`. On 2026-11-20 those were `primary`, `deniels`, `outreachplateau_zoe`, `outreachplateau_merrick` and `outreachplateau_dave`.
