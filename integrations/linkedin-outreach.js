@@ -135,7 +135,7 @@ function pushVerdict(row, lead, { suppressedEmails, activities = [], now = Date.
     if (!next) return { ok: false, reason: awaitingEmailOne(lead) ? 'email_1_not_sent_yet' : 'no_email_due', final: false };
     const away = businessDaysBetween(today, next.dayKey, env);
     if (away > SIDE_BY_SIDE_WINDOW_BUSINESS_DAYS) return { ok: false, reason: 'email_not_due_yet', final: false, detail: `Email ${next.step} on ${next.dayKey}` };
-    return { ok: true, emailStep: next.step, emailDay: next.dayKey, emailBasis: next.basis, businessDaysAway: away };
+    return { ok: true, emailStep: next.step, emailDay: next.dayKey, emailDueAt: next.dueAt, emailBasis: next.basis, businessDaysAway: away };
   }
   // re_engage: a lead email is still working on waits until that sequence ends.
   if (['active', 'scheduled'].includes(automation.state)) return { ok: false, reason: 'active_sequence', final: false, detail: automation.reason };
@@ -144,11 +144,15 @@ function pushVerdict(row, lead, { suppressedEmails, activities = [], now = Date.
 }
 
 // Highest score first. Scores tie often (a list may hold only a few distinct
-// values), so the tie-break is part of the rule: the lead whose email is
-// soonest goes first (Arm A; Arm B has no email day), then lead id, so the same
-// state always gives the same list.
+// values), so the tie-break is part of the rule. Arm A: the lead whose email
+// day is soonest, then the one whose email has been due longest. That is the
+// order the sender itself works through follow-ups (oldest due first), so on a
+// day with more follow-ups due than can be sent, the request goes to the leads
+// who are emailed first. Then lead id, so the same state gives the same list.
+// Arm B has no email day and falls through to lead id.
 const byScore = (a, b) => (Number(b.row.score) || 0) - (Number(a.row.score) || 0)
   || String((a.verdict && a.verdict.emailDay) || '').localeCompare(String((b.verdict && b.verdict.emailDay) || ''))
+  || (Number(a.verdict && a.verdict.emailDueAt) || 0) - (Number(b.verdict && b.verdict.emailDueAt) || 0)
   || String(a.row.lead_id).localeCompare(String(b.row.lead_id));
 
 /**

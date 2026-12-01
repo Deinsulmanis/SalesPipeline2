@@ -316,8 +316,9 @@ test('Arm A (side_by_side): pushed only when the next email, by the real sends a
     { suppressedEmails: new Set(), now: when, env, todayKey: dayKeyOf(when), activities });
   const contacted = extra => ({ stage: 'Contacted', emailStatus: 'emailed', ...extra });
   // Email 1 on Monday: Email 2 is due Thursday, two business days from Tuesday.
-  assert.deepEqual(verdict(contacted({ emailStep: '1', lastEmailedAt: '2026-11-30T18:00:00.000Z' })),
-    { ok: true, emailStep: 2, emailDay: '2026-12-03', emailBasis: 'touch1_plus_3d', businessDaysAway: 2 });
+  const { emailDueAt, ...due } = verdict(contacted({ emailStep: '1', lastEmailedAt: '2026-11-30T18:00:00.000Z' }));
+  assert.deepEqual(due, { ok: true, emailStep: 2, emailDay: '2026-12-03', emailBasis: 'touch1_plus_3d', businessDaysAway: 2 });
+  assert.equal(dayKeyOf(emailDueAt), '2026-12-03');
   // Email 1 today: Email 2 is due Friday, three business days away. Not yet.
   const notYet = verdict(contacted({ emailStep: '1', lastEmailedAt: '2026-12-01T17:00:00.000Z' }));
   assert.deepEqual([notYet.ok, notYet.reason, notYet.final, notYet.detail], [false, 'email_not_due_yet', false, 'Email 2 on 2026-12-04']);
@@ -339,7 +340,8 @@ test('Arm A (side_by_side): pushed only when the next email, by the real sends a
   // Email 3 follows the ledger: the later of Email 1 + 7 days and Email 2 + 3 days.
   const emailTwoLate = contacted({ emailStep: '2', lastEmailedAt: '2026-11-30T18:00:00.000Z' });
   const ledger = [{ leadId: 'L', sourceLeadId: 'L', eventType: 'initial_email_sent', occurredAt: '2026-11-24T18:00:00.000Z' }];
-  assert.deepEqual(verdict(emailTwoLate, { activities: ledger }), { ok: true, emailStep: 3, emailDay: '2026-12-03', emailBasis: 'touch2_plus_3d', businessDaysAway: 2 });
+  const emailThree = verdict(emailTwoLate, { activities: ledger });
+  assert.deepEqual([emailThree.ok, emailThree.emailStep, emailThree.emailDay, emailThree.emailBasis, emailThree.businessDaysAway], [true, 3, '2026-12-03', 'touch2_plus_3d', 2]);
   // With no record of Email 1 the cadence takes its upper bound (Email 2 + 4 days), so the push waits a day.
   const unproven = verdict(emailTwoLate);
   assert.deepEqual([unproven.ok, unproven.reason, unproven.detail], [false, 'email_not_due_yet', 'Email 3 on 2026-12-04']);
@@ -421,10 +423,13 @@ test('the daily plan: Arm A first, then Arm B fills the rest, highest score firs
   plan = planDailyPush({ ...args, quota: quota(10), campaigns: { side_by_side: null, re_engage: campaigns.re_engage } });
   assert.deepEqual(plan.push.map(item => item.leadId), ['B1', 'B2', 'B3']);
   assert.equal(plan.summary.waitingReasons.campaign_not_configured, 2);
-  // Scores tie often. Among equal scores the lead whose email is soonest goes first, then lead id.
-  const tied = [lead('T1', emailed('2026-11-30T18:00:00.000Z')), lead('T2', emailed('2026-11-27T18:00:00.000Z')), lead('T3', emailed('2026-11-30T18:00:00.000Z'))];
-  const tiedPlan = planDailyPush({ ...args, rows: tied.map(item => row(item.id, { arm: 'side_by_side', score: 70 })), leadsById: new Map(tied.map(item => [item.id, item])), quota: quota(2) });
-  assert.deepEqual(tiedPlan.push.map(item => [item.leadId, item.emailDay]), [['T2', '2026-12-01'], ['T1', '2026-12-03']]);
+  // Scores tie often. Among equal scores: the soonest email day, then the email that has been due longest
+  // (the order the sender itself works through follow-ups), then lead id.
+  const tied = [lead('T1', emailed('2026-11-30T18:00:00.000Z')), lead('T2', emailed('2026-11-27T18:00:00.000Z')), lead('T3', emailed('2026-11-30T18:00:00.000Z')),
+    lead('T4', emailed('2026-11-25T18:00:00.000Z')), lead('T5', emailed('2026-11-27T17:00:00.000Z'))];
+  const tiedPlan = planDailyPush({ ...args, rows: tied.map(item => row(item.id, { arm: 'side_by_side', score: 70 })), leadsById: new Map(tied.map(item => [item.id, item])), quota: quota(4) });
+  assert.deepEqual(tiedPlan.push.map(item => [item.leadId, item.emailDay]), [['T4', '2026-12-01'], ['T5', '2026-12-01'], ['T2', '2026-12-01'], ['T1', '2026-12-03']],
+    'three emails are due today: the one overdue since Saturday first; the Thursday email after them, by lead id');
   // The digest names the day, the leads, their campaign and their note.
   assert.notEqual(planDailyPush({ ...args, quota: quota(4) }).digest, planDailyPush({ ...args, quota: quota(3) }).digest);
   assert.equal(planDailyPush({ ...args, quota: quota(4) }).digest, planDailyPush({ ...args, quota: quota(4) }).digest);

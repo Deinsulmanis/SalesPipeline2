@@ -101,7 +101,7 @@ Enforced here, before anything is pushed. HeyReach's own limits are a second fen
 
 ## Who is pushed, and when
 
-Arm A first, then Arm B fills what is left of the day's quota. Within an arm: highest score first; among equal scores the lead whose email is soonest, then lead id.
+Arm A first, then Arm B fills what is left of the day's quota. Within an arm: highest score first. Scores tie often, so the tie-break matters: in Arm A the lead whose email day is soonest, then the one whose email has been due longest (the order the sender itself works through follow-ups, so on a day with more follow-ups due than can be sent the request goes to the leads who are emailed first), then lead id.
 
 **Arm A, `side_by_side`.** The lead is in an email sequence. It is pushed only when its next email is at most 2 business days away, so the request lands beside an email. The email day is worked out from what was really sent and the real send schedule:
 
