@@ -28,6 +28,7 @@ const {
 const { parseGoogleServiceAccountJson } = require('./integrations/google-service-account');
 const { createOutreachCache } = require('./integrations/outreach-cache');
 const { calendarDay } = require('./integrations/day-key');
+const { BUSINESS_TIMEZONE, OWNER_TIMEZONE, runtimeClockLine } = require('./integrations/business-clock');
 const { classifyReply: classifyProviderReply, CLASSIFICATION_TO_STATUS } = require('./integrations/reply-classifier');
 const {
   buildReplyMetrics, buildStoredClassificationMap,
@@ -930,7 +931,7 @@ function spawnAgentCheckOnly(extraEnv = {}) {
 
 function isDailyLateReplyWindow(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Vancouver', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(date);
   const clock = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return clock.hour === '12' && clock.minute === '15';
@@ -1921,7 +1922,7 @@ function outreachClientView(dataset, query) {
   if (!client.ok) return client;
   // Send-activity days are counted on the client's own clock (client config).
   return { ok: true, view: clientOutreachView(dataset, client.clientId, configuredSenders(),
-    getManagedClientConfig(client.clientId).timezone || 'America/Vancouver') };
+    getManagedClientConfig(client.clientId).timezone || BUSINESS_TIMEZONE) };
 }
 
 function filterOutreachRows(rows, query) {
@@ -2359,10 +2360,10 @@ app.get('/api/crm/health', requireAuth, async (req, res) => {
     } catch (error) {
       gmailObserver = [{ health: 'unavailable', lastError: `checkpoint state unavailable: ${error.message}` }];
     }
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     const metadataOf = row => { try { return JSON.parse(row.metadata || '{}'); } catch (_) { return {}; } };
     const activityToday = (dataset.activities || []).filter(row => row.occurredAt
-      && calendarDay(row.occurredAt, 'America/Vancouver') === dayKey);
+      && calendarDay(row.occurredAt, BUSINESS_TIMEZONE) === dayKey);
     // Reply rows as production decided them, so a reply the model or staffing
     // overlay classified positive counts as positive here too.
     const repliesToday = applyReplyDecisionsToReplyEvidence(activityToday)
@@ -2463,14 +2464,14 @@ app.get('/api/crm/health', requireAuth, async (req, res) => {
 
 // ── DAILY DIGEST ──────────────────────────────────────────────────────────────
 // One summary card per day, rendered on the dashboard (not SMS, not email).
-// Generated at 18:00 America/Vancouver and cached in its own tab so it is
+// Generated at 18:00 on the owner clock and cached in its own tab so it is
 // idempotent: asking twice on the same day returns the same stored row.
 const DIGEST_SHEET  = 'DailyDigest';
 const DIGEST_HEADER = ['date','generatedAt','payload'];
 
-// Every date comparison in the digest uses the Vancouver calendar day, not UTC,
+// Every date comparison in the digest uses the business calendar day, not UTC,
 // or an evening event would land in tomorrow's summary.
-const vanDay = (d = new Date()) => calendarDay(d, 'America/Vancouver');
+const vanDay = (d = new Date()) => calendarDay(d, BUSINESS_TIMEZONE);
 
 async function ensureDigestSheet() {
   const s  = sheets();
@@ -4912,7 +4913,7 @@ app.get('/api/leads/:id/sequence', requireAuth, async (req, res) => {
       ? resolveSequenceThread(ctx.activities, { senderInboxId: senderProof.senderInboxId }) : null;
     const senders = configuredSenders();
     const sender = senderProof.ok ? senders.find(item => item.id === senderProof.senderInboxId) : null;
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     const senderCount = sender ? (senderCountsToday(ctx.allActivities, dayKey).get(sender.id) || 0) : null;
     const globalCount = successfulSendCountToday(ctx.allActivities, dayKey);
     const globalLimit = capacityFromEnv(senders).globalDailyLimit;
@@ -5835,7 +5836,7 @@ async function loadSenderBalanceInput() {
 // Protect Jole's earlier first window too. A scoped, idle-only Jole refill is
 // allowed between normal runs; ordinary and cross-client operator calls are not.
 function insideSendWindow(now = new Date(), client) {
-  const pacific = new Date(now.toLocaleString('en-US', { timeZone: 'America/Vancouver' }));
+  const pacific = new Date(now.toLocaleString('en-US', { timeZone: BUSINESS_TIMEZONE }));
   const minutes = pacific.getHours() * 60 + pacific.getMinutes();
   const start = client === 'scalelab' ? 6 * 60 + 55 : 4 * 60 + 55;
   const end = client === 'jole' ? 10 * 60 : 12 * 60;
@@ -7142,7 +7143,7 @@ async function gmailInboxStatus() {
   let inboundHealth = null;
   try {
     const dataset = await getOutreachDataset();
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     sentToday = senderCountsToday(dataset.activities || [], dayKey);
     observers = observerHealth(dataset.mailboxObservationState || [], {
       senderIds: observableSenders(senders).map(item => item.id),
@@ -7236,7 +7237,7 @@ app.get('/api/integrations/gmail-inboxes', requireAuth, async (req, res) => {
 // background quota pressure.
 app.get('/api/ops/send-audit', requireAuth, (req, res) => {
   const date = String(req.query.date || '').trim()
-    || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    || new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(422).json({ error: 'date must be YYYY-MM-DD' });
   // ?client= audits one managed client's inboxes. Its absence is the ScaleLab audit.
   const client = req.query.client === undefined ? null : resolveClientId(req.query.client);
@@ -8247,7 +8248,7 @@ app.get('/api/ops/send-quota', requireAuth, async (_req, res) => {
   try {
     const senders = configuredSenders();
     const capacity = capacityFromEnv(senders);
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     let sentToday = new Map();
     try {
       const dataset = await getOutreachDataset();
@@ -8278,7 +8279,7 @@ async function readSendQuotaState() {
     if (!sendLockEnabled() || !sendLockDatabaseUrl()) throw new Error('Send quota database is unavailable');
     const { Pool } = require('pg');
     pool = new Pool({ connectionString: sendLockDatabaseUrl(), max: 1, connectionTimeoutMillis: 4000 });
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     return await require('./integrations/send-quota-inspection').inspectSendQuota(pool, dayKey);
   }
   finally { if (pool) await pool.end().catch(() => {}); }
@@ -8331,7 +8332,7 @@ app.get('/api/internal/gmail-routing-simulation', async (req, res) => {
     const proposedSenders = configuredSenders().map(sender => sender.id === 'primary'
       ? { ...sender, dailyLimit: 20, sendEligible: sender.credentialConfigured }
       : { ...sender, status: 'active', dailyLimit: 20, sendEligible: sender.credentialConfigured });
-    const dayKey = new Date().toLocaleDateString('en-CA',{timeZone:'America/Vancouver'});
+    const dayKey = new Date().toLocaleDateString('en-CA',{timeZone:BUSINESS_TIMEZONE});
     const simulation = simulateRouting({ leads, activities,
       suppressedEmails:new Set(suppression.map(row=>String(row.email||'').toLowerCase())),
       senders:proposedSenders, sendsToday:senderCountsToday(activities,dayKey) });
@@ -8707,7 +8708,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       return true;
     });
   }, {
-    timezone: 'America/Vancouver',
+    timezone: BUSINESS_TIMEZONE,
   });
   // Chicago 07:00-08:30 precedes ScaleLab's Pacific scheduler. Its remaining
   // 09:00-11:30 Chicago slots coincide with Pacific 07:00-09:30. The worker
@@ -8733,6 +8734,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       return true;
     });
   }, { timezone: 'America/Chicago' });
+  console.log(runtimeClockLine());
   const bootCaps = scheduledSendCaps();
   console.log(`[cron] Outreach agent scheduled: :00 and :30, 7–11:30am Pacific, Mon–Fri (${bootCaps.perInbox}/inbox, ${bootCaps.total}/run, ${bootCaps.daily}/day, ${bootCaps.activeCount} active)`);
   console.log(JSON.stringify({ ...describeColdDeliveryPolicy(configuredSenders()), label: 'cron_boot' }));
@@ -8791,7 +8793,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       } else probe.commit();
     })().catch(error => console.warn('[fast-reply] probe failed:', error.message))
       .finally(() => { fastReplyInFlight = false; });
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: OWNER_TIMEZONE });
   console.log('[cron] Fast reply probe every 2 minutes 06:00-21:00 Pacific (feature-gated)');
   {
     // Boot status only: flags and which SMS settings are missing. Never values.
@@ -8807,7 +8809,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
     const lateReplyDue = isDailyLateReplyWindow();
     spawnAgentCheckOnly(lateReplyDue ? { LATE_REPLY_CHECK: 'true' } : {});
   }, {
-    timezone: 'America/Vancouver',
+    timezone: BUSINESS_TIMEZONE,
   });
 
   // Calendar incremental sync is independently gated. With the flag OFF the
@@ -8826,7 +8828,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
         }
       })
       .catch(error => console.error('[Calendar sync] unhandled failure:', error.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Google Calendar booking sync scheduled every 5 minutes (feature-gated)');
 
   // Managed-client calendars → client ledgers. Each service returns before any
@@ -8846,7 +8848,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       })
       .catch(error => console.error(`[Client calendar:${clientId}] unhandled failure:`, error.message))))
       .finally(() => { clientCalendarInFlight = false; });
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Managed-client calendar sync scheduled every 5 minutes (per-client flag)');
 
   // Billing: on the 1st and 15th a DRAFT invoice per billing client (never
@@ -8862,7 +8864,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       .then(() => billingService.reconcileOpen())
       .catch(error => console.error('[billing] scheduled pass failed:', error.message))
       .finally(() => { billingCronInFlight = false; });
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Billing drafts (1st/15th) and Stripe reconcile scheduled hourly at :20 (feature-gated)');
 
   // ScaleLab sample employer list: weekly restock, Sundays 03:17 Pacific, far
@@ -8877,7 +8879,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
         + `${summary.dropped} dropped, ${summary.failures} failure(s)`))
       .catch(error => console.error('[sample-list] restock failed:', error.message))
       .finally(() => { sampleRestockInFlight = false; });
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Sample employer restock scheduled weekly Sun 03:17 (feature-gated)');
 
   // Staffing landing attribution: backfill issuances from the activity ledger,
@@ -8896,7 +8898,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       })
       .catch(error => console.error('[landing-reconcile] unhandled failure:', error.message))
       .finally(() => { landingReconcileInFlight = false; });
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Landing attribution reconciler scheduled every 15 minutes (feature-gated)');
 
   // Pre-window sender refill, 06:40 Pacific on weekdays, twenty minutes before
@@ -8911,7 +8913,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
     runSenderRebalance({ trigger: 'scheduled_pre_window', apply: true, client: 'scalelab' })
       .then(result => { if (result.status !== 200) console.warn(`[sender-balance] scheduled refill skipped: ${result.error}`); })
       .catch(error => console.error('[sender-balance] scheduled refill failed:', error.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Sender refill scheduled: 06:40 and 06:50 Pacific, Mon–Fri (unsent step-1 leads only; the second run is a no-op once balanced)');
 
   // Jole starts at 05:00 Pacific (07:00 Chicago), before the legacy refill.
@@ -8920,7 +8922,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
     runSenderRebalance({ trigger: 'scheduled_jole_pre_window', apply: true, client: 'jole' })
       .then(result => { if (result.status !== 200) console.warn(`[sender-balance] Jole pre-window refill skipped: ${result.error}`); })
       .catch(error => console.error('[sender-balance] Jole pre-window refill failed:', error.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   // Reclaim genuinely unsent supply from capped inboxes before subsequent
   // normal windows. Busy runs/lanes refuse the refill; nothing replays a tick.
   cron.schedule('24,54 5-9 * * 1-5', () => {
@@ -8928,10 +8930,10 @@ if (process.env.RAILWAY_ENVIRONMENT) {
     runSenderRebalance({ trigger: 'scheduled_jole_between_runs', apply: true, client: 'jole', allowBetweenRuns: true })
       .then(result => { if (result.status !== 200) console.warn(`[sender-balance] Jole between-run refill skipped: ${result.error}`); })
       .catch(error => console.error('[sender-balance] Jole between-run refill failed:', error.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Jole sender refill: 04:40/04:50 and idle-only :24/:54, 05–09 Pacific, Mon–Fri');
 
-  // Daily digest — 18:00 America/Vancouver. getOrCreateDigest is idempotent, so
+  // Daily digest — 18:00 on the owner clock. getOrCreateDigest is idempotent, so
   // a restart, a re-fire, or a dashboard load on the same day all reuse the
   // stored row rather than producing a second one.
   cron.schedule('0 18 * * *', () => {
@@ -8940,16 +8942,16 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       .then(d => console.log(`[digest] ${d.date} — ${d.emailsSent} sent, ${d.realOpens.rows} real opens, ${d.answers.draftsPending} drafts pending review`))
       .catch(e => console.error('[digest] generation failed:', e.message));
   }, {
-    timezone: 'America/Vancouver',
+    timezone: OWNER_TIMEZONE,
   });
   // Webhooks are primary; this repairs missed/stale Smartlead state hourly.
   cron.schedule('12 * * * *', () => {
     reconcileSmartlead().catch(e => console.error('[Smartlead reconcile]', e.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Smartlead reconciliation scheduled: hourly at :12');
   console.log('[cron] Daily digest scheduled: 18:00 Pacific');
   // One line an hour: corpus reads and Calendar checks.
-  cron.schedule('59 * * * *', reportEgressMeter, { timezone: 'America/Vancouver' });
+  cron.schedule('59 * * * *', reportEgressMeter, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Check-only pass scheduled: :15 and :45 every hour');
   console.log('[cron] Late-reply terminal watcher hosted by check-only: daily at 12:15 Pacific');
 }

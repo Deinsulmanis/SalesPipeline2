@@ -45,9 +45,9 @@ const server = read('server.js');
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
-// Vancouver wall-clock text for an instant, e.g. "2026-10-05 Mon 07:00 PDT".
+// Business-clock wall-clock text for an instant, e.g. "2026-10-05 Mon 07:00 PDT".
 const fmt = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Vancouver', hourCycle: 'h23', weekday: 'short',
+  timeZone: SEQUENCE_TIMING.timezone, hourCycle: 'h23', weekday: 'short',
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
 });
 const pt = ms => {
@@ -165,7 +165,7 @@ test('send windows: SEND_WINDOW_CRON is the cron server.js schedules the agent w
   assert.equal(SEND_WINDOW_CRON, '0,30 7-11 * * 1-5');
   assert.ok(server.includes(`cron.schedule('${SEND_WINDOW_CRON}', async () => {`),
     'server.js schedules the agent on exactly the windows sequence-timing projects');
-  assert.match(server, /cron\.schedule\('0,30 7-11 \* \* 1-5'[\s\S]{0,4000}timezone: 'America\/Vancouver'/);
+  assert.match(server, /cron\.schedule\('0,30 7-11 \* \* 1-5'[\s\S]{0,4000}timezone: BUSINESS_TIMEZONE,/);
 });
 
 test('weekend rollover: a Touch 3 due on Saturday goes out in Monday 07:00', () => {

@@ -39,6 +39,7 @@
  */
 
 // Detonation happens at delivery; a human read is later than this.
+const { BUSINESS_TIMEZONE } = require('./integrations/business-clock');
 const OPEN_SCANNER_WINDOW_MS = 5 * 60 * 1000;
 
 // Datacenter / cloud egress ranges, matched as literal dotted-string prefixes.
@@ -70,7 +71,7 @@ function isDatacenterIp(ip) {
 
 // The formatter is built once: constructing an Intl formatter per call costs
 // ~0.2ms, which is ~35ms across a page of opens. Same output, same timezone.
-const VANCOUVER_DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver' });
+const VANCOUVER_DAY_FMT = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TIMEZONE });
 const dayOf = ts => VANCOUVER_DAY_FMT.format(new Date(ts));
 
 /**

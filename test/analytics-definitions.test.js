@@ -138,7 +138,7 @@ test('8. send events and unique contacted leads are different metrics', () => {
 test('9. Daily Sends is server-aggregated and independent of page or filter', () => {
   const server = readSource(path.join(root, 'server.js'));
   assert.match(server, /buildConfirmedSendActivity\(activities\)/);
-  assert.match(server, /timeZone: 'America\/Vancouver'/);
+  assert.match(server, /timeZone: BUSINESS_TIMEZONE/);
   // The chart reads the server aggregate, never the visible rows.
   assert.match(browser, /ceOutreachStats\?\.sendActivity/);
   // Scoped to the function BODY — anchoring on the first mention would match

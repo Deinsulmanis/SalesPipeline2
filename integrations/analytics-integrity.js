@@ -13,7 +13,7 @@
  *   inbound reply   — unique Gmail/Smartlead message id; unique lead for rates
  *   meeting booked  — unique lead with call_booked (reschedule is not a new meeting)
  *
- * Reporting timezone: America/Vancouver.
+ * Reporting timezone: the business clock (business-clock.js).
  */
 
 const { inspectActivityIntegrity } = require('./activity-timeline');

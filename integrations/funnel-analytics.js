@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { calendarDay } = require('./day-key');
 
 const { LEGACY_UNKNOWN, parseMetadata, attributionFromActivity } = require('./campaign-versions');
@@ -56,7 +57,7 @@ function sendMatches(attribution, filters) {
 
 function vancouverDay(value) {
   const at = validTime(value);
-  return at === null ? '' : calendarDay(at, 'America/Vancouver');
+  return at === null ? '' : calendarDay(at, BUSINESS_TIMEZONE);
 }
 
 function withinCohort(row, filters) {

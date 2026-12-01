@@ -19,6 +19,7 @@
  * execution is disabled. All functions here are pure.
  */
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { STAFFING_CAMPAIGN, isStaffingCampaign } = require('./staffing-campaign');
 const { DEFAULT_CLIENT_ID } = require('./clients/registry');
 const { tenantOf } = require('./clients/email-scope');
@@ -38,7 +39,7 @@ const CANARY = Object.freeze({
   dailyCap: 3,
   maxInboundAgeMs: 90 * 60 * 1000,
   observationDays: 14,
-  timeZone: 'America/Vancouver',
+  timeZone: BUSINESS_TIMEZONE,
 });
 
 const QUALIFICATION_CLASSES = new Set(['INTERESTED', 'STAFFING_QUALIFICATION']);

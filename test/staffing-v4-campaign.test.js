@@ -19,7 +19,7 @@ const { templateById, routedLeadReady, campaignVersionsForRoute } = require('../
 const { queueSelectedLeads } = require('../integrations/outreach-queue');
 const { staffingSendBlockReason } = require('../integrations/staffing-launch-gate');
 const { evaluateFreshSendSafety } = require('../integrations/send-safety-revalidate');
-const { nextFollowUp, isFollowUpDue, nextSendWindowAt, vancouverWeekday } = require('../integrations/sequence-timing');
+const { nextFollowUp, isFollowUpDue, nextSendWindowAt, vancouverWeekday, SEND_WINDOWS } = require('../integrations/sequence-timing');
 const { ordinaryColdActionId } = require('../integrations/outbound-action-id');
 const { isClientTemplateId } = require('../integrations/clients/client-email');
 const { staffingColdStepLandingPlan } = require('../integrations/landing-link-issuance');
@@ -243,12 +243,13 @@ test('9. V4 uses the shared cadence: Day 0, Day 3, Day 7 (and 3 days after Email
   const late = nextFollowUp({ ...lead, emailStep: '2', lastEmailedAt: '2026-11-29T16:00:00.000Z' }, { activities });
   assert.equal(late.dueAtIso, '2026-12-02T16:00:00.000Z');
   assert.equal(isFollowUpDue({ ...lead, emailStep: '1', lastEmailedAt: t1 }, Date.parse('2026-11-25T16:00:00.000Z')), false);
-  // Due on a Saturday: the next permitted window is Monday 07:00 Vancouver.
+  // Due on a Saturday: the next permitted window is Monday 07:00 on the business clock.
   const saturday = Date.parse('2026-11-28T18:00:00.000Z');
   const slot = nextSendWindowAt(saturday);
   assert.equal(vancouverWeekday(slot), 1);
-  const wall = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(slot);
-  assert.equal(wall, '2026-11-30, 07:00', 'Monday 07:00 Vancouver');
+  const wall = new Intl.DateTimeFormat('en-CA', { timeZone: SEND_WINDOWS.timezone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(slot);
+  assert.equal(wall, '2026-11-30, 07:00', 'Monday 07:00 on the business clock');
+  assert.equal(new Date(slot).toISOString(), '2026-11-30T15:00:00.000Z', 'which is 15:00 UTC in winter on any timezone data');
   // Staffing has no scheduler of its own: V4 adds no timing copy.
   const src = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'staffing-v4-copy.js'), 'utf8');
   assert.doesNotMatch(src, /afterTouch1Days|SEND_WINDOW|addVancouverDays/);

@@ -16,9 +16,9 @@ Key points (the files above are authoritative):
 - **Adyntel** is reached through the env vars `ADYNTEL_EMAIL` / `ADYNTEL_API_KEY` (REST API, body auth). **Jev** (TypeSafe, `api.typesafe.ai`) is a proxy-injected network secret: send `Authorization: Bearer proxy-injected`. If a tool fails, fail closed and never substitute.
 - **No paid credits, imports, queueing, cap changes or sends** without explicit authorization in the current task. The owner writes V4 copy after seeing the leads.
 
-## Runtime and the business clock
+## The business clock
 
-The send windows, cadence, quiet hours and day boundaries use `America/Vancouver`, which no longer matches US Pacific in winter on current timezone data. Until the owner decides [`docs/business-clock-decision.md`](docs/business-clock-decision.md), do not change the Node version, the Railway builder or the base image of the production service. Tests must pass on both old and new timezone data: take offsets from `test-support/zone-clock.js`, never from a hardcoded winter offset.
+Send windows, cadence, the holiday calendar, daily caps and reporting days run on US Pacific time (owner decision 2026-12-01, [`docs/business-clock-decision.md`](docs/business-clock-decision.md)). The zone is `BUSINESS_TIMEZONE` in `integrations/business-clock.js`; the times that are about the owner's day read `OWNER_TIMEZONE` from the same file. Never write a zone name in code: `America/Vancouver` is no longer US Pacific in winter, and `test/business-clock.test.js` fails on a stray literal. Tests must pass on old and new timezone data: take offsets from `test-support/zone-clock.js`. Until this change is live in production, do not change the Node version, the Railway builder or the base image of the production service.
 
 ## Safety
 

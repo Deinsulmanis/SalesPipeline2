@@ -6,6 +6,7 @@
  * before shaping anything, so nothing of another client reaches the browser.
  */
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
 const { getClient, publicClient } = require('./registry');
 const { resolveSenderClient } = require('./ownership');
 const { clientSendState } = require('./send-policy');
@@ -74,7 +75,7 @@ function buildClientInbox({ clientId, leads = [], activities = [], ledger = { av
  */
 function buildClientSettings({ clientId, leads = [], activities = [], inboxes = [], global = {}, env = process.env, now = new Date() }) {
   const client = getClient(clientId);
-  const dayKey = now.toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const dayKey = now.toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const leadsById = new Map(leads.map(lead => [lead.id, lead]));
   const sentTodayByClient = clientSendCountsToday(activities, { dayKey, leadsById });
   const capacityState = createClientCapacityState({

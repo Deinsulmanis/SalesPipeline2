@@ -1,7 +1,17 @@
 # Which clock do the send windows follow?
 
-**Status (2026-12-01): waiting for the owner's decision. Nothing in production has changed.**
-Until it is decided, do not change the Node version, the Railway builder or the base image of the production service.
+**Decided 2026-12-01: B, pin to US Pacific.** The change is on branch `claude/awesome-edison-wrlzxf` and is not deployed. Production is unchanged.
+Until it is live, do not change the Node version, the Railway builder or the base image of the production service.
+
+## What was done after the decision
+
+- **One definition.** `integrations/business-clock.js` holds `BUSINESS_TIMEZONE = 'America/Los_Angeles'`. Every hardcoded `America/Vancouver` in the server, the agent, the integration modules and the scripts now reads it, including the `timezone` of every scheduled job. No window, cap or cron expression changed.
+- **Same behaviour in production, proven.** On timezone data from before the change, the production code and the pinned code give identical results for 21 clock functions over 24,950 instants (send windows, cadence days, day keys, the holiday calendar, quiet hours, offered meeting times, refill capacity, billing days) and identical fire times for all 15 scheduled jobs. On new data the pinned code gives those same results, where the production code would move on every one of them.
+- **A test that fails if it moves.** `test/business-clock.test.js` states the winter schedule in UTC (windows 15:00 to 19:30, day rollover 08:00, alerts 14:00 to 05:00, offered times 18:00 and 21:00), fails on a stray zone name in code, and checks that every scheduled job names its clock.
+- **Boot log.** The server prints one `[runtime]` line with the Node, ICU and tz versions and the offset of each clock.
+- **Dashboard.** The business days the page computes in the browser use `America/Los_Angeles`. The time of day of a booked call (`callWhen`) is left on `America/Vancouver`, so it still shows on your own wall clock.
+- **Database view, prepared and not applied.** `supabase/migrations/20261201000000_landing_funnel_daily_business_clock.sql` re-creates `landing_funnel_daily` with the US zone. On the database's current data it changes no row. It needs your go-ahead to run.
+- **Still open: the owner clock.** Four times are about your day, not the prospect's: the alert quiet hours, the meeting times offered in reply drafts, the digest hour, and the call time quoted in the no-show text. They read `OWNER_TIMEZONE`, which is the business clock for now, so they behave as they do today. Setting it to your BC clock is a one-line change. The no-show text says "Vancouver time" while quoting US Pacific time, so in winter it reads an hour early until this is settled.
 
 ## The problem
 
@@ -40,7 +50,7 @@ Everything else on this clock moves with the choice: follow-up due times, the ho
 3. Jole's schedule assumes Pacific is two hours behind Chicago: the shared 07:00 to 09:30 Pacific runs are Jole's 09:00 to 11:30 Chicago windows (`server.js`). That holds under B. Under A the gap is one hour in winter, and the Jole refill and hand-off times need rework before Jole sends again.
 4. The holiday calendar is US holidays.
 
-One point for you to weigh: three things are about your day, not the prospect's. They are the alert quiet hours, the two meeting times offered in reply drafts (10:00 and 13:00 "owner time") and the 18:00 digest. In production today they already run an hour late on your real clock: alerts 07:00 to 22:00, offered times 11:00 and 14:00, digest at 19:00. Under B they stay that way each winter unless those three are set to follow Vancouver, which also needs newer timezone data in production.
+One point for you to weigh: four things are about your day, not the prospect's. They are the alert quiet hours, the two meeting times offered in reply drafts (10:00 and 13:00 "owner time"), the 18:00 digest and the call time quoted in the no-show text. In production today they already run an hour late on your real clock: alerts 07:00 to 22:00, offered times 11:00 and 14:00, digest at 19:00. Under B they stay that way each winter unless they are set to follow your own clock.
 
 ## What each choice needs
 
@@ -58,6 +68,8 @@ One point for you to weigh: three things are about your day, not the prospect's.
 
 ## Tests
 
-The four tests that failed in cloud sessions now pass on both old data (Node 20.18.1, tz 2024b) and new data (Node 22.23.5, tz 2026e): 3,812 tests, 3,805 pass, 0 fail, 7 skipped on each. Test files only; see `test-support/zone-clock.js`. One of the four was not a timezone failure: `a contacted lead keeps its thread even if its id is on the list` rendered on today's date against a 45-day evidence rule and has failed on every runtime since 2026-11-21.
+Full suite on both old data (Node 20.18.1, tz 2024b) and new data (Node 22.23.5, tz 2026e): 3,825 tests, 3,818 pass, 0 fail, 7 skipped on each.
 
-Other assertions in `test/sequence-timing.test.js` still print the zone label ("PDT") for dates after March 2026. They pass on both data sets today and will need the same treatment if a later ICU release renames that label.
+Before the decision, four tests failed in cloud sessions. They were made independent of the timezone data version (`test-support/zone-clock.js`). One of the four was not a timezone failure: `a contacted lead keeps its thread even if its id is on the list` rendered on today's date against a 45-day evidence rule and had failed on every runtime since 2026-11-21.
+
+With the pin, the tests that pinned the zone name were moved to `America/Los_Angeles` on purpose, and the tests that model the business or owner clock now read that clock. The zone labels they print ("PDT", "PST") are the US ones, which do not depend on the data version.

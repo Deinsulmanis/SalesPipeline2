@@ -32,6 +32,7 @@
  * Campaign 3 or Campaign 4 attempt is refused (fail closed).
  */
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { SUCCESSFUL_SEND_EVENTS } = require('./gmail-sender-routing');
 
 const DEFAULT_CAMPAIGN_4_DAILY_SENDS = 70;
@@ -71,7 +72,7 @@ function campaignSendsToday(activities = [], dayKey, bucketOfLeadId = () => null
   const seen = new Set();
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
-    const day = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+    const day = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
     if (dayKey && day !== dayKey) continue;
     const eventKey = String(row.eventId || `${row.leadId}:${row.eventType}:${row.occurredAt}:${row.metadata || ''}`);
     if (seen.has(eventKey)) continue;

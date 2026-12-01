@@ -21,10 +21,12 @@
  * An entry that does not parse fails closed: every day becomes a blackout day,
  * and the reason names the bad entry.
  *
- * Days are Vancouver calendar days. Pure: no I/O.
+ * Days are calendar days on the business clock (US Pacific, business-clock.js;
+ * "Vancouver" in the names below is that clock). Pure: no I/O.
  */
 
-const TIMEZONE = 'America/Vancouver';
+const { BUSINESS_TIMEZONE } = require('./business-clock');
+const TIMEZONE = BUSINESS_TIMEZONE;
 const DEFAULT_BLACKOUT_DAYS = '12-24,12-25,12-31,01-01,thanksgiving,thanksgiving-friday,memorial-day,07-04,labor-day';
 const DEFAULT_EMAIL1_FREEZE = '12-22..01-02';
 

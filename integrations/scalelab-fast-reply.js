@@ -5,9 +5,10 @@
 
 // sample_list_request (the Campaign 3 / Campaign 4 Email 2 "yes") alerts too:
 // its list is drafted in Gmail, and the owner needs to know it is waiting.
+const { OWNER_TIMEZONE } = require('./business-clock');
 const ALERT_INTENTS = Object.freeze(['interest', 'information_request', 'pricing_request', 'meeting_request', 'reschedule_request',
   'sample_list_request']);
-const TIMEZONE = 'America/Vancouver';
+const TIMEZONE = OWNER_TIMEZONE;
 const ACTIVE_START_HOUR = 6;    // 06:00 Pacific
 const ACTIVE_END_HOUR = 21;     // 21:00 Pacific
 const PLACEHOLDER = /\[FILL:[^\]]*\]/i;

@@ -19,6 +19,7 @@
  *      sitting in one block (selection order only; every guard still runs).
  */
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const FRANCHISE_SHARED_DOMAINS = Object.freeze({
   'expresspros.com': 'express',
   'pridestaff.com': 'pridestaff',
@@ -81,7 +82,7 @@ function franchiseDomainSendsToday(activities = [], dayKey, emailForLead = () =>
   const seen = new Set();
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
-    const day = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+    const day = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
     if (dayKey && day !== dayKey) continue;
     const eventKey = String(row.eventId || `${row.leadId}:${row.eventType}:${row.occurredAt}:${row.metadata || ''}`);
     if (seen.has(eventKey)) continue;

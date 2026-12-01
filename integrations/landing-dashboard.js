@@ -17,6 +17,7 @@
  * never for the whole outreach corpus.
  */
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { mirrorConfig } = require('./supabase-mirror');
 const { FLAG, flagEnabled, testEmailDomains } = require('./landing-attribution-config');
 
@@ -57,7 +58,7 @@ const dimension = value => (DIMENSION.test(String(value || '')) ? String(value) 
 // Minutes to add to UTC to get Vancouver wall time at this instant (−420 or −480).
 function vancouverOffsetMs(date) {
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone: 'America/Vancouver', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+    timeZone: BUSINESS_TIMEZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   }).formatToParts(date).map(part => [part.type, part.value]));
   const wall = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second);

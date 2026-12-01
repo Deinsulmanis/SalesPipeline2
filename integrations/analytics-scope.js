@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { calendarDay } = require('./day-key');
 
 /**
@@ -24,7 +25,7 @@ const { CAMPAIGN_VERSIONS } = require('./campaign-versions');
 const { retractedBounceEventIds } = require('./delivery-status');
 
 const ANALYTICS_SCOPE = Object.freeze({ ACTIVE: 'active', HISTORICAL: 'historical' });
-const REPORTING_TIMEZONE = 'America/Vancouver';
+const REPORTING_TIMEZONE = BUSINESS_TIMEZONE;
 
 function parseAnalyticsScope(value) {
   return String(value || '').trim().toLowerCase() === ANALYTICS_SCOPE.HISTORICAL

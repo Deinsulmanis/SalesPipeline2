@@ -83,7 +83,7 @@ on `primary`; the prospect's first genuine-human message, under 90 minutes old,
 with no human or automated warm outbound; the deterministic policy chose
 `AUTO_STAFFING_QUALIFY_QUESTION`; Agent v2 `SUGGEST_QUALIFICATION`, 1–2 slots,
 confidence >= 0.90, no risk flag, objection, referral or meeting intent. Cap:
-3 attempts per Vancouver day, counted from `reply_decision_pending_execution`
+3 attempts per US Pacific day, counted from `reply_decision_pending_execution`
 records (an unresolved attempt still counts). An in-scope message Agent v2
 declines goes to human review (draft), never to a legacy auto-send.
 

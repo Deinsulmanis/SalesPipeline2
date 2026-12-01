@@ -3394,7 +3394,7 @@ function naDueText(action) {
   if (!action.dueAt) return action.status === 'blocked' ? 'Needs a decision' : 'No date set';
   const d = new Date(action.dueAt);
   if (Number.isNaN(d.getTime())) return 'No date set';
-  const tz = { timeZone: 'America/Vancouver' };
+  const tz = { timeZone: 'America/Los_Angeles' };
   const day = d.toLocaleDateString('en-CA', tz);
   const today = new Date().toLocaleDateString('en-CA', tz);
   if (day === today) {
@@ -3426,6 +3426,9 @@ function callWhen(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
+  // A call's time of day is shown on the owner's own wall clock (British
+  // Columbia). Every other date on this page is a business-clock day
+  // (America/Los_Angeles, integrations/business-clock.js).
   const tz = { timeZone: 'America/Vancouver' };
   return d.toLocaleDateString('en-US', { ...tz, month: 'short', day: 'numeric' })
     + ' · ' + d.toLocaleTimeString('en-US', { ...tz, hour: 'numeric', minute: '2-digit' });
@@ -3456,7 +3459,7 @@ function hotChipHtml(action) {
   // Not-yet-due shows the date itself; naDueText would echo "Waiting on
   // prospect" here and the chip already says who we are waiting on.
   const dueDate = hot.dueAt
-    ? new Date(hot.dueAt).toLocaleDateString('en-US', { timeZone: 'America/Vancouver', month: 'short', day: 'numeric' })
+    ? new Date(hot.dueAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' })
     : 'no date';
   const tail = hot.staleness === 'active' ? dueDate
     : hot.staleness === 'follow_up_due' ? 'Due today'
@@ -4519,7 +4522,7 @@ function formatAddedDate(created) {
       : /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : NaN;
   if (!Number.isFinite(ms) || ms < Date.UTC(2000, 0, 1)) return '—';
   return new Date(ms).toLocaleDateString('en-US',
-    { timeZone: 'America/Vancouver', month: 'short', day: 'numeric', year: 'numeric' });
+    { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 // The meeting time a Call Booked move should commit: the value visibly in the
@@ -6117,7 +6120,7 @@ function funnelQuery(stage = '') {
     scope: document.getElementById('funnel-scope')?.value || 'active', client: activeClientId });
   const days = document.getElementById('funnel-window')?.value || 'all';
   if (days !== 'all') {
-    const vanParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const vanParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
     const y = Number(vanParts.find(part => part.type === 'year').value);
     const m = Number(vanParts.find(part => part.type === 'month').value);
     const d = Number(vanParts.find(part => part.type === 'day').value);
@@ -6397,7 +6400,7 @@ function buildSendChart() {
   if (!chartEl || !legendEl) return;
 
   // The client's own clock (client config), the same one the server counts sends in.
-  const chartTimeZone = activeClient()?.timezone || 'America/Vancouver';
+  const chartTimeZone = activeClient()?.timezone || 'America/Los_Angeles';
   const toClientDate = d => new Date(d).toLocaleDateString('en-CA', { timeZone: chartTimeZone });
 
   const CHART_DAYS = 14;

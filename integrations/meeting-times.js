@@ -1,18 +1,19 @@
 'use strict';
 // Two specific meeting times for a ScaleLab reply draft (booking flow,
 // 2026-11-30). The candidates are the next business days at the owner's call
-// hours in Vancouver time (owner's local time), skipping weekends, the shared holiday blackout days
+// hours on the owner clock (business-clock.js), skipping weekends, the shared holiday blackout days
 // (send-calendar.js) and anything busy on the booking calendar. They are shown
 // in the prospect's time zone, from the agency's US state.
 //
 // READ-ONLY: one Calendar events.list per draft, through the same read-only
 // client the warm-reply booking gate uses. Any failure gives the booking link
 // alone, never a guessed time and never a broken draft.
+const { OWNER_TIMEZONE } = require('./business-clock');
 const { sendCalendarDay } = require('./send-calendar');
 const { agencyStates } = require('./scalelab-sample-list');
 
-const OWNER_TZ = 'America/Vancouver';
-const DEFAULT_HOURS = Object.freeze([10, 13]);   // owner's local time (America/Vancouver)
+const OWNER_TZ = OWNER_TIMEZONE;
+const DEFAULT_HOURS = Object.freeze([10, 13]);   // on the owner clock (business-clock.js)
 const SLOT_MS = 30 * 60 * 1000;                  // a 15-minute call plus room either side
 const MIN_LEAD_MS = 16 * 60 * 60 * 1000;          // the owner may send the draft hours later
 const BUSINESS_DAYS = 5;

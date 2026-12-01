@@ -128,7 +128,7 @@ Notes on the emails:
 Campaign 3 uses the shared schedule and gates. Nothing about timing is specific to it:
 
 - **Send windows:** weekdays, every :00 and :30 from 07:00 to 11:30 Pacific. A follow-up that falls due outside a window waits for the next one, and the system never catches up by breaking the spacing.
-- **Spacing:** Email 2 is due 3 Vancouver calendar days after Email 1. Email 3 is due 7 days after Email 1 and never sooner than 3 days after Email 2 (`integrations/sequence-timing.js`).
+- **Spacing:** Email 2 is due 3 calendar days (US Pacific) after Email 1. Email 3 is due 7 days after Email 1 and never sooner than 3 days after Email 2 (`integrations/sequence-timing.js`).
 - **Caps:** ScaleLab's existing limits apply: 170/day and 27 per run, plus per-inbox daily and per-run limits. Campaign 3 changed none of them.
 - **Fairness:** each inbox sends roughly 4 follow-ups for every 1 new Email 1. On inboxes busy with Campaign 2 follow-ups, Campaign 3's first emails can therefore take more than one day.
 

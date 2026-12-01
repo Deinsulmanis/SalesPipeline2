@@ -31,6 +31,7 @@
  * insurance attempt is refused (fail closed). Pure except for the env read.
  */
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { SUCCESSFUL_SEND_EVENTS } = require('./gmail-sender-routing');
 
 const DEFAULT_INSURANCE_CAMPAIGN_1_DAILY_SENDS = 0;
@@ -69,7 +70,7 @@ function insuranceSendsToday(activities = [], dayKey, isInsuranceLeadId = () => 
   let count = 0;
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
-    const day = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+    const day = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
     if (dayKey && day !== dayKey) continue;
     const eventKey = String(row.eventId || `${row.leadId}:${row.eventType}:${row.occurredAt}:${row.metadata || ''}`);
     if (seen.has(eventKey)) continue;

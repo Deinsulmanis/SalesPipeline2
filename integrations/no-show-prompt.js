@@ -8,9 +8,10 @@
 //
 // READ-ONLY Calendar (events on the pinned appointment schedule). The SMS has
 // no prospect name, email or company: only the start time and a dashboard link.
+const { OWNER_TIMEZONE } = require('./business-clock');
 const PROMPT_AFTER_MS = 15 * 60 * 1000;
 const PROMPT_UNTIL_MS = 75 * 60 * 1000;   // a later check does not prompt for an old call
-const OWNER_TZ = 'America/Vancouver';
+const OWNER_TZ = OWNER_TIMEZONE;
 
 function startOf(event) {
   return Date.parse(event?.start?.dateTime || '');

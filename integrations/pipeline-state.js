@@ -561,7 +561,7 @@ const ACTION_TYPE = Object.freeze({
 // The CRM's business calendar. Every "is it due today?" question is answered on
 // this calendar, never on UTC — an evening action would otherwise read as
 // tomorrow. Mirrors the convention already used by the digest and the agent.
-const BUSINESS_TIMEZONE = 'America/Vancouver';
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 
 function businessDay(value = new Date()) {
   const date = new Date(value);

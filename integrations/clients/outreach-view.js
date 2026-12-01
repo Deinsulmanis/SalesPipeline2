@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
 const { calendarDay } = require('../day-key');
 
 // Build every shared Outreach response from one server-side client projection.
@@ -23,7 +24,7 @@ const count = (rows, field) => rows.reduce((out, row) => {
   return out;
 }, {});
 
-function clientOutreachView(dataset, clientId, senders = [], timezone = 'America/Vancouver') {
+function clientOutreachView(dataset, clientId, senders = [], timezone = BUSINESS_TIMEZONE) {
   const leads = leadsForClient(dataset.leads || [], clientId);
   const ids = new Set(leads.map(row => String(row.id)));
   const rows = (dataset.rows || []).filter(row => ids.has(String(row.id)));

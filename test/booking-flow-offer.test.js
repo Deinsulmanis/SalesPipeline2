@@ -84,11 +84,11 @@ test('O5. staffingPricingProblem: the rule behind O4', () => {
 
 // ── meeting times ────────────────────────────────────────────────────────────
 const times = require('../integrations/meeting-times');
-const MONDAY = new Date('2026-11-30T17:30:00Z');   // Monday morning, Vancouver
-// Owner wall-clock time, from the runtime's own time-zone data (tzdata 2026e
-// keeps Vancouver on UTC-7 all year; older data does not), so the test pins
-// "10:00 and 13:00 owner time" rather than a UTC offset.
-const ownerClock = ms => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Vancouver', hourCycle: 'h23',
+const MONDAY = new Date('2026-11-30T17:30:00Z');   // Monday morning on the owner clock
+// Owner wall-clock time on the module's own owner clock (business-clock.js),
+// from the runtime's time-zone data, so the test pins "10:00 and 13:00 owner
+// time" rather than a UTC offset.
+const ownerClock = ms => new Intl.DateTimeFormat('en-US', { timeZone: times.OWNER_TZ, hourCycle: 'h23',
   hour: '2-digit', minute: '2-digit' }).format(new Date(ms));
 
 test('T1. candidates are business days at the owner hours, 16 h ahead, holidays skipped', () => {

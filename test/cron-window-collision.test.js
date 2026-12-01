@@ -22,6 +22,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 const cron = require('node-cron');
+const { BUSINESS_TIMEZONE } = require('../integrations/business-clock');
 
 const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
@@ -30,7 +31,7 @@ const SEND_CRON = '0,30 7-11 * * 1-5';
 
 /** The minutes an expression actually fires on, per node-cron itself. */
 function fireMinutes(expr, samples = 240) {
-  const task = cron.createTask(expr, () => {}, { scheduled: false, timezone: 'America/Vancouver' });
+  const task = cron.createTask(expr, () => {}, { scheduled: false, timezone: BUSINESS_TIMEZONE });
   return [...new Set(task.getNextRuns(samples).map(d => d.getMinutes()))].sort((a, b) => a - b);
 }
 
@@ -60,7 +61,7 @@ test('4. there are still 20 intent-backstop opportunities per hour', () => {
 });
 
 test('5. the offset cadence remains effectively every 3 minutes', () => {
-  const task = cron.createTask(INTENT_CRON, () => {}, { scheduled: false, timezone: 'America/Vancouver' });
+  const task = cron.createTask(INTENT_CRON, () => {}, { scheduled: false, timezone: BUSINESS_TIMEZONE });
   const runs = task.getNextRuns(40);
   const gaps = runs.slice(1).map((d, i) => (d - runs[i]) / 60000);
   assert.deepEqual([...new Set(gaps)], [3],

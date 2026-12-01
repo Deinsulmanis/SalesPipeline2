@@ -12,6 +12,8 @@
  * Adding client #3 is a new entry here plus its campaigns in campaigns.js.
  */
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
+
 const SCALELAB = Object.freeze({
   id: 'scalelab',
   displayName: 'ScaleLab AI',
@@ -49,7 +51,7 @@ const SCALELAB = Object.freeze({
   // not consume; 0 until a managed client launches (set them together with
   // that client's caps, before its sending is enabled).
   capacity: Object.freeze({ dailyCap: null, windowCap: null, reservedDaily: 0, reservedWindow: 0 }),
-  timezone: 'America/Vancouver',
+  timezone: BUSINESS_TIMEZONE,
   representative: null,
   escalation: Object.freeze({ owner: 'scalelab', channel: 'internal' }),
   conversationOwnership: Object.freeze({ owner: 'scalelab', until: 'closed', clarificationWorkflow: false }),
@@ -206,7 +208,7 @@ const JOLE = Object.freeze({
       productIdEnv: 'JOLE_STRIPE_PRODUCT_ID',
       priceIdEnv: 'JOLE_STRIPE_PRICE_ID',
       collection: 'charge_card',
-      schedule: 'semi_monthly',          // drafts on the 1st and 15th, America/Vancouver
+      schedule: 'semi_monthly',          // drafts on the 1st and 15th, business clock
       draftsRequireSend: true,           // a scheduled draft is never sent automatically
       daysUntilDue: 7,
       lineLabel: 'Qualified meeting',

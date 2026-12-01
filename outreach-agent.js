@@ -236,6 +236,7 @@ const { hasUndeliveredDemoPair } = require('./integrations/demo-intent-state');
 const { oldestDueFirst, followUpSuccessTarget } = require('./integrations/scheduler-fairness');
 const { isFollowUpDue, FOLLOW_UP_STEP_COUNT, addVancouverDays, vancouverDayStart } = require('./integrations/sequence-timing');
 const { sendCalendarDay } = require('./integrations/send-calendar');
+const { BUSINESS_TIMEZONE } = require('./integrations/business-clock');
 const { unrecoveredTouchBlock } = require('./integrations/same-touch-recovery');
 const { planOooResume, buildOooResumeEvent, oooResumeCopy } = require('./integrations/ooo-pause');
 const { fairShareQueuedOrder } = require('./integrations/scheduled-slot-allocator');
@@ -3853,7 +3854,7 @@ async function liveSafetyForAgentV2Reply({ leadId, messageId, decisionId, stateD
   const sender = GMAIL_SENDERS.find(item => item.id === senderInboxId);
   let pinned = null;
   try { pinned = pinnedSenderId(current, fresh.activities); } catch (_) { /* fail closed */ }
-  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const day = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const freshSenderCount = senderCountsToday(fresh.allActivities, day).get(senderInboxId) || 0;
   const freshGlobalCount = successfulSendCountToday(fresh.allActivities, day);
   let providerThreadLatest = false;
@@ -5030,10 +5031,10 @@ function selectFollowUps(leads, activities = [], { now = Date.now(), quiet = fal
 }
 
 function countTodaySends(allLeads) {
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   return allLeads.filter(l => {
     if (!l.lastEmailedAt) return false;
-    const sentDay = new Date(l.lastEmailedAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const sentDay = new Date(l.lastEmailedAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     return sentDay === today;
   }).length;
 }
@@ -5090,7 +5091,7 @@ async function runStageSequencePass(allLeads, {
   }
 
   let sent = 0;
-  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const senderCounts = sendsBySender || senderCountsToday(activities, senderDayKey);
   const freshSenderCounts = senderCountsToday(activities, senderDayKey);
   for (const [senderId, count] of freshSenderCounts) {
@@ -5330,7 +5331,7 @@ async function runStageSequencePass(allLeads, {
       });
       if (recovered) {
         const recoveredDay = new Date(recovered.occurredAt || Date.now())
-          .toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+          .toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
         if (recoveredDay === senderDayKey) {
           if (windowQuota) consumeSendingWindowSuccess(windowQuota, sender.id);
           todaySent++;
@@ -5535,7 +5536,7 @@ async function runPlacementTestPass() {
   const snapshot = await withAuth(loadAgentSnapshot);
   const activities = await readColdCallActivities(snapshot.activityRows);
   const senders = placementSenders(GMAIL_SENDERS, { mayStillSend: senderMayStillSend });
-  const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const sentTodayBySender = senderCountsToday(activities, dayKey);
   const sentTodayGlobal = successfulSendCountToday(activities, dayKey);
   // Every send of this client carries one of these inboxes, so no corpus read is needed.
@@ -5656,7 +5657,7 @@ async function runInner() {
   const ownershipBoard = snapshot.boardLeads;
   const ownershipActivities = snapshot.activities;
   const outbound = await withAuth(() => runHumanOutboundPass(all, ownershipActivities));
-  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const sendsBySender = senderCountsToday(ownershipActivities, senderDayKey);
   const emailByLeadId = new Map(all.map(lead => [lead.id, lead.email]));
   activeFranchiseThrottle = createFranchiseDomainThrottle({

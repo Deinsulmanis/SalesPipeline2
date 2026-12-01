@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { calendarDay } = require('./day-key');
 
 /**
@@ -7,13 +8,13 @@ const { calendarDay } = require('./day-key');
  *
  * One event type, one source, counted once. Provider confirmation is required
  * for a send to count. Reservations, failures, and unconfirmed send-typed rows
- * count zero. Reporting timezone is America/Vancouver.
+ * count zero. Reporting timezone is the business clock (business-clock.js).
  */
 
 const { parseMetadata, attributionFromActivity, LEGACY_UNKNOWN } = require('./campaign-versions');
 const { retractedBounceEventIds } = require('./delivery-status');
 
-const REPORTING_TIMEZONE = 'America/Vancouver';
+const REPORTING_TIMEZONE = BUSINESS_TIMEZONE;
 
 const CONFIRMED_SEND_TYPES = Object.freeze([
   'initial_email_sent', 'follow_up_sent', 'booking_link_sent', 'sequence_step_sent',

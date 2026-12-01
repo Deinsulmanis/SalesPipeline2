@@ -39,8 +39,8 @@ test('the SMS names the prospect and links the reply screen, never the email bod
 });
 
 // ── quiet hours ──────────────────────────────────────────────────────────────
-// Expected times come from the runtime's own America/Vancouver rules (tzdata
-// changes, e.g. permanent daylight time, must not break the test).
+// Expected times come from the runtime's own rules for the owner clock
+// (business-clock.js), so a change in timezone data cannot break the test.
 function pacificAt(year, month, day, hour, minute = 0) {
   for (let t = Date.UTC(year, month - 1, day, hour + 6, minute); t <= Date.UTC(year, month - 1, day, hour + 9, minute); t += 3600000) {
     const p = fast.pacificParts(new Date(t));
