@@ -117,8 +117,15 @@ test('a scheduled refill cannot move or count a held lead', () => {
 test('a contacted lead keeps its thread even if its id is on the list', () => {
   classify();
   const contacted = lead(heldId, { stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', lastEmailedAt: '2026-10-21T12:00:03.000Z' });
-  assert.equal(renderClientLeadEmail(contacted, 2, { env: ENV }).step, 2);
-  assert.equal(renderClientLeadEmail(contacted, 1, { env: ENV }).step, 1);
+  // Rendered on the remediation date, not on the day the suite runs: a thread
+  // begun on copy without its own evidence rule keeps the campaign's 45-day
+  // evidence gate, and the fixture's posting was verified on 2026-10-07. The
+  // gate itself is pinned by the last assertion.
+  const now = Date.parse('2026-11-01T15:00:00.000Z');
+  assert.equal(renderClientLeadEmail(contacted, 2, { env: ENV, now }).step, 2);
+  assert.equal(renderClientLeadEmail(contacted, 1, { env: ENV, now }).step, 1);
+  const stale = Date.parse('2026-11-22T15:00:00.000Z'); // 46 days after verification
+  assert.throws(() => renderClientLeadEmail(contacted, 2, { env: ENV, now: stale }), error => error.code === 'evidence_stale');
 });
 
 test('the send path re-renders before any reservation, so the hold is enforced at delivery', () => {

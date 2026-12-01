@@ -188,7 +188,7 @@ Production runs from Railway's `SalesPipeline2` service on branch `fix/send-thro
 
 - The service is **pinned to a commit**, so a push alone does not deploy. After a fast-forward push, re-pin the service source to the new commit on the same branch (Railway "connect service source" with the commit SHA). That starts the build.
 - Follow `.claude/skills/salespipeline2-outreach-safety/references/runbooks.md` §6: re-read the live commit, stay outside send windows, confirm `/api/agent/status` is not running, and check boot logs, crons, send-lock and caps afterwards.
-- Expected test baseline: 3 pre-existing failures (2 Vancouver timezone fixtures, 1 sender-refill window test). Anything more is new.
+- Expected test baseline: 0 failures on any Node version (7 skips need `SEND_LOCK_TEST_DATABASE_URL`). The date and timezone tests that used to fail in cloud sessions were fixed on 2026-12-01; see `docs/business-clock-decision.md`.
 
 ## 10. Known issues
 

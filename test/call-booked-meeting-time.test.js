@@ -24,6 +24,7 @@ const { commitCallBooked } = require('../integrations/call-booking');
 const {
   parseCreatedMs, stageTransitionCheck, deriveCallLifecycle, callLifecycleActions, CALL_STATUS,
 } = require('../integrations/pipeline-state');
+const { utcOffsetMinutes, wallClockInstant } = require('../test-support/zone-clock');
 
 const root = path.join(__dirname, '..');
 const readSource = file => fs.readFileSync(file, 'utf8').split('\r\n').join('\n');
@@ -450,25 +451,42 @@ test('8. repeating a refused move shows one message, not a stack', () => {
 // ── 9. Timezone round trip ─────────────────────────────────────────────────
 
 test('9. a Vancouver wall-clock time round-trips through UTC across DST', () => {
+  // British Columbia stopped changing its clocks in 2026: tz 2026b and later
+  // have America/Vancouver at UTC-7 all year, older data has it back at UTC-8
+  // from 2026-11-01. January and September 2026 read the same on every tz
+  // release, so they carry the literal instants and the DST crossing. December
+  // 2026 is where releases differ: its expectation comes from the zone's own
+  // offset in this runtime.
+  const ZONE = 'America/Vancouver';
   const sources = ['toLocalDateTimeInput', 'meetingIsoFromLocal', 'callWhen'].map(name => fnSource(browser, name)).join('\n');
   const script = `${sources}
     const out = {
+      januaryOffset: new Date(2026, 0, 15).getTimezoneOffset(),
       summerOffset: new Date(2026, 6, 1).getTimezoneOffset(),
       winterOffset: new Date(2026, 11, 1).getTimezoneOffset(),
+      januaryIso: meetingIsoFromLocal('2026-01-15T09:00'),
       summerIso: meetingIsoFromLocal('2026-09-18T14:30'),
       winterIso: meetingIsoFromLocal('2026-12-01T09:00'),
       springGap: meetingIsoFromLocal('2026-03-08T02:30'),
     };
+    out.januaryBack = toLocalDateTimeInput(out.januaryIso);
     out.summerBack = toLocalDateTimeInput(out.summerIso);
     out.winterBack = toLocalDateTimeInput(out.winterIso);
     out.summerShown = callWhen(out.summerIso);
     process.stdout.write(JSON.stringify(out));`;
   const out = JSON.parse(execFileSync(process.execPath, ['-e', script], {
-    env: { ...process.env, TZ: 'America/Vancouver' }, encoding: 'utf8',
+    env: { ...process.env, TZ: ZONE }, encoding: 'utf8',
   }));
-  assert.deepEqual([out.summerOffset, out.winterOffset], [420, 480], 'the child really runs in Vancouver time');
+  // Date#getTimezoneOffset counts minutes behind UTC, the helper minutes ahead.
+  const behindUtc = wall => -utcOffsetMinutes(ZONE, wallClockInstant(ZONE, wall));
+  assert.deepEqual([out.januaryOffset, out.summerOffset], [480, 420], 'the child really runs in Vancouver time');
+  assert.equal(out.winterOffset, behindUtc('2026-12-01T00:00'), 'and reads December from the same timezone data as this process');
+  assert.equal(out.januaryIso, '2026-01-15T17:00:00.000Z', 'PST is UTC-8');
   assert.equal(out.summerIso, '2026-09-18T21:30:00.000Z', 'PDT is UTC-7');
-  assert.equal(out.winterIso, '2026-12-01T17:00:00.000Z', 'PST is UTC-8');
+  assert.equal(out.winterIso, new Date(wallClockInstant(ZONE, '2026-12-01T09:00')).toISOString(),
+    'December follows whatever offset the zone has in this runtime');
+  assert.equal(Date.parse(out.winterIso), Date.parse('2026-12-01T09:00:00.000Z') + out.winterOffset * 60000);
+  assert.equal(out.januaryBack, '2026-01-15T09:00');
   assert.equal(out.summerBack, '2026-09-18T14:30');
   assert.equal(out.winterBack, '2026-12-01T09:00');
   assert.match(out.summerShown, /^Sep 18 · 2:30\sPM$/u);
