@@ -68,6 +68,7 @@ of its leads.
 | Boot | All crons scheduled, send lock enabled, send-quota migration verified, no error line |
 | What changed in code | The copy module, one comment, the tests and the doc. No gate, share, cap or send-path file |
 | First check-only pass (12:15 PT) | Exit code 0, all sends skipped |
+| Later the same day | Another session deployed `5530b3e` (a reply-routing fix) on top of this commit at 20:22 UTC. This commit is included unchanged: the insurance files are identical |
 
 ## Assignment
 
@@ -92,6 +93,7 @@ unchanged.
 | Database | 520 / 154 / 42 are `ASSIGNED`, `v1`, `REVIEW_READY`; 268 trucking and 17 California are `AWAITING_COPY` and untouched; 0 `SEND_READY`; 0 activity events for any insurance lead |
 | Campaign 3 and HOLD Company Test | Renders (35) and split plans byte-identical to the previous commit; queued leads unchanged (219 and 636); caps and inbox limits unchanged (170 a day, 25 a run); all 2,703 other leads unchanged |
 | Send lock, reservations, observers | Healthy; no new reservation; 17 observers healthy |
+| Check-only pass after the assignment (12:45 PT, on `5530b3e`) | Exit code 0, one corpus read, 17 observers healthy, all sends skipped; the status endpoint reads the same afterwards |
 
 The live `[campaign-split]` line prints only in a send run; the first one on this commit is Thursday 2026-12-03 07:00 PT.
 
