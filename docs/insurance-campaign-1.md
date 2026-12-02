@@ -25,7 +25,7 @@ is queued or sent, and no cap was changed.**
 | Lock | State | Where |
 |---|---|---|
 | Copy | Final copy v1 in three slots (`renewal_list_tx`, `renewal_list_or`, `hiring_growth`); three slots still `null` (`renewal_list_trucking`, `renewal_list_ca`, `renewal_list_fl`) | `integrations/insurance-campaign-1-copy.js` `SLOTS` |
-| Leads | All in `Import`. Texas, Oregon and hiring leads: variant assigned, **REVIEW_READY** ("Copy assigned, awaiting approval"). Trucking and California leads: "Awaiting copy" | `GET /api/insurance/campaign-1/status` |
+| Leads | All in `Import`. Texas, Oregon and hiring leads the copy can be rendered for: variant assigned, **REVIEW_READY** ("Copy assigned, awaiting approval"). Trucking and California leads, and the leads the copy cannot be rendered for: "Awaiting copy" | `GET /api/insurance/campaign-1/status` |
 | Owner approval | Not given: no lead is SEND_READY | `owner_approved_send_ready` on the assignment endpoint |
 | Campaign | Paused: `INSURANCE_C1_LIVE = false`; registry status `draft`; template not ready | `integrations/insurance-campaign.js` |
 | Daily share | 0 (`INSURANCE_CAMPAIGN_1_DAILY_SENDS` unset) | `integrations/insurance-campaign-1-share.js` |
@@ -64,11 +64,38 @@ that has sent is never edited or removed.
 | `renewal_list_ca` | (empty: waits on the CSLB data-source research) | | 17 |
 | `renewal_list_fl` | (empty: no leads) | | 0 |
 
-The text is in `SLOTS` and pinned word for word by `test/insurance-campaign-1.test.js` (I20). `{{state}}` merges the
-two-letter code the lead carries (`TX`, `OK`).
+The text is in `SLOTS` and pinned word for word by `test/insurance-campaign-1.test.js` (I20).
 
-A lead whose values cannot be merged renders nothing: a blank city (the Texas and Oregon copy names the city in every
-email), a blank state (the hiring copy), or an agency name with a doubled space. There is no fallback wording.
+### Merge rules (owner decision 2026-12-02)
+
+How a lead's stored value becomes the words in the email. The copy text is not touched and the stored values are not
+rewritten; the rules prepare the value at merge time (`mergeValue` in `integrations/insurance-campaign-1-copy.js`).
+
+| Value | Rule | Example |
+|---|---|---|
+| `first_name` | spacing collapsed; a trailing initial dropped; a name typed all in lower case or all in capitals gets a capital | `William C.` to `William`; `john` to `John`; `RONNY` to `Ronny`; `T.J.` and `Juan Camilo` stay |
+| `agency` | spacing collapsed; a name typed all in capitals gets proper case, keeping short letter groups and legal forms; `Llc` / `Pllc` / `Llp` written in capitals | `FORT WORTH INSURANCE AGENCY, INC.` to `Fort Worth Insurance Agency, Inc.`; `ABT INSURANCE SERVICES` to `ABT Insurance Services`; `Willcoxon,  Llc` to `Willcoxon, LLC` |
+| `state` | the two-letter code is printed as the state's name | `OK` to `Oklahoma` ("employers in Oklahoma") |
+| `city` | spacing collapsed; nothing else. A value that is not a city name is refused, never repaired | `S. Main St Keller`, `Texas`, `Corpus Corpus Christi` are refused |
+| a value ending in a period, before the sentence's own period | one period, not two | "your role at Ashland Insurance, Inc. You'd know" |
+
+A mixed-case name is left as typed. These rules belong to the copy as much as its words do: once a version has sent,
+change them only together with a new copy version, so a follow-up never reads differently from the email it follows.
+
+### A lead the copy cannot be rendered for
+
+`insuranceCopyRenderProblem` answers whether a lead's own values can fill a variant's subject and all three emails:
+
+- **a value cannot be merged:** a blank city (the Texas and Oregon copy names the city in every email), a city field
+  that is not a city name, a blank state (the hiring copy), an agency name longer than 80 characters;
+- **the hook is not for this lead:** `renewal_list_tx` is only for a lead whose state is Texas, `renewal_list_or` only
+  for Oregon. Their copy offers "a short sample of {{city}} employers" from that state's renewal data.
+
+Such a lead renders nothing (there is no fallback wording), is refused by the send gate ("cannot be rendered: ..."),
+and **cannot be assigned the variant** (`cannot_render`), so it stays "Awaiting copy" and no later rule or approval
+sweeps it in. `GET /api/insurance/campaign-1/status` counts these leads by hook and reason under `cannotRender`.
+To use such a lead: change its `final_hook` to a hook whose copy it can render (for example `hiring_growth`, which
+needs a state but no city), or write a variant that does not need the missing value.
 
 ## The hard gate
 
@@ -153,6 +180,10 @@ refuse insurance leads (`use_insurance_campaign_1_import`).
 - `final_hook` can be changed at any time before the lead is contacted, including today.
 - A variant can be assigned only when its slot holds copy. A lead whose hook has an empty slot is refused
   (`copy_slot_empty`) unless `only_final_hooks` leaves it out.
+- A variant is assigned only to a lead it can be rendered for (above); the rest are refused (`cannot_render`) with the
+  reason, and the response counts them in `cannotRenderByReason`.
+- `"rules": { "unassign_unrenderable": true }` returns to "Awaiting copy" every assigned lead whose copy can no longer
+  be rendered for it. It never assigns. (Used once on 2026-12-02 for the leads assigned before this check existed.)
 - Assigning pins the slot's current copy version on the lead. `"copy_variant": ""` unassigns.
 - Without `owner_approved_send_ready: true` an assigned lead is REVIEW_READY and cannot be queued.
 - Only a never-contacted lead in `Import` can be changed.
@@ -213,9 +244,10 @@ To stop it again: set `INSURANCE_C1_LIVE = false` (or the share to 0).
 
 ## Tests
 
-`test/insurance-campaign-1.test.js` (23 tests): identity and separation, the copy slots and their validator, the final
+`test/insurance-campaign-1.test.js` (26 tests): identity and separation, the copy slots and their validator, the final
 copy word for word (I20), its renders (I21), the owner's assignment and that an assigned lead still cannot be queued or
-sent (I22), values that cannot be merged (I23), the hard
+sent (I22), leads the copy cannot be rendered for (I23), the merge rules (I24), assignment only to a lead that renders
+and the cleanup rule (I25), the status count (I26), the hard
 gate at queue / routing / write path / final gate, each lock on its own, assignment, the write guard, the dedupe guard,
 the shared send calendar applying to insurance sends, the share, the sample-list hand-off, reply labels and drafts,
 catch-all ordering, and a fingerprint proving Campaign 3 and Campaign 4 renders (35 renders) and split plans are

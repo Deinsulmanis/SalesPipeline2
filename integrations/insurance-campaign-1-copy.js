@@ -201,27 +201,160 @@ function slotCopy(hook, copyVersion) {
 const hookHasCopy = hook => Boolean(currentCopyVersion(hook));
 const filledHooks = () => INSURANCE_C1_HOOKS.filter(hookHasCopy);
 
-/** Why a variable value cannot be merged, or null. Pure. */
-function variableProblem(name, value) {
-  if (!VARIABLE_NAMES.includes(name)) return `unknown variable ${name}`;
-  if (typeof value !== 'string') return `${name} is missing`;
-  const text = value.trim();
-  if (!text) return `${name} is blank`;
-  if (text !== value || /\s{2,}/.test(text)) return `${name} has stray whitespace`;
-  if (UNSAFE.test(text) || DASHES.test(text)) return `${name} contains an unsafe character`;
-  if (/\b(?:undefined|null|n\/a|unknown|test)\b/i.test(text)) return `${name} is a placeholder`;
-  if (text.length > VARIABLE_LIMITS[name]) return `${name} is longer than ${VARIABLE_LIMITS[name]} characters`;
-  if (name === 'first_name' && !/^[A-Za-z][A-Za-z'.]+(?:[ -][A-Za-z][A-Za-z'.]*)?$/.test(text)) return 'first_name is not a plain first name';
-  if (name === 'state' && !/^[A-Z]{2}$/.test(text)) return 'state is not a two-letter code';
+// ── MERGE RULES ──────────────────────────────────────────────────────────────
+// How a lead's stored value becomes the words in the email (owner decision
+// 2026-12-02, after the first render check of the real list). The copy text is
+// not touched: these rules only prepare the value that fills a placeholder.
+//
+//   first_name  spacing collapsed; a trailing initial dropped ("William C." ->
+//               "William"); a name typed all in lower case or all in capitals
+//               is given a capital letter ("john", "RONNY").
+//   agency      spacing collapsed; a name typed all in capitals is given proper
+//               case, keeping short letter groups and legal forms ("ABT", "LLC");
+//               "Llc" / "Pllc" / "Llp" are written in capitals.
+//   city        spacing collapsed. A value that is not a city name (an address
+//               fragment, a state, a repeated word) is refused, never guessed.
+//   state       the two-letter code is printed as the state's name ("OK" ->
+//               "Oklahoma"): "employers in OK" reads as a word.
+//
+// A value that ends in a period and sits before the sentence's own period
+// prints one period, not two ("... at Ashland Insurance, Inc. You'd know").
+//
+// These rules belong to the copy as much as its words do. Once a version has
+// sent, change them only with a new copy version, so a follow-up never reads
+// differently from the email it follows.
+
+const STATE_NAMES = Object.freeze({
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut',
+  DE: 'Delaware', DC: 'Washington DC', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois',
+  IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland',
+  MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana',
+  NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York',
+  NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania',
+  RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah',
+  VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
+});
+// A hook whose copy is about one state's employers is only for a lead in that state.
+const HOOK_STATE = Object.freeze({ renewal_list_tx: 'TX', renewal_list_or: 'OR' });
+
+const collapse = value => String(value).replace(/\s+/g, ' ').trim();
+const hasLower = value => /[a-z]/.test(value);
+const hasUpper = value => /[A-Z]/.test(value);
+const capitalised = word => (/^mc[a-z]{3,}$/i.test(word)
+  ? `Mc${word[2].toUpperCase()}${word.slice(3).toLowerCase()}`
+  : `${word[0].toUpperCase()}${word.slice(1).toLowerCase()}`);
+
+// Words of three letters or fewer that are words, not initials, in an agency name.
+const SHORT_WORDS = new Set(['a', 'an', 'and', 'the', 'of', 'for', 'in', 'on', 'at', 'by', 'to', 'all', 'any', 'one', 'two',
+  'new', 'old', 'big', 'top', 'pro', 'key', 'sun', 'sky', 'sea', 'bay', 'oak', 'elm', 'red', 'tri', 'mid', 'joe', 'jim', 'tom',
+  'bob', 'ray', 'lee', 'kim', 'dan', 'don', 'ron', 'ken', 'ben', 'sam', 'max', 'jay', 'guy', 'van', 'von', 'del', 'la', 'las',
+  'los', 'el', 'san', 'de', 'st', 'mt', 'ft', 'tax', 'car', 'age', 'ace', 'art', 'bee', 'day', 'sol', 'rio', 'air', 'law']);
+const LEGAL_FORMS = Object.freeze({ inc: 'Inc', co: 'Co', ltd: 'Ltd', corp: 'Corp', llc: 'LLC', pllc: 'PLLC', llp: 'LLP', lp: 'LP', dba: 'DBA' });
+
+/** Proper case for an agency name that was typed all in capitals. Pure. */
+function properCaseAgency(name) {
+  return name.replace(/[A-Z]+/g, (word, offset) => {
+    const lower = word.toLowerCase();
+    // A single letter is an initial ("JOE W. SMITH", "O'BRIEN"), or the "s" of a possessive ("JOE'S").
+    if (word.length === 1) return name[offset - 1] === "'" && word === 'S' ? 's' : word;
+    if (LEGAL_FORMS[lower]) return LEGAL_FORMS[lower];
+    // Letter groups written with periods ("L.L.P.") never get here: each letter is one word.
+    if (word.length <= 3 && !SHORT_WORDS.has(lower)) return word; // "ABT", "GTX": initials stay
+    if (!/[aeiouy]/i.test(word)) return word;                     // "TWFG": no vowel, initials
+    if (word.length <= 3 && offset > 0 && ['and', 'of', 'the', 'for', 'in', 'on', 'at', 'by', 'to', 'de', 'del', 'la', 'las', 'los', 'el'].includes(lower)) return lower;
+    return capitalised(word);
+  });
+}
+
+// A city value that is an address fragment or not a place: refused, never repaired.
+const STREET_WORDS = /\b(?:suite|ste|avenue|ave|street|drive|dr|road|rd|blvd|boulevard|hwy|highway|floor|unit|box|lane|ln|pkwy|parkway)\b/i;
+// "St" is a street after another word ("S. Main St Keller") or glued to the
+// next ("St.Katy"); at the start it is a saint only for the towns the Texas and
+// Oregon copy can meet.
+const SAINT_TOWNS = /^st\.? (?:helens|paul|hedwig|jo)$/i;
+function cityProblem(city) {
+  if (/[\d#]/.test(city) || STREET_WORDS.test(city)) return 'city is not a city name';
+  if (/\bst\b/i.test(city) && !SAINT_TOWNS.test(city)) return 'city is not a city name';
+  const words = city.toLowerCase().split(' ');
+  if (new Set(words).size < words.length) return 'city is not a city name';
+  if (Object.values(STATE_NAMES).some(state => state.toLowerCase() === city.toLowerCase()) || /^[A-Z]{2}$/.test(city)) return 'city is not a city name';
   return null;
 }
 
+/**
+ * The words a stored value becomes in the email: { value } or { problem }.
+ * Nothing is invented: a value that cannot be used is refused. Pure.
+ */
+function mergeValue(name, raw) {
+  if (!VARIABLE_NAMES.includes(name)) return { problem: `unknown variable ${name}` };
+  if (typeof raw !== 'string') return { problem: `${name} is missing` };
+  let text = collapse(raw);
+  if (!text) return { problem: `${name} is blank` };
+  if (UNSAFE.test(text) || DASHES.test(text)) return { problem: `${name} contains an unsafe character` };
+  if (/\b(?:undefined|null|n\/a|unknown|test)\b/i.test(text)) return { problem: `${name} is a placeholder` };
+  if (text.length > VARIABLE_LIMITS[name]) return { problem: `${name} is longer than ${VARIABLE_LIMITS[name]} characters` };
+  if (name === 'first_name') {
+    const initial = /^(.{2,}?) [A-Za-z]\.?$/.exec(text);
+    if (initial) text = initial[1];
+    if (!/^[A-Za-z][A-Za-z'.]+(?:[ -][A-Za-z][A-Za-z'.]*)?$/.test(text)) return { problem: 'first_name is not a plain first name' };
+    const oneCase = !text.includes('.') && text.length > 2 && (!hasLower(text) || !hasUpper(text));
+    if (oneCase) text = text.replace(/[A-Za-z']+/g, capitalised);
+  }
+  if (name === 'agency') {
+    if (!hasLower(text) && /[A-Z]{2}/.test(text)) text = properCaseAgency(text);
+    text = text.replace(/\b(?:Llc|Pllc|Llp)\b/g, word => word.toUpperCase());
+  }
+  if (name === 'city') {
+    const problem = cityProblem(text);
+    if (problem) return { problem };
+  }
+  if (name === 'state') {
+    if (!/^[A-Z]{2}$/.test(text)) return { problem: 'state is not a two-letter code' };
+    if (!STATE_NAMES[text]) return { problem: 'state is not a US state' };
+    text = STATE_NAMES[text];
+  }
+  return { value: text };
+}
+
+/** Why a variable value cannot be merged, or null. Pure. */
+function variableProblem(name, value) {
+  return mergeValue(name, value).problem || null;
+}
+
 function merge(template, vars) {
-  return template.replace(PLACEHOLDER, (_, name) => {
-    const problem = variableProblem(name, vars[name]);
-    if (problem) throw new Error(`Insurance Campaign 1 variable refused: ${problem}`);
-    return vars[name];
+  return template.replace(/{{\s*(\w+)\s*}}(\.?)/g, (_, name, period) => {
+    const merged = mergeValue(name, vars[name]);
+    if (merged.problem) throw new Error(`Insurance Campaign 1 variable refused: ${merged.problem}`);
+    // "Inc." before the sentence's own period: one period.
+    return merged.value.endsWith('.') && period ? merged.value : `${merged.value}${period}`;
   });
+}
+
+/** Why this hook's copy is not for this lead, or null: a one-state hook needs a lead in that state. Pure. */
+function hookFitProblem(variant, vars = {}) {
+  const state = HOOK_STATE[variant];
+  if (!state) return null;
+  return collapse(vars.state || '') === state ? null : `lead is not in ${STATE_NAMES[state]}`;
+}
+
+/**
+ * Why a lead's values cannot fill a variant's copy, or null when the subject
+ * and all three emails merge. The same checks the render makes, without the
+ * footer. Pure.
+ */
+function insuranceCopyRenderProblem({ variant, copyVersion, vars = {} } = {}) {
+  if (!isInsuranceHook(variant)) return 'no copy variant';
+  const copy = slotCopy(variant, copyVersion);
+  if (!copy) return `no copy for ${variant} ${copyVersion || ''}`.trim();
+  const fit = hookFitProblem(variant, vars);
+  if (fit) return fit;
+  try {
+    merge(copy.subject, vars);
+    for (const step of STEPS) merge(copy.emails[step], vars);
+  } catch (error) {
+    return String(error.message).replace(/^Insurance Campaign 1 variable refused: /, '');
+  }
+  return null;
 }
 
 const escapeHtml = text => String(text).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -241,6 +374,8 @@ function renderInsuranceCopy({ variant, copyVersion, step, vars = {}, appendFoot
       ? `Insurance Campaign 1 has no copy version ${copyVersion || '(blank)'} for ${variant}`
       : `Insurance Campaign 1 has no copy for ${variant} yet`);
   }
+  const fit = hookFitProblem(variant, vars);
+  if (fit) throw new Error(`Insurance Campaign 1 Email ${step} refused: ${fit}`);
   const text = merge(copy.emails[step], vars);
   const subject = merge(copy.subject, vars);
   const body = appendFooter(text);
@@ -271,5 +406,6 @@ function insuranceCopyProblem({ subject = '', body = '', step } = {}) {
 module.exports = {
   INSURANCE_C1_HOOKS, LOCKED_PHRASE, REF_LINE, VARIABLE_NAMES,
   isInsuranceHook, slotProblems, currentCopyVersion, slotCopy, hookHasCopy, filledHooks,
-  variableProblem, renderInsuranceCopy, insuranceCopyProblem, setInsuranceCopyForTests,
+  variableProblem, mergeValue, hookFitProblem, insuranceCopyRenderProblem, STATE_NAMES, HOOK_STATE,
+  renderInsuranceCopy, insuranceCopyProblem, setInsuranceCopyForTests,
 };

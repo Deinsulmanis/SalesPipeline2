@@ -168,7 +168,7 @@ const { isStaffingV4Marked, STAFFING_CAMPAIGN_V4, isCampaign4Marked, STAFFING_CA
 const { importCampaign3Leads } = require('./integrations/staffing-campaign-3-import');
 const { importCampaign4Leads } = require('./integrations/campaign-4-import');
 // Insurance Campaign 1: its own import, copy assignment and status (paused, no copy yet).
-const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQueueRefusal, insuranceSendBlock, insuranceC1Live } = require('./integrations/insurance-campaign');
+const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQueueRefusal, insuranceSendBlock, insuranceC1Live, insuranceRenderProblem } = require('./integrations/insurance-campaign');
 const { importInsuranceLeads } = require('./integrations/insurance-campaign-1-import');
 const { assignInsuranceCopy } = require('./integrations/insurance-campaign-1-assign');
 const { INSURANCE_C1_HOOKS, currentCopyVersion } = require('./integrations/insurance-campaign-1-copy');
@@ -2958,6 +2958,14 @@ app.get('/api/insurance/campaign-1/status', requireAuth, async (_req, res) => {
       byFinalHook: tally(lead => states.get(lead)?.finalHook),
       byHookSegment: tally(lead => states.get(lead)?.hookSegment),
       catchAll: leads.filter(lead => states.get(lead)?.catchAll).length,
+      // Leads whose own values cannot fill their copy (a blank city, an address in
+      // the city field, a lead outside the hook's state): by hook and reason. A
+      // lead whose hook has no copy yet is not counted; there is nothing to render.
+      cannotRender: (() => {
+        const blocked = leads.map(lead => [states.get(lead)?.finalHook || '(blank)', insuranceRenderProblem(lead)]).filter(([, problem]) => problem);
+        return { total: blocked.length, assigned: leads.filter(lead => states.get(lead)?.state === 'Copy assigned, cannot render').length,
+          byReason: blocked.reduce((acc, [hook, problem]) => { const key = `${hook}: ${problem}`; acc[key] = (acc[key] || 0) + 1; return acc; }, {}) };
+      })(),
       queued: leads.filter(lead => String(lead.stage || '').trim() === 'Queued').length,
       withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
       contacted: leads.filter(contacted).length,

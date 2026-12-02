@@ -19,14 +19,22 @@
  *     final_hook_by_cohort:       { A_TX: 'renewal_list_tx', ... },
  *     assign_variant_from_final_hook: true,     // variant = the lead's final_hook
  *     only_final_hooks: ['renewal_list_tx'],    // limit the rules to these hooks
- *   }
+ *     unassign_unrenderable: true,              // an assigned lead whose values cannot fill
+ *   }                                           // its copy goes back to awaiting copy
  *
  * A record's own values win over a rule. `copy_variant: ""` unassigns (back to
  * awaiting copy). A variant can be assigned only when its slot in
  * insurance-campaign-1-copy.js holds copy; the slot's current copy version is
  * then pinned on the lead and kept for as long as the same variant stays
- * assigned. While the copy module is an empty shell every variant assignment
- * is refused (`copy_slot_empty`); final_hook can still be edited.
+ * assigned. A variant whose slot is empty is refused (`copy_slot_empty`);
+ * final_hook can still be edited.
+ *
+ * A variant is assigned only to a lead whose own values can fill its subject
+ * and all three emails (insuranceCopyRenderProblem): a blank city, an address
+ * in the city field or a lead outside the hook's state is refused
+ * (`cannot_render`) and stays awaiting copy, so a later rule cannot sweep it
+ * back in. `unassign_unrenderable` returns leads that were assigned before
+ * this check existed to awaiting copy; it never assigns.
  *
  * `owner_approved_send_ready: true` records the owner's approval and seals an
  * assigned lead SEND_READY; without it a newly assigned lead is REVIEW_READY
@@ -35,7 +43,7 @@
  */
 
 const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCampaignNotesRefusal } = require('./insurance-campaign');
-const { INSURANCE_C1_HOOKS, currentCopyVersion, hookHasCopy } = require('./insurance-campaign-1-copy');
+const { INSURANCE_C1_HOOKS, currentCopyVersion, hookHasCopy, insuranceCopyRenderProblem } = require('./insurance-campaign-1-copy');
 const {
   ASSIGNMENT_FIELDS, COPY_STATUS, REVIEW_STATUS, readInsuranceProfile, serializeInsuranceProfile,
 } = require('./insurance-campaign-1-profile');
@@ -56,7 +64,7 @@ function validateAssignPayload(payload = {}) {
   if (records.length > MAX_RECORDS) fail(`at most ${MAX_RECORDS} records per request`);
   const rules = payload.rules === undefined ? {} : payload.rules;
   if (!rules || typeof rules !== 'object' || Array.isArray(rules)) fail('rules must be an object');
-  const knownRules = ['final_hook_by_hook_segment', 'final_hook_by_cohort', 'assign_variant_from_final_hook', 'only_final_hooks'];
+  const knownRules = ['final_hook_by_hook_segment', 'final_hook_by_cohort', 'assign_variant_from_final_hook', 'only_final_hooks', 'unassign_unrenderable'];
   const unknown = Object.keys(rules).filter(key => !knownRules.includes(key));
   if (unknown.length) fail(`unknown rule(s): ${unknown.join(', ')}`);
   for (const key of ['final_hook_by_hook_segment', 'final_hook_by_cohort']) {
@@ -69,7 +77,9 @@ function validateAssignPayload(payload = {}) {
     && (!Array.isArray(rules.only_final_hooks) || rules.only_final_hooks.some(hook => !INSURANCE_C1_HOOKS.includes(hook)))) {
     fail('only_final_hooks must list known hooks');
   }
-  const hasRule = Boolean(rules.final_hook_by_hook_segment || rules.final_hook_by_cohort || rules.assign_variant_from_final_hook === true);
+  if (rules.unassign_unrenderable !== undefined && typeof rules.unassign_unrenderable !== 'boolean') fail('unassign_unrenderable must be true or false');
+  const hasRule = Boolean(rules.final_hook_by_hook_segment || rules.final_hook_by_cohort || rules.assign_variant_from_final_hook === true
+    || rules.unassign_unrenderable === true);
   if (!records.length && !hasRule) fail('give records or at least one rule');
   if (!text(payload.assigned_by)) fail('assigned_by is required');
   return { records, rules, hasRule, assignedBy: text(payload.assigned_by).slice(0, 80), sendReady: payload.owner_approved_send_ready === true };
@@ -108,6 +118,7 @@ function planInsuranceAssignment(payload, { leads = [] } = {}, { now = () => new
   }
 
   const changes = [];
+  const unassigned = [];
   let unchanged = 0;
   for (const { lead, record, index } of wanted.values()) {
     const email = normalizeEmail(lead.email);
@@ -127,6 +138,24 @@ function planInsuranceAssignment(payload, { leads = [] } = {}, { now = () => new
     if (record && has(record, 'copy_variant')) variant = text(record.copy_variant);
     else if (request.rules.assign_variant_from_final_hook === true && inRuleScope) variant = finalHook;
     const next = { ...before, final_hook: finalHook };
+    // A variant is only for a lead whose own values can fill its copy.
+    let unassignReason = '';
+    if (variant && hookHasCopy(variant)) {
+      const keeps = before.copy_status === COPY_STATUS.ASSIGNED && before.copy_variant === variant;
+      const problem = insuranceCopyRenderProblem({ variant, copyVersion: keeps ? before.copy_version : currentCopyVersion(variant), vars: read.vars });
+      if (problem) {
+        const namedByRecord = Boolean(record && has(record, 'copy_variant'));
+        if (keeps && request.rules.unassign_unrenderable === true && inRuleScope && !namedByRecord) {
+          unassignReason = problem;
+          variant = '';
+        } else if (keeps && !namedByRecord && request.rules.assign_variant_from_final_hook !== true && !request.sendReady) {
+          // Not asked to assign or approve anything for this lead: leave it as it is.
+        } else {
+          refuse('cannot_render', problem);
+          continue;
+        }
+      }
+    }
     if (!variant) {
       Object.assign(next, { copy_status: COPY_STATUS.AWAITING, copy_variant: '', copy_version: '', review_status: REVIEW_STATUS.AWAITING, assigned_at: '', assigned_by: '' });
     } else {
@@ -153,10 +182,12 @@ function planInsuranceAssignment(payload, { leads = [] } = {}, { now = () => new
     try { campaignNotes = serializeInsuranceProfile(next); } catch (error) { refuse('profile_invalid', error.message); continue; }
     const notesRefusal = insuranceCampaignNotesRefusal(lead, campaignNotes);
     if (notesRefusal) { refuse('notes_refused', notesRefusal); continue; }
+    if (unassignReason) unassigned.push({ leadId: text(lead.id), variant: before.copy_variant, reason: unassignReason });
     changes.push({
       leadId: text(lead.id), email, agency: text(lead.company),
       from: { finalHook: before.final_hook, variant: before.copy_variant, copyVersion: before.copy_version, reviewStatus: before.review_status },
       to: { finalHook: next.final_hook, variant: next.copy_variant, copyVersion: next.copy_version, reviewStatus: next.review_status },
+      ...(unassignReason ? { unassignedBecause: unassignReason } : {}),
       expectedState: {
         campaign: String(lead.campaign || ''), campaign_notes: String(lead.campaign_notes || ''), stage: String(lead.stage || ''),
         emailStep: String(lead.emailStep || ''), senderInboxId: String(lead.senderInboxId || ''),
@@ -166,7 +197,10 @@ function planInsuranceAssignment(payload, { leads = [] } = {}, { now = () => new
   }
   const refusalsByCode = {};
   for (const refusal of refusals) refusalsByCode[refusal.code] = (refusalsByCode[refusal.code] || 0) + 1;
-  return { request, changes, unchanged, refusals, refusalsByCode, insuranceLeads: insurance.size };
+  const reasonTally = (items, keyOf) => items.reduce((acc, item) => { const key = keyOf(item); acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+  return { request, changes, unchanged, refusals, refusalsByCode, insuranceLeads: insurance.size,
+    cannotRenderByReason: reasonTally(refusals.filter(refusal => refusal.code === 'cannot_render'), refusal => refusal.reason),
+    unassigned, unassignedByReason: reasonTally(unassigned, item => `${item.variant}: ${item.reason}`) };
 }
 
 const tally = (items, keyOf) => items.reduce((acc, item) => { const key = keyOf(item) || '(blank)'; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
@@ -189,7 +223,9 @@ async function assignInsuranceCopy({ payload, dryRun = true, readCorpus, applyCh
     written: outcomes.filter(outcome => outcome.status === 'succeeded').length,
     byFinalHook: tally(plan.changes, item => item.to.finalHook), byVariant: tally(plan.changes, item => item.to.variant || 'awaiting copy'),
     byReviewStatus: tally(plan.changes, item => item.to.reviewStatus),
-    changes: plan.changes.map(({ leadId, email, agency, from, to }) => ({ leadId, email, agency, from, to })),
+    cannotRenderByReason: plan.cannotRenderByReason, unassigned: plan.unassigned.length, unassignedByReason: plan.unassignedByReason,
+    changes: plan.changes.map(({ leadId, email, agency, from, to, unassignedBecause }) => ({ leadId, email, agency, from, to,
+      ...(unassignedBecause ? { unassignedBecause } : {}) })),
     outcomes, refusals: plan.refusals, refusalsByCode: plan.refusalsByCode,
   };
 }

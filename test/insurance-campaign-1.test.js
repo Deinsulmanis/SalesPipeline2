@@ -884,7 +884,7 @@ test('I21. each filled hook renders Emails 1 to 3: merges in place, the standard
   const expectFirstLine = {
     renewal_list_tx: 'Pat, I just built a system that finds Texas employers whose workers\' comp policies are coming up for renewal, then books commercial agencies meetings with them ahead of the renewal date.',
     renewal_list_or: 'Eric, I just built a system that finds Oregon employers whose workers\' comp policies are coming up for renewal, then books commercial agencies meetings with them ahead of the renewal date.',
-    hiring_growth: 'Josh, I just built a system that finds employers in OK whose headcount and payroll are growing, the ones whose commercial coverage needs are changing, and books agencies meetings with them.',
+    hiring_growth: 'Josh, I just built a system that finds employers in Oklahoma whose headcount and payroll are growing, the ones whose commercial coverage needs are changing, and books agencies meetings with them.',
   };
   for (const hook of Object.keys(FINAL_COPY)) {
     const lead = ownerAssigned(hookLead[hook]());
@@ -893,8 +893,8 @@ test('I21. each filled hook renders Emails 1 to 3: merges in place, the standard
       const email = renderInsuranceEmail(lead, step, OPTIONS);
       const label = `${hook} Email ${step}`;
       assert.deepEqual([email.campaignId, email.copyVariant, email.copyVersion], ['insurance_campaign_1', hook, 'v1'], label);
-      // The owner's text with this lead's values, then the footer and nothing else.
-      const expected = FINAL_COPY[hook].emails[step].replace(/{{(\w+)}}/g, (_, name) => vars[name]);
+      // The owner's text with this lead's values (the state by its name), then the footer and nothing else.
+      const expected = FINAL_COPY[hook].emails[step].replace(/{{(\w+)}}/g, (_, name) => (name === 'state' ? copy.STATE_NAMES[vars.state] : vars[name]));
       assert.ok(email.body.startsWith(`${expected}\n\n`), label);
       assert.doesNotMatch(email.body, /{{|}}/, label);
       assert.equal(email.body.split('Ref: SA-48271').length, 2, `${label}: Ref once`);
@@ -966,26 +966,186 @@ test('I22. the owner\'s assignment: Texas, Oregon and hiring leads become REVIEW
   assert.doesNotMatch(read('outreach-agent.js'), /renderInsuranceEmail/, 'the agent still has no insurance send path');
 });
 
-test('I23. a lead whose values cannot be merged renders nothing: no blank, no fallback, and only the values a hook uses matter', () => {
+// A lead that was assigned before values were checked at assignment (2026-12-02):
+// the profile is sealed as assigned, whatever its values.
+const sealedAssigned = (lead, variant, reviewStatus = 'REVIEW_READY') => ({ ...lead, campaign_notes: profile.serializeInsuranceProfile({
+  ...profile.readInsuranceProfile(lead).profile, copy_status: 'ASSIGNED', copy_variant: variant, copy_version: 'v1',
+  review_status: reviewStatus, assigned_at: NOW(), assigned_by: 'owner' }) });
+
+test('I23. a lead whose values cannot fill the copy renders nothing and cannot be sent: no blank, no fallback, only the values a hook uses matter', () => {
   const failsWith = (lead, pattern, steps = [1, 2, 3]) => {
     for (const step of steps) assert.throws(() => renderInsuranceEmail(lead, step, OPTIONS), pattern, `Email ${step}`);
   };
+  const blocked = (build, hook, reason) => {
+    const lead = sealedAssigned(build(), hook);
+    assert.equal(insurance.insuranceRenderProblem(lead), reason);
+    assert.equal(insuranceCopyState(lead).state, 'Copy assigned, cannot render');
+    assert.equal(insuranceCopyState(lead).renderProblem, reason);
+    // The gate says so for a REVIEW_READY lead and for an approved one, live or not.
+    assert.equal(insuranceSendBlock(lead), `Insurance Campaign 1 lead cannot be rendered: ${reason}`);
+    setInsuranceC1LiveForTests(true);
+    const approved = queued(sealedAssigned(build(), hook, 'SEND_READY'));
+    assert.equal(insuranceSendBlock(approved), `Insurance Campaign 1 lead cannot be rendered: ${reason}`);
+    assert.equal(evaluateFreshSendSafety(approved, approved, new Set(), { purpose: 'cold', env: ACTIVATED }).code, 'insurance_campaign_1_held');
+    assert.match(insuranceQueueRefusal(sealedAssigned(build(), hook, 'SEND_READY'), { stage: 'Queued' }), /cannot be rendered/);
+    setInsuranceC1LiveForTests(null);
+    return lead;
+  };
   // The Texas and Oregon copy names the city in every email.
-  failsWith(ownerAssigned(hookLead.renewal_list_tx({ city: '' })), /variable refused: city is blank/);
-  failsWith(ownerAssigned(hookLead.renewal_list_or({ city: '' })), /variable refused: city is blank/);
-  // An agency name with a doubled space, or one longer than 80 characters: the
-  // emails that name the agency (1 and 3) are refused.
-  failsWith(ownerAssigned(hookLead.renewal_list_tx({ agency: 'Fixture,  Llc' })), /variable refused: agency has stray whitespace/, [1, 3]);
-  failsWith(ownerAssigned(hookLead.hiring_growth({ agency: `Fixture ${'Insurance and Risk '.repeat(5)}Agency` })), /variable refused: agency is longer than 80 characters/, [1, 3]);
-  // The hiring copy names the state, never the city.
-  failsWith(ownerAssigned(hookLead.hiring_growth({ state: 'Dublin' })), /variable refused: state is blank/);
+  failsWith(blocked(() => hookLead.renewal_list_tx({ city: '' }), 'renewal_list_tx', 'city is blank'), /variable refused: city is blank/);
+  failsWith(blocked(() => hookLead.renewal_list_or({ city: '' }), 'renewal_list_or', 'city is blank'), /variable refused: city is blank/);
+  // An address fragment or a state in the city field is refused, never repaired.
+  for (const city of ['S. Main St Keller', 'Ave. Suite A Hermiston', 'Mckinney Avenue Dallas', 'St.Katy', 'St Austin', 'Dr Trophy Club',
+    'Corpus Corpus Christi', 'Avenue D Katy', 'Rd. San Antonio', 'Texas', '100 Main', 'TX']) {
+    assert.equal(insurance.insuranceRenderProblem(sealedAssigned(hookLead.renewal_list_tx({ city }), 'renewal_list_tx')), 'city is not a city name', city);
+  }
+  for (const city of ['San Antonio', 'North Richland Hills', 'Fort Worth', 'Mt. Angel', 'St. Helens', 'Oregon City', 'West Linn', 'McKinney', 'Port Arthur', 'Corpus Christi']) {
+    assert.equal(copy.variableProblem('city', city), null, city);
+  }
+  // A one-state hook is only for a lead in that state: a Texas-cohort lead listed in California is held.
+  failsWith(blocked(() => hookLead.renewal_list_tx({ state: 'CA', city: 'Escondido' }), 'renewal_list_tx', 'lead is not in Texas'), /refused: lead is not in Texas/);
+  failsWith(blocked(() => hookLead.renewal_list_tx({ state: 'Dublin', city: 'Dublin' }), 'renewal_list_tx', 'lead is not in Texas'), /refused: lead is not in Texas/);
+  failsWith(blocked(() => hookLead.renewal_list_or({ state: 'WA', city: 'Vancouver' }), 'renewal_list_or', 'lead is not in Oregon'), /refused: lead is not in Oregon/);
+  // The hiring copy names the state, never the city: no state, no email; no city, no problem.
+  failsWith(blocked(() => hookLead.hiring_growth({ state: 'Dublin' }), 'hiring_growth', 'state is blank'), /variable refused: state is blank/);
   const noCity = ownerAssigned(hookLead.hiring_growth({ city: '' }));
+  assert.equal(insurance.insuranceRenderProblem(noCity), null);
   for (const step of [1, 2, 3]) assert.equal(validateInsuranceEmail(renderInsuranceEmail(noCity, step, OPTIONS), step), null);
-  // The Texas copy names the city, never the state.
-  const noState = ownerAssigned(hookLead.renewal_list_tx({ state: 'Dublin', city: 'Dublin' }));
-  assert.match(renderInsuranceEmail(noState, 1, OPTIONS).body, /help an agency in Dublin\./);
+  const anyState = ownerAssigned(hookLead.hiring_growth({ state: 'CA', city: 'Fresno' }));
+  assert.match(renderInsuranceEmail(anyState, 1, OPTIONS).body, /finds employers in California whose headcount/);
+  // An agency name longer than 80 characters: the emails that name the agency are refused.
+  const long80 = sealedAssigned(hookLead.hiring_growth({ agency: `Fixture ${'Insurance and Risk '.repeat(5)}Agency` }), 'hiring_growth');
+  failsWith(long80, /variable refused: agency is longer than 80 characters/, [1, 3]);
+  assert.equal(insurance.insuranceRenderProblem(long80), 'agency is longer than 80 characters');
   // Long names and punctuation the list really holds are merged as written.
   const long = ownerAssigned(hookLead.renewal_list_tx({ agency: 'Fixture Benefits Group, PLLC Insurance Services an Integra Partner', city: 'North Richland Hills' }));
   assert.match(renderInsuranceEmail(long, 3, OPTIONS).body, /If renewals aren't something Fixture Benefits Group, PLLC Insurance Services an Integra Partner goes after/);
   assert.match(renderInsuranceEmail(long, 2, OPTIONS).body, /a short sample of North Richland Hills employers with workers' comp renewals coming up/);
+  // A lead awaiting copy is checked against the copy its hook would get; an empty slot has nothing to check.
+  assert.equal(insurance.insuranceRenderProblem(hookLead.renewal_list_tx({ city: '' })), 'city is blank');
+  assert.equal(insurance.insuranceRenderProblem(hookLead.renewal_list_tx()), null);
+  assert.equal(insurance.insuranceRenderProblem(hookLead.renewal_list_trucking({ city: '' })), null);
+  assert.equal(insurance.insuranceRenderProblem({ id: 'x', email: 'a@b.com', campaign: 'Industrial Campaign 3' }), null);
+});
+
+test('I24. merge rules: a value is tidied the way a person would type it, and the copy text is never touched', () => {
+  const value = (name, raw) => copy.mergeValue(name, raw).value;
+  // First name: a trailing initial is dropped; one-case names get a capital; initials and double names stay.
+  assert.deepEqual(['William C.', 'Leah R', 'Linda M.', 'RONNY', 'john', 'wayne', 'MCKENZIE', 'T.J.', 'JC', "D'Yan", 'Juan Camilo', 'Mary-Ann', '  Pat  ']
+    .map(raw => value('first_name', raw)), ['William', 'Leah', 'Linda', 'Ronny', 'John', 'Wayne', 'McKenzie', 'T.J.', 'JC', "D'Yan", 'Juan Camilo', 'Mary-Ann', 'Pat']);
+  // Agency: capitals become proper case; initials and legal forms keep theirs; mixed-case names are left alone.
+  const agencies = {
+    'A BEST INSURANCE': 'A Best Insurance', 'ABT INSURANCE SERVICES': 'ABT Insurance Services', 'AMC AGENTS LLC': 'AMC Agents LLC',
+    'FIXTURE SURETY AGENCY INC': 'Fixture Surety Agency Inc', 'FIXTURE & HENRY, INC.': 'Fixture & Henry, Inc.',
+    'GTX INSURANCE PARTNERS LLC': 'GTX Insurance Partners LLC', 'JAMES FIXTURE & ASSOCIATES, L.L.P.': 'James Fixture & Associates, L.L.P.',
+    'JOE W. MCFIXTURE INSURANCE AGENCY, INC.': 'Joe W. McFixture Insurance Agency, Inc.', 'TECH INSURANCE AGENCY(TIA)': 'Tech Insurance Agency(TIA)',
+    'ALL FIXTURE INSURANCE OF TEXAS': 'All Fixture Insurance of Texas', 'THE FIXTURE GROUP LLC': 'The Fixture Group LLC',
+    'RED RIVER INSURANCE AND BONDS': 'Red River Insurance and Bonds', "O'FIXTURE INSURANCE": "O'Fixture Insurance", "JOE'S FIXTURE AGENCY": "Joe's Fixture Agency",
+    'DFW FIXTURE AGENCY': 'DFW Fixture Agency', 'TWFG-FIXTURE FAMILY INSURANCE': 'TWFG-Fixture Family Insurance',
+    // Not all capitals: only the spacing and the legal form are tidied.
+    'Fixture,  Llc': 'Fixture, LLC', 'Fixture Insurance Agency, Pllc': 'Fixture Insurance Agency, PLLC', 'Fixture Partners Llp': 'Fixture Partners LLP',
+    'Tans Fixture-  Independent Insurance Agency': 'Tans Fixture- Independent Insurance Agency', 'TWFG-Fixture Family Insurance': 'TWFG-Fixture Family Insurance',
+    'BIG / Fixture Insurance Group': 'BIG / Fixture Insurance Group', 'McFixture & Co - Insurance Services': 'McFixture & Co - Insurance Services',
+    'Sgrc Fixture Service Inc': 'Sgrc Fixture Service Inc', 'Fixture Insurance, Inc.': 'Fixture Insurance, Inc.',
+  };
+  for (const [raw, expected] of Object.entries(agencies)) assert.equal(value('agency', raw), expected, raw);
+  // State: the code is printed as the state's name; anything else is refused.
+  assert.deepEqual(['OK', 'IN', 'LA', 'AZ', 'TX', 'OR'].map(raw => value('state', raw)), ['Oklahoma', 'Indiana', 'Louisiana', 'Arizona', 'Texas', 'Oregon']);
+  assert.equal(Object.keys(copy.STATE_NAMES).length, 51);
+  assert.deepEqual(['', 'ok', 'ZZ', 'Texas'].map(raw => copy.variableProblem('state', raw)),
+    ['state is blank', 'state is not a two-letter code', 'state is not a US state', 'state is longer than 2 characters']);
+  // Nothing is invented: unsafe, placeholder and oversized values are still refused.
+  assert.equal(copy.variableProblem('agency', 'Fixture <b>Agency</b>'), 'agency contains an unsafe character');
+  assert.equal(copy.variableProblem('agency', 'Fixture — Agency'), 'agency contains an unsafe character');
+  assert.equal(copy.variableProblem('first_name', 'Unknown'), 'first_name is a placeholder');
+  assert.equal(copy.variableProblem('first_name', 'A'), 'first_name is not a plain first name');
+  assert.equal(copy.variableProblem('city', undefined), 'city is missing');
+
+  // In the email. A name that ends in a period, before the sentence's own period: one period.
+  const inc = ownerAssigned(hookLead.renewal_list_tx({ agency: 'FIXTURE WORTH INSURANCE AGENCY, INC.', first_name: 'William C.', city: 'Fort Worth' }));
+  const e1 = renderInsuranceEmail(inc, 1, OPTIONS).body;
+  assert.match(e1, /^William, I just built a system/);
+  assert.match(e1, /your role at Fixture Worth Insurance Agency, Inc\. You'd know better than most whether this would actually help an agency in Fort Worth\./);
+  assert.doesNotMatch(e1, /\.\./);
+  // Mid-sentence the name keeps its period.
+  assert.match(renderInsuranceEmail(inc, 3, OPTIONS).body, /If renewals aren't something Fixture Worth Insurance Agency, Inc\. goes after, even a quick/);
+  const hiring = ownerAssigned(hookLead.hiring_growth({ state: 'LA', city: 'Baton Rouge', first_name: 'wayne', agency: 'Fixture,  Llc' }));
+  assert.match(renderInsuranceEmail(hiring, 1, OPTIONS).body, /^Wayne, I just built a system that finds employers in Louisiana whose headcount/);
+  assert.match(renderInsuranceEmail(hiring, 1, OPTIONS).body, /your role at Fixture, LLC\. Curious whether/);
+  assert.match(renderInsuranceEmail(hiring, 2, OPTIONS).body, /a few employers in Louisiana that are hiring/);
+  assert.match(renderInsuranceEmail(hiring, 3, OPTIONS).body, /happy to send over a few in Louisiana so you can see what I mean\./);
+  for (const lead of [inc, hiring]) {
+    for (const step of [1, 2, 3]) assert.equal(validateInsuranceEmail(renderInsuranceEmail(lead, step, OPTIONS), step), null);
+  }
+  // The copy text itself is exactly the owner's (I20); the stored values are not rewritten either.
+  assert.equal(profile.readInsuranceProfile(inc).vars.agency, 'FIXTURE WORTH INSURANCE AGENCY, INC.');
+  assert.equal(profile.readInsuranceProfile(inc).vars.first_name, 'William C.');
+  assert.equal(profile.readInsuranceProfile(hiring).vars.state, 'LA');
+});
+
+test('I25. assignment: a variant goes only to a lead it can render; the rest stay awaiting copy, and no later rule or approval sweeps them in', () => {
+  const good = hookLead.renewal_list_tx();
+  const noCity = hookLead.renewal_list_tx({ email: 'a@fixturenocity.com', domain: 'fixturenocity.com', agency: 'Fixture No City', city: '' });
+  const badCity = hookLead.renewal_list_tx({ email: 'b@fixturebadcity.com', domain: 'fixturebadcity.com', agency: 'Fixture Bad City', city: 'S. Main St Keller' });
+  const outOfState = hookLead.renewal_list_tx({ email: 'c@fixtureelsewhere.com', domain: 'fixtureelsewhere.com', agency: 'Fixture Elsewhere', city: 'Miami', state: 'FL' });
+  const hiring = hookLead.hiring_growth({ city: '' });
+  const leads = [good, noCity, badCity, outOfState, hiring];
+  const plan = assign.planInsuranceAssignment(OWNER_ASSIGNMENT, { leads }, { now: NOW });
+  assert.deepEqual(plan.changes.map(c => c.email), [good.email, hiring.email]);
+  assert.deepEqual(plan.refusals.map(r => [r.email, r.code, r.reason]), [
+    [noCity.email, 'cannot_render', 'city is blank'], [badCity.email, 'cannot_render', 'city is not a city name'],
+    [outOfState.email, 'cannot_render', 'lead is not in Texas'],
+  ]);
+  assert.deepEqual(plan.cannotRenderByReason, { 'city is blank': 1, 'city is not a city name': 1, 'lead is not in Texas': 1 });
+  // Named one by one, they are refused the same way.
+  assert.deepEqual(assign.planInsuranceAssignment({ ...OWNER_ASSIGNMENT, rules: undefined, records: [{ lead_id: noCity.id, copy_variant: 'renewal_list_tx' }] },
+    { leads }, { now: NOW }).refusalsByCode, { cannot_render: 1 });
+  // A lead whose hook suits it better can be re-hooked and then assigned: final_hook stays editable.
+  const rehooked = assign.planInsuranceAssignment({ ...OWNER_ASSIGNMENT, rules: undefined,
+    records: [{ lead_id: outOfState.id, final_hook: 'hiring_growth', copy_variant: 'hiring_growth' }] }, { leads }, { now: NOW });
+  assert.deepEqual(rehooked.changes.map(c => [c.to.finalHook, c.to.variant, c.to.reviewStatus]), [['hiring_growth', 'hiring_growth', 'REVIEW_READY']]);
+
+  // Leads assigned before the check existed: `unassign_unrenderable` returns them to awaiting copy, and only them.
+  const before = [ownerAssigned(good), sealedAssigned(noCity, 'renewal_list_tx'), sealedAssigned(badCity, 'renewal_list_tx'),
+    sealedAssigned(outOfState, 'renewal_list_tx'), ownerAssigned(hiring), hookLead.renewal_list_trucking()];
+  const request = rules => ({ schema: assign.INS_ASSIGN_SCHEMA, assigned_by: 'owner', owner_approved_send_ready: false, rules });
+  const cleanup = assign.planInsuranceAssignment(request({ unassign_unrenderable: true }), { leads: before }, { now: NOW });
+  assert.deepEqual(cleanup.changes.map(c => [c.email, c.from.variant, c.to.variant, c.to.reviewStatus, c.unassignedBecause]), [
+    [noCity.email, 'renewal_list_tx', '', 'AWAITING_COPY', 'city is blank'], [badCity.email, 'renewal_list_tx', '', 'AWAITING_COPY', 'city is not a city name'],
+    [outOfState.email, 'renewal_list_tx', '', 'AWAITING_COPY', 'lead is not in Texas'],
+  ]);
+  assert.deepEqual(cleanup.unassignedByReason, { 'renewal_list_tx: city is blank': 1, 'renewal_list_tx: city is not a city name': 1, 'renewal_list_tx: lead is not in Texas': 1 });
+  assert.equal(cleanup.unchanged, 3);
+  assert.deepEqual(cleanup.refusals, []);
+  for (const change of cleanup.changes) {
+    assert.deepEqual(Object.keys(change.patch), ['campaign_notes']);
+    const after = profile.readInsuranceProfile({ campaign_notes: change.patch.campaign_notes }).profile;
+    assert.deepEqual([after.copy_status, after.copy_variant, after.copy_version, after.assigned_by, after.final_hook], ['AWAITING_COPY', '', '', '', 'renewal_list_tx']);
+    assert.equal(insuranceCampaignNotesRefusal(before.find(l => l.id === change.leadId), change.patch.campaign_notes), null, 'the write guard allows the re-seal');
+  }
+  // The rule can be scoped, and it never assigns anything.
+  assert.equal(assign.planInsuranceAssignment(request({ unassign_unrenderable: true, only_final_hooks: ['hiring_growth'] }), { leads: before }, { now: NOW }).changes.length, 0);
+  const awaiting = [good, noCity].map(lead => ({ ...lead }));
+  assert.equal(assign.planInsuranceAssignment(request({ unassign_unrenderable: true }), { leads: awaiting }, { now: NOW }).changes.length, 0);
+  assert.throws(() => assign.validateAssignPayload(request({ unassign_unrenderable: 'yes' })), /must be true or false/);
+
+  // After the cleanup, the owner's rule and the owner's approval both leave them out.
+  const after = before.map(lead => ({ ...lead, ...(cleanup.changes.find(c => c.leadId === lead.id)?.patch || {}) }));
+  const approve = assign.planInsuranceAssignment({ ...OWNER_ASSIGNMENT, owner_approved_send_ready: true }, { leads: after }, { now: NOW });
+  assert.deepEqual(approve.changes.map(c => [c.email, c.to.reviewStatus]), [[good.email, 'SEND_READY'], [hiring.email, 'SEND_READY']]);
+  assert.deepEqual(approve.refusalsByCode, { cannot_render: 3 });
+  // Without the cleanup, an approval still cannot reach an assigned lead that cannot render.
+  const approveDirty = assign.planInsuranceAssignment({ ...OWNER_ASSIGNMENT, owner_approved_send_ready: true }, { leads: before }, { now: NOW });
+  assert.deepEqual(approveDirty.changes.map(c => c.email), [good.email, hiring.email]);
+  assert.deepEqual(approveDirty.refusalsByCode, { cannot_render: 3 });
+  const hookOnly = assign.planInsuranceAssignment({ schema: assign.INS_ASSIGN_SCHEMA, assigned_by: 'owner', owner_approved_send_ready: true,
+    rules: { final_hook_by_cohort: { A_TX: 'renewal_list_tx' } } }, { leads: before }, { now: NOW });
+  assert.ok(hookOnly.changes.every(c => ![noCity.email, badCity.email, outOfState.email].includes(c.email)));
+  assert.equal(hookOnly.refusalsByCode.cannot_render, 3);
+});
+
+test('I26. the status route counts the leads that cannot render, by hook and reason', () => {
+  const server = read('server.js');
+  assert.match(server, /cannotRender: \(\(\) => \{\s+const blocked = leads\.map\(lead => \[states\.get\(lead\)\?\.finalHook \|\| '\(blank\)', insuranceRenderProblem\(lead\)\]\)\.filter\(\(\[, problem\]\) => problem\);/);
+  assert.match(server, /assigned: leads\.filter\(lead => states\.get\(lead\)\?\.state === 'Copy assigned, cannot render'\)\.length,/);
 });

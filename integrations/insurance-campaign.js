@@ -31,7 +31,8 @@ const {
   hasInsuranceProfileMarker, readInsuranceProfile, sameImportedFields,
 } = require('./insurance-campaign-1-profile');
 const {
-  INSURANCE_C1_HOOKS, slotCopy, hookHasCopy, renderInsuranceCopy, insuranceCopyProblem,
+  INSURANCE_C1_HOOKS, slotCopy, hookHasCopy, currentCopyVersion, renderInsuranceCopy, insuranceCopyProblem,
+  insuranceCopyRenderProblem,
 } = require('./insurance-campaign-1-copy');
 const { appendStaffingComplianceFooter, staffingSenderIdentity, staffingComplianceError } = require('./staffing-compliance');
 
@@ -106,6 +107,11 @@ function insuranceSendBlock(lead = {}) {
   if (!slotCopy(read.variant, read.copyVersion)) {
     return `Insurance Campaign 1 lead is awaiting copy: ${read.variant} ${read.copyVersion} has no copy`;
   }
+  // The assigned copy must be able to carry this lead's own values: a blank
+  // city, an address in the city field or a lead outside the hook's state
+  // means there is no email to send, whatever else has been approved.
+  const renderProblem = insuranceCopyRenderProblem({ variant: read.variant, copyVersion: read.copyVersion, vars: read.vars });
+  if (renderProblem) return `Insurance Campaign 1 lead cannot be rendered: ${renderProblem}`;
   if (read.profile.review_status !== REVIEW_STATUS.SEND) return 'Insurance Campaign 1 lead is REVIEW READY, not SEND READY';
   if (!insuranceC1Live()) return `${INSURANCE_CAMPAIGN_1.name} is paused`;
   return null;
@@ -120,11 +126,29 @@ function insuranceCopyState(lead = {}) {
   const read = readInsuranceProfile(lead, { campaignId: INSURANCE_CAMPAIGN_1.id });
   if (!read.ok) return { state: 'Profile unreadable', awaitingCopy: true, finalHook: '', variant: '', copyVersion: '', catchAll: false, cohort: '', hookSegment: '' };
   const p = read.profile;
+  const renderProblem = insuranceRenderProblem(lead);
   const state = read.awaitingCopy ? 'Awaiting copy'
     : !slotCopy(read.variant, read.copyVersion) ? 'Awaiting copy'
-      : p.review_status === REVIEW_STATUS.SEND ? 'Send ready' : 'Copy assigned, awaiting approval';
+      : renderProblem ? 'Copy assigned, cannot render'
+        : p.review_status === REVIEW_STATUS.SEND ? 'Send ready' : 'Copy assigned, awaiting approval';
   return { state, awaitingCopy: state === 'Awaiting copy', finalHook: p.final_hook, variant: p.copy_variant, copyVersion: p.copy_version,
-    catchAll: p.catch_all === 'true', cohort: p.cohort, hookSegment: p.hook_segment };
+    catchAll: p.catch_all === 'true', cohort: p.cohort, hookSegment: p.hook_segment, renderProblem: renderProblem || '' };
+}
+
+/**
+ * Why this insurance lead's values cannot fill its copy, or null. For an
+ * assigned lead, the copy it was assigned; for a lead awaiting copy, the copy
+ * its final_hook would get today (null when that slot is still empty: there is
+ * nothing to render yet). Null for any other lead. Pure.
+ */
+function insuranceRenderProblem(lead = {}) {
+  if (!isInsuranceMarked(lead)) return null;
+  const read = readInsuranceProfile(lead, { campaignId: INSURANCE_CAMPAIGN_1.id });
+  if (!read.ok) return null;
+  const variant = read.awaitingCopy ? read.profile.final_hook : read.variant;
+  const copyVersion = read.awaitingCopy ? currentCopyVersion(variant) : read.copyVersion;
+  if (!variant || !slotCopy(variant, copyVersion)) return null;
+  return insuranceCopyRenderProblem({ variant, copyVersion, vars: read.vars });
 }
 
 /** Is this insurance lead a catch-all address (queued last when sending starts)? */
@@ -232,7 +256,7 @@ function validateInsuranceEmail({ subject, body, leadId, step: stepInput } = {},
 module.exports = {
   INSURANCE_CAMPAIGN_1, INSURANCE_C1_HOOKS, INSURANCE_PROFILE_READ_ONLY,
   insuranceC1Live, setInsuranceC1LiveForTests,
-  isInsuranceMarked, isInsuranceTemplateId, insuranceSendBlock, insuranceCopyState,
+  isInsuranceMarked, isInsuranceTemplateId, insuranceSendBlock, insuranceCopyState, insuranceRenderProblem,
   isInsuranceCatchAll, insuranceCatchAllsLast,
   insuranceAssignmentAllowed, insuranceCampaignNotesRefusal, INSURANCE_QUEUE_REFUSED, insuranceQueueRefusal,
   renderInsuranceEmail, validateInsuranceEmail, hookHasCopy,
