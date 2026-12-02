@@ -186,6 +186,7 @@ const { appendStaffingComplianceFooter, staffingSenderIdentity } = require('./in
 const gmailMailboxObserver = require('./integrations/gmail-mailbox-observer');
 const { DELIVERY_CLASS, classifyDeliveryStatus } = require('./integrations/delivery-status');
 const { planMailboxEvents, commitObservation, ownReplyText } = require('./integrations/mailbox-observation-events');
+const { SEND_PHASE_MARKER, replyLaneObservation, replyLaneMayPlan, replyLaneSenderIds } = require('./integrations/reply-lane');
 const { inboxMayRoute, preferNextReply } = require('./integrations/reply-candidate-selection');
 const { stripQuotedReply } = require('./integrations/reply-reconciliation');
 const {
@@ -303,6 +304,9 @@ const DRY_RUN          = process.env.DRY_RUN !== 'false';          // default TR
 // every email send. Distinct from DRY_RUN, which also
 // skips the writes. Used by the 30-minute cron for near-real-time detection.
 const CHECK_ONLY       = process.env.CHECK_ONLY === 'true';
+// Reply lane (integrations/reply-lane.js): a check-only pass started beside a
+// live send run. Incoming replies only, no mailbox cursor, no sends.
+const REPLY_LANE       = process.env.REPLY_LANE === 'true';
 const SCHEDULED_CLIENT_SCOPE = process.env.SCHEDULED_CLIENT_SCOPE === 'jole' ? 'jole' : '';
 const PLACEMENT_TEST_LABEL = String(process.env.PLACEMENT_TEST_LABEL || '').trim();
 // Terminal leads are checked only when the existing check-only scheduler
@@ -2831,11 +2835,13 @@ async function handleNeedsHuman(lead, fromAddr) {
 // classifies it with Haiku, and routes to the appropriate handler. Mutates
 // lead.emailStatus in-place so selectFollowUps() excludes replied leads.
 async function runReplyCheckPass(leads, todaySentOverride = null, outboundObservationOk = true,
-  activitiesForCycle = null, senderIds = null, { advanceCheckpoint = true } = {}) {
+  activitiesForCycle = null, senderIds = null, { advanceCheckpoint = true, inboundOnly = false } = {}) {
   const candidates = leads.filter(l => isValidEmail(l.email) && (l.lastEmailedAt || Number(l.emailStep) > 0));
   const candidatesById = new Map(candidates.map(item => [item.id, item]));
   activitiesForCycle = activitiesForCycle || await withAuth(() => readColdCallActivities());
-  const scaleLab = !DRY_RUN && advanceCheckpoint ? routingConfig() : null;
+  // inboundOnly is the reply lane (integrations/reply-lane.js): it routes
+  // ScaleLab replies like a regular pass but never moves the cursor.
+  const scaleLab = !DRY_RUN && (advanceCheckpoint || inboundOnly) ? routingConfig() : null;
   const ownsScaleLab = (lead, senderInboxId, activities = activitiesForCycle) => {
     if (!scaleLabOwner(lead)) return false;
     const owner = resolveReplyClientContext({ senderInboxId, lead, senders: GMAIL_SENDERS, activities });
@@ -2881,6 +2887,13 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
       });
       continue;
     }
+    // The lane reads only from a settled cursor. A mailbox with no cursor yet
+    // or a recovery in flight is left to the regular check.
+    if (inboundOnly && (!gmailObservationHistoryBySender.get(sender.id)
+      || (gmailObservationDetailsBySender.get(sender.id) || {}).recovery)) {
+      log('reply_lane_skip', { reason: 'cursor_not_settled' });
+      continue;
+    }
     try {
       const observed = await withAuth(() => runWithGmailFeature('gmail_history_observer', () => gmailMailboxObserver.observeMailbox({
         gmail: gmailForSender(sender, { instrument: false }), leads: senderLeads,
@@ -2890,7 +2903,15 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
         recovery: (gmailObservationDetailsBySender.get(sender.id) || {}).recovery || null,
         knownMessageIds: persistedGmailMessageIds(activitiesForCycle || []),
       })));
-      const plan = await planMailboxEvents({ observation: observed, gmail: gmailForSender(sender, { instrument: false }),
+      if (inboundOnly && !replyLaneMayPlan(observed)) {
+        log('reply_lane_skip', { reason: 'observation_not_incremental', mode: observed.mode || null,
+          trustworthy: observed.trustworthy !== false });
+        continue;
+      }
+      // The lane plans from incoming mail only: sent mail and delivery notices
+      // wait for the regular check, after the send run has recorded its sends.
+      const plan = await planMailboxEvents({ observation: inboundOnly ? replyLaneObservation(observed) : observed,
+        gmail: gmailForSender(sender, { instrument: false }),
         leads: senderLeads, activities: activitiesForCycle, senderInboxId: sender.id, senderEmail: sender.email,
         scaleLab: scaleLab ? { ...scaleLab, owns: lead => ownsScaleLab(lead, sender.id) } : null });
       if (!DRY_RUN) {
@@ -2982,12 +3003,18 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
     } catch (error) {
       failedSenderIds.add(sender.id);
       observerAutomationReadyBySender.set(sender.id, false);
-      try { await withAuth(() => persistGmailObservationState(sender.id,
+      // The lane never writes observer state; the regular check records health.
+      if (advanceCheckpoint) try { await withAuth(() => persistGmailObservationState(sender.id,
         gmailObservationHistoryBySender.get(sender.id) || '',
         { error: JSON.stringify({ message: error.message, ...error.observerDetails }),
           backoffUntil: getMailboxBackoff(sender.id)?.until || '' })); } catch (_) { /* already unavailable */ }
       log('observer_unhealthy', { message: error.message, ...error.observerDetails });
     }
+  }
+
+  // The lane routes only conversations in mailboxes it has just read.
+  if (inboundOnly) {
+    for (const sender of GMAIL_SENDERS) if (!observedStateBySender.has(sender.id)) failedSenderIds.add(sender.id);
   }
 
   // Fresh pending replies still retry send-capable handlers. Terminal
@@ -4689,6 +4716,10 @@ const HUMAN_OUTBOUND_LOOKBACK_DAYS = parseInt(process.env.HUMAN_OUTBOUND_LOOKBAC
  * observing.
  */
 async function runHumanOutboundPass(leads, activitiesForCycle, sender = null, { candidateOnly = false } = {}) {
+  // The reply lane never reads sent mail: the send run beside it is still
+  // recording its own sends. CHECK_ONLY already holds every send that the
+  // outbound result could guard.
+  if (REPLY_LANE) return { ok: true, written: 0, inspected: 0, skipped: 'reply_lane', senders: [] };
   if (!sender) {
     const results = [];
     for (const mailbox of observableSenders(GMAIL_SENDERS)) {
@@ -5566,8 +5597,11 @@ async function runPlacementTestPass() {
 async function runInner() {
   if (!SPREADSHEET_ID) throw new Error('SPREADSHEET_ID missing from .env');
   if (!DRY_RUN && !CHECK_ONLY && !FROM_EMAIL) throw new Error('FROM_EMAIL missing from .env (required to send)');
+  // Process-level invariant, like CHECK_ONLY: a lane is a live check-only pass.
+  if (REPLY_LANE && (!CHECK_ONLY || DRY_RUN)) throw new Error('REPLY_LANE requires a live CHECK_ONLY pass');
 
-  const modeLabel = CHECK_ONLY ? 'CHECK-ONLY (reply/bounce detection, no sends)'
+  const modeLabel = REPLY_LANE ? 'REPLY LANE (incoming replies beside a send run, no sends)'
+                  : CHECK_ONLY ? 'CHECK-ONLY (reply/bounce detection, no sends)'
                   : DRY_RUN     ? 'DRY RUN (nothing sent)'
                   :               '🔴 LIVE — sending real emails';
 
@@ -5718,6 +5752,16 @@ async function runInner() {
     catch (error) { await activeSendQuotaStore.close(); activeSendQuotaStore = null; throw error; }
   }
 
+  // Reply lane (integrations/reply-lane.js): incoming replies in the named
+  // inboxes only, and it stops here. The watchdog, late-reply and bounce
+  // passes and the mailbox cursor belong to the regular check after the run.
+  if (REPLY_LANE) {
+    const lane = await runReplyCheckPass(all, todaySent, outbound.ok, ownershipActivities, replyLaneSenderIds(),
+      { advanceCheckpoint: false, inboundOnly: true });
+    console.log(`[check-only] Reply lane complete — incoming replies checked in ${lane.observedStateBySender.size} inbox(es); no sends, cursor unchanged.`);
+    return;
+  }
+
   // Reply-check pass — unconditional; runs even when cap is reached.
   // Mutates emailStatus on replied leads so selectFollowUps excludes them below.
   const replyObservation = await runReplyCheckPass(all, todaySent, outbound.ok, ownershipActivities);
@@ -5758,6 +5802,9 @@ async function runInner() {
   // A mailbox cursor represents all message effects, including durable bounce
   // suppression. It is the last observation write, never an early receipt.
   await commitMailboxObservationCheckpoints(replyObservation);
+  // Tells the server this run has finished observing and will not write a
+  // mailbox cursor again, so a reply lane may now run beside it.
+  if (!DRY_RUN && !CHECK_ONLY) console.log(SEND_PHASE_MARKER);
   console.log(`[GmailUsage] ${JSON.stringify(gmailUsageSnapshot({
     mailboxes: GMAIL_SENDERS.filter(sender => sender.sendEligible).map(sender => sender.id),
   }))}`);

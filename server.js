@@ -30,6 +30,7 @@ const { createOutreachCache } = require('./integrations/outreach-cache');
 const { calendarDay } = require('./integrations/day-key');
 const { BUSINESS_TIMEZONE, OWNER_TIMEZONE, runtimeClockLine } = require('./integrations/business-clock');
 const { upcomingSendTick } = require('./integrations/send-tick-guard');
+const { SEND_PHASE_MARKER, REPLY_LANE_IDLE_WAIT_MS, createReplyLane } = require('./integrations/reply-lane');
 const { classifyReply: classifyProviderReply, CLASSIFICATION_TO_STATUS } = require('./integrations/reply-classifier');
 const {
   buildReplyMetrics, buildStoredClassificationMap,
@@ -808,9 +809,59 @@ let ceSheetIdCache = null;
 // ── AGENT RUNNER STATE ────────────────────────────────────────────────────────
 
 const LOG_CAP    = 300;
-const agentState = { running: false, dryRun: true, startedAt: null, log: [], exitCode: null };
+const agentState = { running: false, dryRun: true, startedAt: null, log: [], exitCode: null,
+  kind: null, sendPhaseAt: null };
 let   agentChild = null;
 let automationLaunchReserved = false;
+
+// Reply lane (integrations/reply-lane.js): a check-only process for incoming
+// replies, started by the fast-reply probe only while a live send run is in
+// its send phase. agentState.running stays true until both have exited, so
+// every existing "an agent pass is running" guard also covers the lane.
+const replyLane = createReplyLane({
+  spawnProcess: laneEnv => {
+    const child = spawn('node', ['outreach-agent.js'], {
+      cwd: __dirname, env: { ...process.env, ...laneEnv }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // Every lane line is prefixed, in the deploy log and the run log, because it
+    // interleaves with the send run's own output.
+    const streams = [[child.stdout, process.stdout, '[reply-lane] '], [child.stderr, process.stderr, '[reply-lane][stderr] ']];
+    for (const [stream, sink, prefix] of streams) {
+      const emit = line => {
+        sink.write(`${prefix}${line}\n`);
+        agentPushLine(prefix + line);
+        if (line.includes(AGENT_CORPUS_READ_LINE)) egressMeter.agentCorpusReads += 1;
+      };
+      let buffer = '';
+      stream.setEncoding('utf8');
+      stream.on('data', chunk => {
+        buffer += chunk;
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        lines.filter(Boolean).forEach(emit);
+      });
+      stream.on('end', () => { if (buffer) emit(buffer); buffer = ''; });
+    }
+    return child;
+  },
+  readAgent: () => ({ running: agentState.running, childActive: Boolean(agentChild), kind: agentState.kind,
+    dryRun: agentState.dryRun, sendPhaseAt: agentState.sendPhaseAt }),
+  // The slot opens once the send run has exited too.
+  onExit: code => {
+    console.log(`[reply-lane] finished (exit ${code})`);
+    if (!agentChild) agentState.running = false;
+  },
+});
+
+// A send window or a :15/:45 check that opens while only a reply lane is still
+// running waits for it rather than being skipped; the lane holds the agent
+// slot until it exits.
+async function waitForReplyLane(label) {
+  if (!replyLane.running || agentChild) return;
+  console.log(`[cron] ${label}: reply lane still running; waiting for it before starting`);
+  const idle = await replyLane.idle(REPLY_LANE_IDLE_WAIT_MS);
+  if (!idle) console.warn(`[cron] ${label}: reply lane still running after ${REPLY_LANE_IDLE_WAIT_MS / 60000} min`);
+}
 // Ceiling on any one inbox's scheduled-window bucket. Each inbox's own
 // perRunLimit can only lower it, so a 5- or 2-per-window inbox is unaffected.
 const SCHEDULED_SEND_PER_INBOX_CAP = MAX_INBOX_PER_RUN_LIMIT;
@@ -869,6 +920,8 @@ function startAgentProcess(extraEnv, dryRun) {
   agentState.startedAt = new Date().toISOString();
   agentState.log       = [];
   agentState.exitCode  = null;
+  agentState.kind      = extraEnv.CHECK_ONLY === 'true' || extraEnv.PLACEMENT_TEST_LABEL ? 'check' : 'send';
+  agentState.sendPhaseAt = null;
 
   const child = spawn('node', ['outreach-agent.js'], {
     cwd: __dirname,
@@ -896,6 +949,10 @@ function startAgentProcess(extraEnv, dryRun) {
     // text, so the safety-critical comparison reaches the parity endpoint.
     lines.forEach(l => { ingestProbeLine(l); agentPushLine(l); });
     lines.forEach(readAgentLine);
+    // The send run has committed its mailbox cursors: a reply lane may start.
+    if (agentState.kind === 'send' && !agentState.sendPhaseAt && lines.some(l => l.includes(SEND_PHASE_MARKER))) {
+      agentState.sendPhaseAt = new Date().toISOString();
+    }
   });
 
   child.stderr.setEncoding('utf8');
@@ -909,8 +966,10 @@ function startAgentProcess(extraEnv, dryRun) {
   child.on('exit', code => {
     if (outBuf) { readAgentLine(outBuf); agentPushLine(outBuf); outBuf = ''; }
     if (errBuf) { agentPushLine('[stderr] ' + errBuf); errBuf = ''; }
-    agentState.running  = false;
+    // A reply lane still running keeps the slot until it exits (replyLane.onExit).
+    agentState.running  = replyLane.running;
     agentState.exitCode = code;
+    agentState.sendPhaseAt = null;
     agentChild = null;
   });
 
@@ -8848,6 +8907,7 @@ app.post('/api/agent/run', requireAuth, async (req, res) => {
 
 app.post('/api/agent/stop', requireAuth, (_req, res) => {
   if (agentChild) agentChild.kill('SIGTERM');
+  replyLane.stop();
   res.json({ stopped: true });
 });
 
@@ -8858,6 +8918,7 @@ app.get('/api/agent/status', requireAuth, (_req, res) => {
     startedAt: agentState.startedAt,
     log:       agentState.log,
     exitCode:  agentState.exitCode,
+    replyLane: replyLane.snapshot(),
   });
 });
 
@@ -8895,6 +8956,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   cron.schedule('0,30 7-11 * * 1-5', async () => {
     const tick = new Date();
     console.log('[cron] Triggering scheduled outreach agent run...');
+    await waitForReplyLane('scheduled outreach run');
     if (agentState.running || automationLaunchReserved) {
       // Never replay missed windows back-to-back. A slow run must reduce the
       // day's volume, not create a burst outside its scheduled slot.
@@ -8922,6 +8984,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   cron.schedule(JOLE_EARLY_CRON, async () => {
     const tick = new Date();
     if (clientSendBlock('jole', process.env)) return;
+    await waitForReplyLane('scheduled Jole outreach run');
     if (agentState.running || automationLaunchReserved) {
       console.log(JSON.stringify({ event: 'send_tick_skipped', scheduledTick: tick.toISOString(),
         reason: 'prior_run_active', scope: 'jole', activeRunStartedAt: agentState.startedAt }));
@@ -8958,10 +9021,11 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   // warm-up mail, never a prospect's reply, so the fast probe leaves them to
   // the :15/:45 check-only passes. Their warm-up traffic would otherwise start
   // a check-only pass every couple of minutes.
+  const fastReplyInboxes = () => observableSenders(configuredSenders())
+    .filter(item => (item.clientId === 'scalelab' || !item.clientId) && !isArchivedMailbox(item)
+      && !['warming', 'ready'].includes(String(item.status || '').toLowerCase()));
   const fastReplyProbe = createReplyProbe({
-    listInboxes: () => observableSenders(configuredSenders())
-      .filter(item => (item.clientId === 'scalelab' || !item.clientId) && !isArchivedMailbox(item)
-        && !['warming', 'ready'].includes(String(item.status || '').toLowerCase())),
+    listInboxes: fastReplyInboxes,
     gmailFor: inbox => gmailClientForInbox(inbox.id).gmail, log: line => console.warn(line),
   });
   // No-show prompt: 15 minutes after a booked call starts, one owner SMS asking
@@ -9004,9 +9068,18 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       } else if (probe.newInbound > 0) {
         console.log(`[fast-reply] ${probe.newInbound} new inbound message(s); starting check-only pass`);
         // Only a pass that actually started consumes the new messages; otherwise
-        // the next probe (2 minutes) sees them again and retries.
+        // the next probe (2 minutes) sees them again and retries. During a live
+        // send run's send phase, a reply lane reads the new replies beside it.
         if (spawnAgentCheckOnly({ FAST_REPLY_TRIGGER: 'true' })) probe.commit();
-        else console.log('[fast-reply] pass deferred: another agent pass is running; will retry on the next probe');
+        else {
+          const lane = replyLane.start(fastReplyInboxes().map(inbox => inbox.id));
+          if (lane.start) {
+            console.log('[fast-reply] send run in progress; reply lane started beside it');
+            probe.commit();
+          } else {
+            console.log(`[fast-reply] pass deferred (${lane.reason}): another agent pass is running; will retry on the next probe`);
+          }
+        }
       } else probe.commit();
     })().catch(error => console.warn('[fast-reply] probe failed:', error.message))
       .finally(() => { fastReplyInFlight = false; });
@@ -9042,9 +9115,10 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       + ` push=${process.env.OWNER_PUSH_URL ? 'set' : 'unset'} dashboardUrl=${fr.dashboardUrl}`);
   }
 
-  cron.schedule('15,45 * * * *', () => {
+  cron.schedule('15,45 * * * *', async () => {
     console.log('[cron] Running check-only pass...');
     const lateReplyDue = isDailyLateReplyWindow();
+    await waitForReplyLane('check-only pass');
     spawnAgentCheckOnly(lateReplyDue ? { LATE_REPLY_CHECK: 'true' } : {});
   }, {
     timezone: BUSINESS_TIMEZONE,

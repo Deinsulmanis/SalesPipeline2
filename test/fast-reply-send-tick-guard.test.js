@@ -38,10 +38,13 @@ test('no quiet period on weekends or for an invalid clock', () => {
 
 test('server: the probe skips inboxes not yet activated and holds its pass before a send run', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const start = server.indexOf('const fastReplyProbe = createReplyProbe({');
-  const probeBlock = server.slice(start, server.indexOf('});', start));
-  assert.match(probeBlock, /!\['warming', 'ready'\]\.includes\(String\(item\.status \|\| ''\)\.toLowerCase\(\)\)/);
-  assert.match(probeBlock, /!isArchivedMailbox\(item\)/);
+  // The probe's inbox list (shared with the reply lane, 2026-12-02).
+  const start = server.indexOf('const fastReplyInboxes = () => observableSenders(configuredSenders())');
+  const inboxBlock = server.slice(start, server.indexOf(');\n', start));
+  assert.match(inboxBlock, /!\['warming', 'ready'\]\.includes\(String\(item\.status \|\| ''\)\.toLowerCase\(\)\)/);
+  assert.match(inboxBlock, /!isArchivedMailbox\(item\)/);
+  const probe = server.slice(server.indexOf('const fastReplyProbe = createReplyProbe({'));
+  assert.match(probe, /^const fastReplyProbe = createReplyProbe\(\{\n\s+listInboxes: fastReplyInboxes,/);
   const cron = server.slice(server.indexOf('const probe = await fastReplyProbe();'));
   const guard = cron.indexOf('upcomingSendTick(new Date())');
   const spawn = cron.indexOf("spawnAgentCheckOnly({ FAST_REPLY_TRIGGER: 'true' })");
