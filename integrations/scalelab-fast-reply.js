@@ -8,6 +8,15 @@
 const { OWNER_TIMEZONE } = require('./business-clock');
 const ALERT_INTENTS = Object.freeze(['interest', 'information_request', 'pricing_request', 'meeting_request', 'reschedule_request',
   'sample_list_request']);
+// No silent replies (2026-12-02): a ScaleLab prospect reply that ends in human
+// review (the classifier could not prove a buyer intent, or routing stopped)
+// still gets the owner SMS, labelled "needs you", with no draft. Opt-outs,
+// out-of-office and automated mail never alert. SCALELAB_NEEDS_YOU_SMS_ENABLED=false
+// turns it off; it is on by default.
+const NEEDS_YOU_INTENT = 'needs_review';
+const NO_ALERT_INTENTS = Object.freeze(['opt_out', 'delivery_failure', 'calendar_notice', 'automated_acknowledgment', 'out_of_office']);
+const NO_ALERT_REASONS = Object.freeze(['client_scope', 'stale_or_recovered_message']);
+const OPT_OUT_TEXT = /^\W*(?:stop|unsubscribe|remove(?:\s+(?:me|us))?|opt[\s-]?out)\b|\b(?:unsubscribe|remove\s+(?:me|us)\s+from|stop\s+(?:email|contact|messag|send)\w*|take\s+(?:me|us)\s+off|opt[\s-]?out|do\s+not\s+(?:email|contact)|don'?t\s+(?:email|contact))\b/i;
 const TIMEZONE = OWNER_TIMEZONE;
 const ACTIVE_START_HOUR = 6;    // 06:00 Pacific
 const ACTIVE_END_HOUR = 21;     // 21:00 Pacific
@@ -51,7 +60,22 @@ function nextAlertTime(now = new Date()) {
 }
 
 const INTENT_LABEL = Object.freeze({ interest: 'interested', information_request: 'wants info', pricing_request: 'asked about pricing',
-  meeting_request: 'wants a meeting', reschedule_request: 'wants to reschedule', sample_list_request: 'wants the sample list' });
+  meeting_request: 'wants a meeting', reschedule_request: 'wants to reschedule', sample_list_request: 'wants the sample list',
+  [NEEDS_YOU_INTENT]: 'needs you' });
+
+/**
+ * True when a routed ScaleLab reply ended in human review and the owner should
+ * still hear about it. `text` is the prospect's own reply text, read only to
+ * recognise an opt-out; it never goes into the SMS.
+ */
+function needsYouAlert(record, text = '', env = process.env) {
+  if (env.SCALELAB_NEEDS_YOU_SMS_ENABLED === 'false') return false;
+  if (record?.mode !== 'apply' || record.step !== 'review') return false;
+  const verdict = record.verdict || {};
+  if ([verdict.intent, verdict.proposedIntent].some(intent => NO_ALERT_INTENTS.includes(intent))) return false;
+  if ([record.plan?.reason, record.outcome?.reason].some(reason => NO_ALERT_REASONS.includes(reason))) return false;
+  return !OPT_OUT_TEXT.test(String(text || ''));
+}
 
 function replyLink(dashboardUrl, actionId) {
   return `${String(dashboardUrl || DEFAULT_DASHBOARD_URL).replace(/\/+$/, '')}/#replies?id=${encodeURIComponent(actionId)}`;
@@ -116,6 +140,7 @@ function isRecent(receivedAt, now = new Date()) {
   return Number.isFinite(at) && new Date(now).getTime() - at <= RECENT_MS;
 }
 
-module.exports = { ALERT_INTENTS, TIMEZONE, ACTIVE_START_HOUR, ACTIVE_END_HOUR, PLACEHOLDER, DEFAULT_DASHBOARD_URL,
+module.exports = { ALERT_INTENTS, NEEDS_YOU_INTENT, NO_ALERT_INTENTS, needsYouAlert,
+  TIMEZONE, ACTIVE_START_HOUR, ACTIVE_END_HOUR, PLACEHOLDER, DEFAULT_DASHBOARD_URL,
   fastReplyConfig, pacificParts, inActiveHours, nextAlertTime, replyLink, smsText, smsLeaksPersonal, hasPlaceholder,
   replyHeaders, replySubject, buildReplyRaw, isRecent };

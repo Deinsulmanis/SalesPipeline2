@@ -4,7 +4,8 @@
 // SMS per reply; quiet hours 21:00–06:00 Pacific queue the alert for 06:00.
 // Every failure is logged and retried once; nothing here can block or change
 // reply processing, and nothing here sends email.
-const { ALERT_INTENTS, fastReplyConfig, nextAlertTime, replyLink, smsText, smsLeaksPersonal, isRecent } = require('./scalelab-fast-reply');
+const { ALERT_INTENTS, NEEDS_YOU_INTENT, needsYouAlert, fastReplyConfig, nextAlertTime, replyLink, smsText, smsLeaksPersonal,
+  isRecent } = require('./scalelab-fast-reply');
 const { isInsuranceMarked } = require('./insurance-campaign');
 
 function namesFor(lead = {}) {
@@ -28,10 +29,13 @@ async function queueRoutedReplies({ records, leads, threads, store, drafter = nu
   const byLead = new Map(leads.map(lead => [lead.id, lead]));
   const queued = [];
   for (const record of records) {
-    const intent = record.verdict?.intent;
-    if (record.mode !== 'apply' || record.step !== 'complete' || !ALERT_INTENTS.includes(intent)) continue;
-    if (!isRecent(record.received_at, now)) continue;
+    if (record.mode !== 'apply' || !isRecent(record.received_at, now)) continue;
     const thread = threads.get(record.action_id);
+    // A routed buyer reply alerts with its intent and a draft; a reply that
+    // ended in human review alerts as "needs you", without a draft.
+    const routed = record.step === 'complete' && ALERT_INTENTS.includes(record.verdict?.intent);
+    const intent = routed ? record.verdict.intent : needsYouAlert(record, thread?.text, env) ? NEEDS_YOU_INTENT : null;
+    if (!intent) continue;
     if (!thread?.threadId) continue;
     // Already answered (a human reply went out after this inbound): nothing to alert.
     if (thread.answered) continue;
@@ -42,7 +46,7 @@ async function queueRoutedReplies({ records, leads, threads, store, drafter = nu
         first_name: firstName, company, state: thread.state || null,
         alert_status: config.smsEnabled || env.OWNER_PUSH_URL ? 'pending' : 'disabled',
         alert_send_after: nextAlertTime(now).toISOString() });
-      if (row && !row.draft_text && drafter) {
+      if (row && !row.draft_text && drafter && intent !== NEEDS_YOU_INTENT) {
         try {
           // An Insurance Campaign 1 reply gets a placeholder draft, never staffing wording.
           const offer = isInsuranceMarked(byLead.get(record.lead_id)) ? 'insurance' : undefined;

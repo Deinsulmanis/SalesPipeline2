@@ -8434,7 +8434,8 @@ async function markLinkedInTaskDone(key) {
 // Reads /api/scalelab/replies. Send is refused (here and on the server) while
 // any [FILL: ...] remains; nothing is sent without the button.
 const REPLY_INTENT_LABEL = { interest: 'Interested', information_request: 'Wants info', pricing_request: 'Pricing question',
-  meeting_request: 'Wants a meeting', reschedule_request: 'Reschedule', sample_list_request: 'Wants the sample list' };
+  meeting_request: 'Wants a meeting', reschedule_request: 'Reschedule', sample_list_request: 'Wants the sample list',
+  needs_review: 'Needs you' };
 const REPLY_PLACEHOLDER = /\[FILL:[^\]]*\]/i;
 let activeReplyId = '';
 
@@ -8454,7 +8455,7 @@ async function loadRepliesWorkspace() {
       <span class="replies-who">${esc(row.firstName || 'Prospect')}${row.company ? ` · ${esc(row.company)}` : ''}${row.state ? ` · ${esc(row.state)}` : ''}</span>
       ${row.campaign ? `<span class="replies-meta">${esc(campaignName(row.campaign))}</span>` : ''}
       <span class="replies-meta">${esc(REPLY_INTENT_LABEL[row.intent] || row.intent)} · ${esc(new Date(row.receivedAt).toLocaleString())}${row.hasDraft ? ' · draft ready' : ''}</span></button>`).join('')
-    : '<strong>No replies waiting.</strong>New interested, pricing, information and meeting replies appear here.';
+    : '<strong>No replies waiting.</strong>New interested, pricing, information and meeting replies appear here, and any reply that needs you to read it.';
   const target = requested && rows.some(row => row.id === requested) ? requested : (activeReplyId || (rows[0] && rows[0].id));
   if (target) openReply(target); else document.getElementById('replies-detail').innerHTML = '';
 }
@@ -8474,6 +8475,7 @@ async function openReply(id) {
   detail.innerHTML = `<div class="replies-head"><h3>${esc(reply.firstName || 'Prospect')}${reply.company ? ` at ${esc(reply.company)}` : ''}</h3>
       <p>${reply.campaign ? `${esc(campaignName(reply.campaign))} · ` : ''}${esc(REPLY_INTENT_LABEL[reply.intent] || reply.intent)} · received ${esc(new Date(reply.receivedAt).toLocaleString())}${reply.state ? ` · ${esc(reply.state)}` : ''} · inbox ${esc(reply.mailboxId)}</p></div>
     <div class="replies-thread">${thread}</div>
+    ${reply.intent === 'needs_review' ? '<p class="replies-warn">No draft: the classifier could not tell what this reply wants. Read it, then write a reply, save it to Gmail drafts, or dismiss it.</p>' : ''}
     <label class="replies-draft-label" for="replies-draft">Draft${reply.draftSource ? ` (${esc(reply.draftSource)})` : ''}</label>
     <textarea id="replies-draft" rows="10" oninput="onReplyDraftInput()">${esc(reply.draft || '')}</textarea>
     <p class="replies-warn" id="replies-warn" hidden>Replace every [FILL: ...] before sending.</p>
