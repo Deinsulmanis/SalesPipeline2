@@ -101,3 +101,63 @@ The live `[campaign-split]` line prints only in a send run; the first one on thi
 
 Full suite 3,914: 3,907 pass, 7 skipped, 0 fail (previous commit: 3,910 / 3,903 / 7 / 0).
 `test/insurance-campaign-1.test.js`: 23 of 23.
+
+## Follow-up the same day: merge rules, and the leads the copy cannot be rendered for
+
+Owner decision after the render check above ("go ahead with the suggested fix"): fix the cosmetic merges at render
+time, and take the leads with a missing or wrong city out of the assignment. The copy text (v1) is unchanged.
+
+**Result: 668 leads stay assigned as REVIEW_READY and every one renders all three emails cleanly. 48 leads went back
+to "Awaiting copy" and cannot be re-assigned until their problem is fixed. Nothing was queued, routed or sent.**
+
+### What changed in code (`b70a1bb`)
+
+| Change | Effect on the list |
+|---|---|
+| A value ending in a period, before the sentence's own period, prints one period | 77 assigned leads: "..., Inc. You'd know" instead of "Inc.." |
+| The hiring copy prints the state's name, not its code | all 154 hiring leads: "employers in Oklahoma" |
+| An agency name typed all in capitals gets proper case; `Llc` / `Pllc` / `Llp` in capitals; doubled spaces collapsed | 42 agency names |
+| A first name loses a trailing initial; a one-case name gets a capital | 11 first names |
+| A city value is never repaired: one that is not a city name is refused | 15 leads |
+| A one-state hook is only for a lead in that state (`renewal_list_tx` Texas, `renewal_list_or` Oregon) | 6 leads |
+| A lead the copy cannot be rendered for cannot be assigned, is refused by the send gate, and is counted by the status endpoint (`cannotRender`) | 48 leads |
+
+One mixed-case agency name with a capitalised part is left as typed (mixed-case names are not altered).
+
+### Deploy
+
+`b70a1bb886b94f3721e1e153e43338bfc6ca4711` on `fix/send-throughput-20261020` (fast-forward from `5530b3e`), pinned,
+2026-12-02 21:23 UTC (Wednesday 13:23 PT), outside the send window, no pass running (the first push attempt stopped
+because a pass was running, and was repeated once it had finished). Railway `SUCCESS`; crons scheduled; send lock
+enabled; no error line. Full suite 3,925: 3,918 pass, 7 skipped, 0 fail (previous commit: 3,922 / 3,915).
+Campaign 3 and Campaign 4 renders (35) and split plans byte-identical to the previous commit.
+
+### Cleanup
+
+`POST /api/insurance/campaign-1/leads/assign` with `"rules": { "unassign_unrenderable": true }`.
+
+| Reason | Hook | Leads |
+|---|---|---|
+| City is blank | renewal_list_tx | 27 |
+| City field is not a city name | renewal_list_tx | 12 |
+| City field is not a city name | renewal_list_or | 3 |
+| Lead is not in Texas | renewal_list_tx | 6 |
+| **Total** | | **48** |
+
+Dry run: 48 planned, 953 unchanged, 0 refused, the same 48 leads as the local run. Real run: 48 written, 0 refused,
+0 conflicts. (One of the 28 blank-city leads is also outside Texas and is counted there.)
+
+### After
+
+| Check | Result |
+|---|---|
+| `GET /api/insurance/campaign-1/status` | 1,001 leads, all `Import`; "Copy assigned, awaiting approval" 668; "Awaiting copy" 333; `cannotRender` 48, of them still assigned 0; queued 0; with a sender 0; contacted 0; sendable 0; paused; share 0 |
+| Database | `ASSIGNED`, `v1`, `REVIEW_READY`: renewal_list_tx 475, hiring_growth 154, renewal_list_or 39. `AWAITING_COPY`: trucking 268, Texas 45, California 17, Oregon 3. 0 `SEND_READY`; 0 activity events for any insurance lead |
+| The owner's assignment rule again (dry run) | 0 planned, 668 unchanged, 48 refused `cannot_render`: the 48 cannot be swept back in |
+| Render of all 668 assigned leads, Emails 1 to 3 | 0 failures; 0 doubled periods; 0 state codes; 0 doubled spaces |
+| Campaign 3 and HOLD Company Test | Queued leads unchanged (219 and 636); caps and inbox limits unchanged; all 2,703 other leads unchanged |
+| Send lock, reservations, observers | Healthy; no new reservation; 17 observers healthy |
+
+To use one of the 48: change its `final_hook` to a hook whose copy it can render (for example `hiring_growth`, which
+needs a state but no city), or give it a corrected value. The imported fields are sealed, so a corrected city needs a
+correction path that does not exist yet.
