@@ -14,10 +14,11 @@
  * (send-calendar.js): it applies to every prospecting send of every campaign,
  * this one included, in the agent run and at the final gate.
  *
- * STATE TODAY: paused, with no copy. INSURANCE_C1_LIVE is false, the copy module
- * is an empty shell, and the daily share is 0 (insurance-campaign-1-share.js).
- * insuranceSendBlock therefore refuses every insurance lead at queue time, in
- * routing and at the final gate. It is deliberately NOT a staffing campaign:
+ * STATE TODAY: paused. INSURANCE_C1_LIVE is false, no lead carries the owner's
+ * SEND_READY approval, and the daily share is 0 (insurance-campaign-1-share.js).
+ * The copy module holds final copy for three hooks (2026-12-02); the other
+ * three slots are empty. insuranceSendBlock therefore refuses every insurance
+ * lead at queue time, in routing and at the final gate. It is deliberately NOT a staffing campaign:
  * nothing here contains the word the staffing gates match on, so it has its own
  * gate at each of those points instead of borrowing Campaign 3's.
  *

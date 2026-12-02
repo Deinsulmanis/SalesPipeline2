@@ -1,12 +1,14 @@
 'use strict';
 
-// Insurance Campaign 1 (owner brief 2026-11-29). Pins: the campaign's own
-// identity and its separation from Campaign 3 / Campaign 4, the empty copy
-// shell and its validator, the hard gate (no assigned copy variant: never
-// queued, never sent), the copy assignment path, the dedupe guard, the shared
-// holiday send calendar, the daily share that cannot draw on Campaign 3 or 4,
-// the reply behaviour (sample-list requests go to a person), and that Campaign
-// 3 / Campaign 4 renders and shares are byte-identical to production 041e6d8.
+// Insurance Campaign 1 (owner brief 2026-11-29; final copy locked 2026-12-02).
+// Pins: the campaign's own identity and its separation from Campaign 3 /
+// Campaign 4, the copy slots (three hold the owner's final copy, three are
+// empty) and their validator, the hard gate (no assigned copy variant: never
+// queued, never sent; assigned but not approved: never queued, never sent), the
+// copy assignment path, the dedupe guard, the shared holiday send calendar, the
+// daily share that cannot draw on Campaign 3 or 4, the reply behaviour
+// (sample-list requests go to a person), and that Campaign 3 / Campaign 4
+// renders and shares are byte-identical to production 041e6d8.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -79,7 +81,8 @@ const c4Lead = (rowExtra = {}) => {
   return result.accepted[0].lead;
 };
 
-// Fixture copy for tests only. The real module is an empty shell.
+// Fixture copy for tests only; `EMPTY_SHELL` models a module with no copy at all.
+// The real module holds the owner's final copy in three slots (I20 to I23).
 const fixtureSlot = (label = 'renewals') => ({ current: 'v1', versions: { v1: {
   subject: `${label} for {{agency}}`,
   emails: {
@@ -87,6 +90,7 @@ const fixtureSlot = (label = 'renewals') => ({ current: 'v1', versions: { v1: {
     2: 'Hi {{first_name}},\n\nFollowing up on my note.\n\nDeins',
     3: 'Hi {{first_name}},\n\nShould I close this out?\n\nDeins',
   } } } });
+const EMPTY_SHELL = Object.freeze({});
 const withCopy = (t, slots = { renewal_list_tx: fixtureSlot(), hiring_growth: fixtureSlot('hiring') }) => {
   copy.setInsuranceCopyForTests(slots);
   t.after(() => copy.setInsuranceCopyForTests(null));
@@ -176,19 +180,30 @@ test('I3. every column of the approved list is kept on the sealed profile, with 
   assert.equal(insuranceCopyState(b).catchAll, true);
 });
 
-// ── Copy: an empty shell with its validator ─────────────────────────────────
+// ── Copy: the slots and their validator ─────────────────────────────────────
 
-test('I4. the copy module is an empty shell: one slot per hook, none filled, nothing renders', () => {
+test('I4. one slot per hook: an empty slot holds nothing, assigns nothing and renders nothing', () => {
   assert.deepEqual(copy.INSURANCE_C1_HOOKS, ['renewal_list_tx', 'renewal_list_or', 'renewal_list_trucking', 'renewal_list_ca', 'renewal_list_fl', 'hiring_growth']);
-  assert.deepEqual(copy.filledHooks(), [], 'no copy has been written');
+  // In source today: three slots hold the final copy, three are still empty (I20 pins the text).
+  assert.deepEqual(copy.filledHooks(), ['renewal_list_tx', 'renewal_list_or', 'hiring_growth']);
+  const src = read('integrations/insurance-campaign-1-copy.js');
+  for (const hook of ['renewal_list_trucking', 'renewal_list_ca', 'renewal_list_fl']) {
+    assert.equal(copy.hookHasCopy(hook), false, hook);
+    assert.equal(copy.currentCopyVersion(hook), '', hook);
+    assert.equal(copy.slotCopy(hook, 'v1'), null, hook);
+    assert.throws(() => copy.renderInsuranceCopy({ variant: hook, copyVersion: 'v1', step: 1, vars: {}, appendFooter: text => text }), /has no copy for .* yet/);
+    assert.match(src, new RegExp(`\\n  ${hook}: null,\\n`), `${hook} is null in source`);
+  }
+  // A module with no copy at all behaves the same for every hook.
+  copy.setInsuranceCopyForTests(EMPTY_SHELL);
+  assert.deepEqual(copy.filledHooks(), []);
   for (const hook of copy.INSURANCE_C1_HOOKS) {
     assert.equal(copy.hookHasCopy(hook), false);
     assert.equal(copy.currentCopyVersion(hook), '');
-    assert.equal(copy.slotCopy(hook, 'v1'), null);
     assert.throws(() => copy.renderInsuranceCopy({ variant: hook, copyVersion: 'v1', step: 1, vars: {}, appendFooter: text => text }), /has no copy for .* yet/);
   }
-  const src = read('integrations/insurance-campaign-1-copy.js');
-  assert.match(src, /const SLOTS = Object\.freeze\(Object\.fromEntries\(INSURANCE_C1_HOOKS\.map\(hook => \[hook, null\]\)\)\);/, 'every slot is null in source');
+  copy.setInsuranceCopyForTests(null);
+  // Copy in a slot renders nothing for a lead that has no variant assigned.
   assert.throws(() => renderInsuranceEmail(insLead(), 1, OPTIONS), /awaiting copy/);
 });
 
@@ -353,11 +368,14 @@ test('I9. final_hook can be edited and a variant assigned later without re-impor
     cohort: 'B', source: 'B_FL', hook_segment: 'B_FL', final_hook: 'hiring_growth' });
   const leads = [tx, fl];
   const request = extra => ({ schema: assign.INS_ASSIGN_SCHEMA, assigned_by: 'owner', ...extra });
-  // Empty shell: a variant cannot be assigned, by record or by rule.
+  // Empty slots: a variant cannot be assigned, by record or by rule.
+  copy.setInsuranceCopyForTests(EMPTY_SHELL);
   const empty = assign.planInsuranceAssignment(request({ rules: { assign_variant_from_final_hook: true } }), { leads }, { now: NOW });
   assert.equal(empty.changes.length, 0);
   assert.deepEqual(empty.refusalsByCode, { copy_slot_empty: 2 });
-  // final_hook is editable today: by rule (hook_segment) and by record.
+  const byRecord = assign.planInsuranceAssignment(request({ records: [{ email: tx.email, copy_variant: 'renewal_list_tx' }] }), { leads }, { now: NOW });
+  assert.deepEqual(byRecord.refusalsByCode, { copy_slot_empty: 1 });
+  // final_hook is editable all the same: by rule (hook_segment) and by record.
   const rehook = assign.planInsuranceAssignment(request({ rules: { final_hook_by_hook_segment: { B_FL: 'renewal_list_fl' } },
     records: [{ email: tx.email, final_hook: 'hiring_growth' }] }), { leads }, { now: NOW });
   assert.deepEqual(rehook.changes.map(c => [c.email, c.from.finalHook, c.to.finalHook]),
@@ -418,7 +436,15 @@ test('I10. campaign_notes is sealed: only a copy assignment on an uncontacted Im
   assert.equal(guard(lead, reseal({ final_hook: 'hiring_growth' })), null, 'a final_hook edit is allowed');
   // A variant whose slot is empty cannot be sealed on, whoever writes it.
   const assignedNotes = reseal({ copy_status: 'ASSIGNED', copy_variant: 'renewal_list_tx', copy_version: 'v1', review_status: 'SEND_READY', assigned_at: NOW(), assigned_by: 'x' });
+  copy.setInsuranceCopyForTests(EMPTY_SHELL);
   assert.match(guard(lead, assignedNotes), /read_only/);
+  // In source, renewal_list_trucking is one of the empty slots: the same refusal.
+  copy.setInsuranceCopyForTests(null);
+  assert.match(guard(lead, reseal({ copy_status: 'ASSIGNED', copy_variant: 'renewal_list_trucking', copy_version: 'v1',
+    review_status: 'REVIEW_READY', assigned_at: NOW(), assigned_by: 'x' })), /read_only/);
+  // Nor a copy version the slot does not hold.
+  assert.match(guard(lead, reseal({ copy_status: 'ASSIGNED', copy_variant: 'renewal_list_tx', copy_version: 'v9',
+    review_status: 'REVIEW_READY', assigned_at: NOW(), assigned_by: 'x' })), /read_only/);
   withCopy(t);
   assert.equal(guard(lead, assignedNotes), null);
   // Not once the lead was contacted, or has left Import.
@@ -761,4 +787,205 @@ test('I19. when sending starts, catch-all addresses queue last among insurance l
   const agent = read('outreach-agent.js');
   assert.match(agent, /for \(const \[senderId, lane\] of newBatchBySender\) newBatchBySender\.set\(senderId, insuranceCatchAllsLast\(lane\)\);/);
   assert.match(agent, /for \(const lead of interleaveFranchiseLeads\(interleaveCampaign4Leads\(newBatch, campaign4Email1Fraction\(activeCampaignSplit\.plan\), isCampaign4Marked\)\)\) \{/, 'the Campaign 3 / Campaign 4 ordering line is unchanged');
+});
+
+// ── The final copy (owner, 2026-12-02): three slots, version v1 ─────────────
+
+// The owner's text, typed here independently of the module. A changed word in
+// either place fails I20: v1 is locked, and a new wording is a new version.
+const RENEWAL_V1 = stateName => ({
+  subject: 'your take on something I built',
+  emails: {
+    1: `{{first_name}}, I just built a system that finds ${stateName} employers whose workers' comp policies are coming up for renewal, then books commercial agencies meetings with them ahead of the renewal date.\n\n`
+      + 'I reached out given your role at {{agency}}. You\'d know better than most whether this would actually help an agency in {{city}}.\n\n'
+      + 'Would value your honest, blunt take. We only get paid for the meetings we book, so I\'m mostly trying to learn what agencies like yours would want from it.\n\n'
+      + 'Deins',
+    2: '{{first_name}}, easier than describing it: I can send you a short sample of {{city}} employers with workers\' comp renewals coming up, so you can judge it yourself. Want me to send it?\n\n'
+      + 'Deins',
+    3: '{{first_name}}, last note from me on this.\n\n'
+      + 'If renewals aren\'t something {{agency}} goes after, even a quick "not for us" would help me a lot as I build this out.\n\n'
+      + 'And if they are, the offer stands: I can send a short sample of {{city}} employers with renewals coming up, so you can judge it on real data.\n\n'
+      + 'Deins',
+  },
+});
+const HIRING_V1 = {
+  subject: 'quick opinion?',
+  emails: {
+    1: '{{first_name}}, I just built a system that finds employers in {{state}} whose headcount and payroll are growing, the ones whose commercial coverage needs are changing, and books agencies meetings with them.\n\n'
+      + 'I reached out given your role at {{agency}}. Curious whether something like this would be useful to you or just noise.\n\n'
+      + 'Would value your blunt take. We only get paid for the meetings we book, so honest feedback from people who actually write these accounts is worth a lot to me right now.\n\n'
+      + 'Deins',
+    2: '{{first_name}}, easier than describing it: I can send you a few employers in {{state}} that are hiring and growing right now, so you can judge it yourself. Want me to send them?\n\n'
+      + 'Deins',
+    3: '{{first_name}}, last note from me on this.\n\n'
+      + 'If growing employers aren\'t a fit for how {{agency}} finds new accounts, even a quick "not for us" would help me as I build this out.\n\n'
+      + 'And if they are, happy to send over a few in {{state}} so you can see what I mean.\n\n'
+      + 'Deins',
+  },
+};
+const FINAL_COPY = { renewal_list_tx: RENEWAL_V1('Texas'), renewal_list_or: RENEWAL_V1('Oregon'), hiring_growth: HIRING_V1 };
+// One lead per hook, built by the import (invented values).
+const hookLead = {
+  renewal_list_tx: (extra = {}) => insLead(extra),
+  renewal_list_or: (extra = {}) => insLead({ email: 'eric@fixturecascadeins.com', domain: 'fixturecascadeins.com', agency: 'Fixture Cascade Insurance',
+    first_name: 'Eric', city: 'Eugene', state: 'OR', cohort: 'A_OR', source: 'or_run', final_hook: 'renewal_list_or', ...extra }),
+  hiring_growth: (extra = {}) => insLead({ email: 'josh@fixtureprairierisk.com', domain: 'fixtureprairierisk.com', agency: 'Fixture Prairie Risk',
+    first_name: 'Josh', city: 'Tulsa', state: 'OK', cohort: 'B', source: 'B_hiring', hook_segment: 'B_hiring', final_hook: 'hiring_growth', ...extra }),
+  renewal_list_trucking: (extra = {}) => insLead({ email: 'kim@fixturefreightins.com', domain: 'fixturefreightins.com', agency: 'Fixture Freight Insurance',
+    first_name: 'Kim', city: 'Tampa', state: 'FL', cohort: 'B', source: 'B_trucking', hook_segment: 'B_trucking', writes_trucking: 'Y', final_hook: 'renewal_list_trucking', ...extra }),
+  renewal_list_ca: (extra = {}) => insLead({ email: 'lee@fixturegoldenins.com', domain: 'fixturegoldenins.com', agency: 'Fixture Golden Insurance',
+    first_name: 'Lee', city: 'Fresno', state: 'CA', cohort: 'B', source: 'B_CA', hook_segment: 'B_CA_contractors', writes_contractors: 'Y', final_hook: 'renewal_list_ca', ...extra }),
+};
+// The owner's assignment request (2026-12-02), exactly.
+const OWNER_ASSIGNMENT = Object.freeze({ schema: assign.INS_ASSIGN_SCHEMA, assigned_by: 'owner', owner_approved_send_ready: false,
+  rules: { assign_variant_from_final_hook: true, only_final_hooks: ['renewal_list_tx', 'renewal_list_or', 'hiring_growth'] } });
+const ownerAssigned = lead => {
+  const plan = assign.planInsuranceAssignment(OWNER_ASSIGNMENT, { leads: [lead] }, { now: NOW });
+  assert.equal(plan.changes.length, 1, JSON.stringify(plan.refusals));
+  return { ...lead, ...plan.changes[0].patch };
+};
+
+test('I20. three slots hold the owner\'s final copy, word for word, as v1; trucking, California and Florida stay empty', () => {
+  assert.deepEqual(copy.filledHooks(), ['renewal_list_tx', 'renewal_list_or', 'hiring_growth']);
+  for (const [hook, expected] of Object.entries(FINAL_COPY)) {
+    assert.equal(copy.currentCopyVersion(hook), 'v1', hook);
+    const stored = copy.slotCopy(hook, 'v1');
+    assert.equal(stored.subject, expected.subject, `${hook} subject`);
+    for (const step of [1, 2, 3]) assert.equal(stored.emails[step], expected.emails[step], `${hook} Email ${step}`);
+    assert.deepEqual(Object.keys(stored).sort(), ['emails', 'subject']);
+    assert.deepEqual(Object.keys(stored.emails), ['1', '2', '3']);
+    assert.equal(copy.slotCopy(hook, 'v2'), null, 'v1 is the only version');
+    assert.deepEqual(copy.slotProblems(hook, { current: 'v1', versions: { v1: stored } }), [], `${hook} passes every copy rule`);
+    // Locked: the stored copy cannot be edited in place.
+    assert.ok(Object.isFrozen(stored) && Object.isFrozen(stored.emails));
+    assert.throws(() => { stored.emails[1] = 'x'; }, TypeError);
+  }
+  // Oregon is the Texas text with one change: the state named in Email 1.
+  const tx = copy.slotCopy('renewal_list_tx', 'v1');
+  const or = copy.slotCopy('renewal_list_or', 'v1');
+  assert.equal(or.subject, tx.subject);
+  assert.equal(or.emails[1], tx.emails[1].replace('Texas employers', 'Oregon employers'));
+  assert.equal(tx.emails[1].split('Texas').length - 1, 1);
+  assert.deepEqual([or.emails[2], or.emails[3]], [tx.emails[2], tx.emails[3]]);
+  // The copy rules, on the text itself.
+  for (const [hook, expected] of Object.entries(FINAL_COPY)) {
+    const all = [expected.subject, ...Object.values(expected.emails)].join('\n');
+    assert.equal(expected.emails[1].split(copy.LOCKED_PHRASE).length - 1, 1, `${hook}: locked phrase once in Email 1`);
+    assert.doesNotMatch(all, DASH, `${hook}: no dash`);
+    assert.doesNotMatch(all, /[$€£]|\d/, `${hook}: no price, no figure`);
+    assert.doesNotMatch(all, /SA-48271|unsubscribe|commercial email/i, `${hook}: no footer of its own`);
+    assert.deepEqual([...new Set([...all.matchAll(/{{(\w+)}}/g)].map(match => match[1]))].sort(),
+      hook === 'hiring_growth' ? ['agency', 'first_name', 'state'] : ['agency', 'city', 'first_name'], `${hook}: placeholders`);
+  }
+  for (const hook of ['renewal_list_trucking', 'renewal_list_ca', 'renewal_list_fl']) assert.equal(copy.hookHasCopy(hook), false, `${hook} stays empty`);
+});
+
+test('I21. each filled hook renders Emails 1 to 3: merges in place, the standard footer, Ref last, follow-ups on the thread', () => {
+  const expectFirstLine = {
+    renewal_list_tx: 'Pat, I just built a system that finds Texas employers whose workers\' comp policies are coming up for renewal, then books commercial agencies meetings with them ahead of the renewal date.',
+    renewal_list_or: 'Eric, I just built a system that finds Oregon employers whose workers\' comp policies are coming up for renewal, then books commercial agencies meetings with them ahead of the renewal date.',
+    hiring_growth: 'Josh, I just built a system that finds employers in OK whose headcount and payroll are growing, the ones whose commercial coverage needs are changing, and books agencies meetings with them.',
+  };
+  for (const hook of Object.keys(FINAL_COPY)) {
+    const lead = ownerAssigned(hookLead[hook]());
+    const vars = profile.readInsuranceProfile(lead).vars;
+    for (const step of [1, 2, 3]) {
+      const email = renderInsuranceEmail(lead, step, OPTIONS);
+      const label = `${hook} Email ${step}`;
+      assert.deepEqual([email.campaignId, email.copyVariant, email.copyVersion], ['insurance_campaign_1', hook, 'v1'], label);
+      // The owner's text with this lead's values, then the footer and nothing else.
+      const expected = FINAL_COPY[hook].emails[step].replace(/{{(\w+)}}/g, (_, name) => vars[name]);
+      assert.ok(email.body.startsWith(`${expected}\n\n`), label);
+      assert.doesNotMatch(email.body, /{{|}}/, label);
+      assert.equal(email.body.split('Ref: SA-48271').length, 2, `${label}: Ref once`);
+      assert.ok(email.body.trim().endsWith('Ref: SA-48271'), `${label}: Ref is the final line`);
+      assert.match(email.body, /This is a commercial email\. Not relevant\? Reply "unsubscribe"/, label);
+      assert.doesNotMatch(email.body, DASH, label);
+      assert.equal(email.body.split(copy.LOCKED_PHRASE).length - 1, step === 1 ? 1 : 0, label);
+      assert.equal(validateInsuranceEmail({ subject: email.subject, body: email.body, leadId: lead.id }, step), null, label);
+      assert.equal(email.subject, step === 1 ? FINAL_COPY[hook].subject : null, `${label}: follow-ups keep the thread subject`);
+      assert.equal(email.approvedSubject, FINAL_COPY[hook].subject, label);
+    }
+    assert.equal(renderInsuranceEmail(lead, 1, OPTIONS).body.split('\n\n')[0], expectFirstLine[hook]);
+  }
+});
+
+test('I22. the owner\'s assignment: Texas, Oregon and hiring leads become REVIEW_READY on v1; trucking and California stay awaiting copy; nothing can be queued or sent', async () => {
+  const leads = Object.values(hookLead).map(build => build());
+  const plan = assign.planInsuranceAssignment(OWNER_ASSIGNMENT, { leads }, { now: NOW });
+  assert.deepEqual(plan.changes.map(c => [c.from.finalHook, c.to.variant, c.to.copyVersion, c.to.reviewStatus]), [
+    ['renewal_list_tx', 'renewal_list_tx', 'v1', 'REVIEW_READY'], ['renewal_list_or', 'renewal_list_or', 'v1', 'REVIEW_READY'],
+    ['hiring_growth', 'hiring_growth', 'v1', 'REVIEW_READY'],
+  ]);
+  // Out of the rule's scope: not changed, and not a refusal either.
+  assert.deepEqual(plan.refusals, []);
+  assert.equal(plan.unchanged, 0);
+  for (const change of plan.changes) {
+    assert.deepEqual(Object.keys(change.patch), ['campaign_notes'], 'only the profile is patched');
+    assert.equal(change.from.finalHook, change.to.finalHook, 'final_hook is not changed');
+    assert.equal(change.expectedState.stage, 'Import');
+    assert.equal(change.expectedState.senderInboxId, '');
+  }
+  // Without the scope, the empty slots refuse their leads.
+  const unscoped = assign.planInsuranceAssignment({ ...OWNER_ASSIGNMENT, rules: { assign_variant_from_final_hook: true } }, { leads }, { now: NOW });
+  assert.equal(unscoped.changes.length, 3);
+  assert.deepEqual(unscoped.refusalsByCode, { copy_slot_empty: 2 });
+  // A second identical request changes nothing.
+  const after = leads.map(lead => ({ ...lead, ...(plan.changes.find(c => c.leadId === lead.id)?.patch || {}) }));
+  const again = assign.planInsuranceAssignment(OWNER_ASSIGNMENT, { leads: after }, { now: () => '2026-12-03T00:00:00.000Z' });
+  assert.equal(again.changes.length, 0);
+  assert.equal(again.unchanged, 3);
+
+  for (const lead of after) {
+    const hook = profile.readInsuranceProfile(lead).profile.final_hook;
+    const assignedHook = Object.keys(FINAL_COPY).includes(hook);
+    assert.equal(insuranceCopyState(lead).state, assignedHook ? 'Copy assigned, awaiting approval' : 'Awaiting copy', hook);
+    assert.match(insuranceSendBlock(lead), assignedHook ? /REVIEW READY, not SEND READY/ : /awaiting copy: no copy variant is assigned/, hook);
+    assert.equal(lead.stage, 'Import');
+    assert.equal(lead.senderInboxId || '', '');
+    // The queue route, the write path, routing and the final gate all refuse.
+    let wrote = false;
+    const result = await queueSelectedLeads({ ids: [lead.id], senderInboxId: 'primary', emailTemplateId: INSURANCE_CAMPAIGN_1.emailTemplateId, campaignVersionId: INSURANCE_CAMPAIGN_1.id }, {
+      loadState: async () => ({ leads: [lead], activities: [] }), validateSelection: () => ({ ok: true }), assignSenders: () => ({ assignments: new Map() }),
+      applyChanges: async () => { wrote = true; return []; }, appendActivity: async () => { wrote = true; }, appendActivities: async () => { wrote = true; },
+    });
+    assert.deepEqual([result.status, result.code, wrote], [422, 'insurance_campaign_1_held', false], hook);
+    assert.match(insuranceQueueRefusal(lead, { stage: 'Queued', senderInboxId: 'primary' }), /^insurance_campaign_1_queue_refused/, hook);
+    assert.equal(routedLeadReady(queued(lead), ACTIVATED).code, 'insurance_campaign_1_held', hook);
+    for (const purpose of ['cold', 'sequence', 'warm', 'human_reply']) {
+      assert.equal(evaluateFreshSendSafety(queued(lead), queued(lead), new Set(), { purpose, env: ACTIVATED }).code, 'insurance_campaign_1_held', `${hook} ${purpose}`);
+    }
+  }
+  // Even the owner's SEND_READY approval sends nothing: the campaign is paused in source and its share is 0.
+  const approved = assigned(hookLead.renewal_list_tx(), { variant: 'renewal_list_tx', sendReady: true });
+  assert.equal(insurance.insuranceC1Live(), false);
+  assert.match(insuranceSendBlock(approved), /Insurance Campaign 1 is paused/);
+  assert.equal(INSURANCE_CAMPAIGN_1.status, 'draft');
+  assert.throws(() => activeVersionForLead(approved), /not active/);
+  assert.deepEqual([insShare.insuranceShareFromEnv({}, 170).share, insShare.insuranceShareFromEnv({}, 170).allowance], [0, 0]);
+  assert.doesNotMatch(read('outreach-agent.js'), /renderInsuranceEmail/, 'the agent still has no insurance send path');
+});
+
+test('I23. a lead whose values cannot be merged renders nothing: no blank, no fallback, and only the values a hook uses matter', () => {
+  const failsWith = (lead, pattern, steps = [1, 2, 3]) => {
+    for (const step of steps) assert.throws(() => renderInsuranceEmail(lead, step, OPTIONS), pattern, `Email ${step}`);
+  };
+  // The Texas and Oregon copy names the city in every email.
+  failsWith(ownerAssigned(hookLead.renewal_list_tx({ city: '' })), /variable refused: city is blank/);
+  failsWith(ownerAssigned(hookLead.renewal_list_or({ city: '' })), /variable refused: city is blank/);
+  // An agency name with a doubled space, or one longer than 80 characters: the
+  // emails that name the agency (1 and 3) are refused.
+  failsWith(ownerAssigned(hookLead.renewal_list_tx({ agency: 'Fixture,  Llc' })), /variable refused: agency has stray whitespace/, [1, 3]);
+  failsWith(ownerAssigned(hookLead.hiring_growth({ agency: `Fixture ${'Insurance and Risk '.repeat(5)}Agency` })), /variable refused: agency is longer than 80 characters/, [1, 3]);
+  // The hiring copy names the state, never the city.
+  failsWith(ownerAssigned(hookLead.hiring_growth({ state: 'Dublin' })), /variable refused: state is blank/);
+  const noCity = ownerAssigned(hookLead.hiring_growth({ city: '' }));
+  for (const step of [1, 2, 3]) assert.equal(validateInsuranceEmail(renderInsuranceEmail(noCity, step, OPTIONS), step), null);
+  // The Texas copy names the city, never the state.
+  const noState = ownerAssigned(hookLead.renewal_list_tx({ state: 'Dublin', city: 'Dublin' }));
+  assert.match(renderInsuranceEmail(noState, 1, OPTIONS).body, /help an agency in Dublin\./);
+  // Long names and punctuation the list really holds are merged as written.
+  const long = ownerAssigned(hookLead.renewal_list_tx({ agency: 'Fixture Benefits Group, PLLC Insurance Services an Integra Partner', city: 'North Richland Hills' }));
+  assert.match(renderInsuranceEmail(long, 3, OPTIONS).body, /If renewals aren't something Fixture Benefits Group, PLLC Insurance Services an Integra Partner goes after/);
+  assert.match(renderInsuranceEmail(long, 2, OPTIONS).body, /a short sample of North Richland Hills employers with workers' comp renewals coming up/);
 });

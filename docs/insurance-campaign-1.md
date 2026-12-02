@@ -1,7 +1,8 @@
 # Insurance Campaign 1: build notes, how to assign copy, how to turn it on
 
-Owner brief 2026-11-29. ScaleLab's own outreach to independent commercial P&C insurance agencies (ScaleLab's client
-prospects). **Built paused, with no copy. Nothing is queued or sent, and no cap was changed.**
+Owner brief 2026-11-29; final copy locked 2026-12-02. ScaleLab's own outreach to independent commercial P&C insurance
+agencies (ScaleLab's client prospects). **Paused. Copy exists for three hooks and is assigned for review only. Nothing
+is queued or sent, and no cap was changed.**
 
 ## What it is
 
@@ -23,15 +24,16 @@ prospects). **Built paused, with no copy. Nothing is queued or sent, and no cap 
 
 | Lock | State | Where |
 |---|---|---|
-| Copy | Empty shell: all six variant slots are `null` | `integrations/insurance-campaign-1-copy.js` `SLOTS` |
-| Leads | Imported in `Import`, profile state "Awaiting copy" | `integrations/insurance-campaign-1-import.js` |
+| Copy | Final copy v1 in three slots (`renewal_list_tx`, `renewal_list_or`, `hiring_growth`); three slots still `null` (`renewal_list_trucking`, `renewal_list_ca`, `renewal_list_fl`) | `integrations/insurance-campaign-1-copy.js` `SLOTS` |
+| Leads | All in `Import`. Texas, Oregon and hiring leads: variant assigned, **REVIEW_READY** ("Copy assigned, awaiting approval"). Trucking and California leads: "Awaiting copy" | `GET /api/insurance/campaign-1/status` |
+| Owner approval | Not given: no lead is SEND_READY | `owner_approved_send_ready` on the assignment endpoint |
 | Campaign | Paused: `INSURANCE_C1_LIVE = false`; registry status `draft`; template not ready | `integrations/insurance-campaign.js` |
 | Daily share | 0 (`INSURANCE_CAMPAIGN_1_DAILY_SENDS` unset) | `integrations/insurance-campaign-1-share.js` |
 | Agent send path | Not wired: the agent has no insurance render branch | `outreach-agent.js` |
 
 Any one of these stops every send. On top of them, the shared send calendar stops prospecting sends on blackout days.
 
-## Copy module (empty shell)
+## Copy module
 
 One slot per hook, named after `final_hook`: `renewal_list_tx`, `renewal_list_or`, `renewal_list_trucking`,
 `renewal_list_ca`, `renewal_list_fl`, `hiring_growth`.
@@ -50,6 +52,23 @@ Validator rules (checked when the module loads, so invalid copy cannot ship, and
 
 A new copy version is added beside the old one (`v2` next to `v1`). A lead keeps the version it was assigned. A version
 that has sent is never edited or removed.
+
+### The copy today (owner's final wording, 2026-12-02, version v1)
+
+| Hook | Subject | Merges | Leads |
+|---|---|---|---|
+| `renewal_list_tx` | your take on something I built | `{{first_name}}`, `{{agency}}`, `{{city}}` | 520 |
+| `renewal_list_or` | your take on something I built | same text; Email 1 says "Oregon employers" | 42 |
+| `hiring_growth` | quick opinion? | `{{first_name}}`, `{{agency}}`, `{{state}}` | 154 |
+| `renewal_list_trucking` | (empty: waits on the FMCSA data-source research) | | 268 |
+| `renewal_list_ca` | (empty: waits on the CSLB data-source research) | | 17 |
+| `renewal_list_fl` | (empty: no leads) | | 0 |
+
+The text is in `SLOTS` and pinned word for word by `test/insurance-campaign-1.test.js` (I20). `{{state}}` merges the
+two-letter code the lead carries (`TX`, `OK`).
+
+A lead whose values cannot be merged renders nothing: a blank city (the Texas and Oregon copy names the city in every
+email), a blank state (the hiring copy), or an agency name with a doubled space. There is no fallback wording.
 
 ## The hard gate
 
@@ -132,8 +151,8 @@ refuse insurance leads (`use_insurance_campaign_1_import`).
 
 - `records` name leads one by one; `rules` apply to every Insurance Campaign 1 lead. A record's own value wins.
 - `final_hook` can be changed at any time before the lead is contacted, including today.
-- A variant can be assigned only when its slot holds copy. Today every variant assignment is refused
-  (`copy_slot_empty`).
+- A variant can be assigned only when its slot holds copy. A lead whose hook has an empty slot is refused
+  (`copy_slot_empty`) unless `only_final_hooks` leaves it out.
 - Assigning pins the slot's current copy version on the lead. `"copy_variant": ""` unassigns.
 - Without `owner_approved_send_ready: true` an assigned lead is REVIEW_READY and cannot be queued.
 - Only a never-contacted lead in `Import` can be changed.
@@ -174,7 +193,8 @@ Each step is an owner decision. Steps 1, 3 and 6 are reviewed code changes; depl
 runbooks §6.
 
 1. **Write the copy.** Fill the slots in `integrations/insurance-campaign-1-copy.js` (`SLOTS`). The module refuses to
-   load if a slot breaks a rule.
+   load if a slot breaks a rule. *Done 2026-12-02 for `renewal_list_tx`, `renewal_list_or` and `hiring_growth`; the
+   trucking and California slots are still to write.*
 2. **Insurance reply wording.** Decide the reply facts for insurance leads (today drafts are placeholders).
 3. **Wire the agent's send path.** Add the insurance branch at the three places the agent builds copy
    (`outreach-agent.js`: the step-1 build next to `isStaffingTemplateId`, the two follow-up builds, and the body check
@@ -182,7 +202,8 @@ runbooks §6.
    send it (staffing-only inboxes refuse a non-staffing lead type) and add `insurance_agency` to the routing lead types
    if it should be selectable in the dashboard.
 4. **Assign variants** with the assignment endpoint (dry run first), then again with
-   `owner_approved_send_ready: true` once the owner approves.
+   `owner_approved_send_ready: true` once the owner approves. *Assigned 2026-12-02 for the three filled hooks, as
+   REVIEW_READY. The owner's approval is still to give.*
 5. **Capacity.** Raise ScaleLab's daily cap above 170 (sender capacity: an owner decision), then set
    `INSURANCE_CAMPAIGN_1_DAILY_SENDS`. Campaign 3 keeps 100 and Campaign 4 keeps 70 plus rollover.
 6. **Go live.** Set `INSURANCE_C1_LIVE = true` in `integrations/insurance-campaign.js`.
@@ -192,7 +213,9 @@ To stop it again: set `INSURANCE_C1_LIVE = false` (or the share to 0).
 
 ## Tests
 
-`test/insurance-campaign-1.test.js` (19 tests): identity and separation, the empty shell and its validator, the hard
+`test/insurance-campaign-1.test.js` (23 tests): identity and separation, the copy slots and their validator, the final
+copy word for word (I20), its renders (I21), the owner's assignment and that an assigned lead still cannot be queued or
+sent (I22), values that cannot be merged (I23), the hard
 gate at queue / routing / write path / final gate, each lock on its own, assignment, the write guard, the dedupe guard,
 the shared send calendar applying to insurance sends, the share, the sample-list hand-off, reply labels and drafts,
 catch-all ordering, and a fingerprint proving Campaign 3 and Campaign 4 renders (35 renders) and split plans are

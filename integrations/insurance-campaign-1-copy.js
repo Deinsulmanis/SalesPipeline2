@@ -1,16 +1,22 @@
 'use strict';
 
 /**
- * Insurance Campaign 1 copy (owner brief 2026-11-29): AN EMPTY SHELL.
- *
- * No copy has been written yet. Every variant slot below is `null`, so nothing
- * can be rendered, no variant can be assigned to a lead, and no lead can be
- * queued or sent (insurance-campaign.js insuranceSendBlock). The owner writes
- * the copy after seeing the leads; it goes into SLOTS in a reviewed change.
+ * Insurance Campaign 1 copy (owner brief 2026-11-29; final copy locked 2026-12-02).
  *
  * One slot per hook (the lead's final_hook):
  *   renewal_list_tx, renewal_list_or, renewal_list_trucking, renewal_list_ca,
  *   renewal_list_fl, hiring_growth
+ *
+ * Three slots hold the owner's final copy, version v1: renewal_list_tx,
+ * renewal_list_or and hiring_growth. Three are still EMPTY (`null`):
+ * renewal_list_trucking and renewal_list_ca wait on the FMCSA / CSLB data-source
+ * research, and renewal_list_fl has no leads. Nothing can be rendered from an
+ * empty slot, no variant can be assigned to it, and a lead waiting on it can
+ * never be queued or sent (insurance-campaign.js insuranceSendBlock).
+ *
+ * Holding copy does not send anything. A lead also needs its variant assigned,
+ * the owner's SEND_READY approval, and the campaign live; all three are still
+ * off (docs/insurance-campaign-1.md).
  *
  * A filled slot is
  *   { current: 'v1', versions: { v1: { subject, emails: { 1, 2, 3 } } } }
@@ -49,9 +55,81 @@ const VARIABLE_LIMITS = Object.freeze({ first_name: 30, agency: 80, city: 50, st
 const VARIABLE_NAMES = Object.freeze(Object.keys(VARIABLE_LIMITS));
 const UNSAFE = /[<>{}\[\]|\\`\u0000-\u001f\u007f]/;
 
-// ── THE SHELL ────────────────────────────────────────────────────────────────
-// Every slot is empty. Filling one is a reviewed source change.
-const SLOTS = Object.freeze(Object.fromEntries(INSURANCE_C1_HOOKS.map(hook => [hook, null])));
+// ── THE COPY ─────────────────────────────────────────────────────────────────
+// The owner's wording, exactly as given on 2026-12-02. Changing a word is a new
+// version beside v1 (a reviewed source change), never an edit of v1.
+
+// renewal_list_tx and renewal_list_or are one text; only the state named in
+// Email 1 differs.
+const renewalList = stateName => ({
+  current: 'v1',
+  versions: {
+    v1: {
+      subject: 'your take on something I built',
+      emails: {
+        1: [
+          `{{first_name}}, I just built a system that finds ${stateName} employers whose workers' comp policies are coming up for renewal, then books commercial agencies meetings with them ahead of the renewal date.`,
+          'I reached out given your role at {{agency}}. You\'d know better than most whether this would actually help an agency in {{city}}.',
+          'Would value your honest, blunt take. We only get paid for the meetings we book, so I\'m mostly trying to learn what agencies like yours would want from it.',
+          'Deins',
+        ].join('\n\n'),
+        2: [
+          '{{first_name}}, easier than describing it: I can send you a short sample of {{city}} employers with workers\' comp renewals coming up, so you can judge it yourself. Want me to send it?',
+          'Deins',
+        ].join('\n\n'),
+        3: [
+          '{{first_name}}, last note from me on this.',
+          'If renewals aren\'t something {{agency}} goes after, even a quick "not for us" would help me a lot as I build this out.',
+          'And if they are, the offer stands: I can send a short sample of {{city}} employers with renewals coming up, so you can judge it on real data.',
+          'Deins',
+        ].join('\n\n'),
+      },
+    },
+  },
+});
+
+const HIRING_GROWTH = {
+  current: 'v1',
+  versions: {
+    v1: {
+      subject: 'quick opinion?',
+      emails: {
+        1: [
+          '{{first_name}}, I just built a system that finds employers in {{state}} whose headcount and payroll are growing, the ones whose commercial coverage needs are changing, and books agencies meetings with them.',
+          'I reached out given your role at {{agency}}. Curious whether something like this would be useful to you or just noise.',
+          'Would value your blunt take. We only get paid for the meetings we book, so honest feedback from people who actually write these accounts is worth a lot to me right now.',
+          'Deins',
+        ].join('\n\n'),
+        2: [
+          '{{first_name}}, easier than describing it: I can send you a few employers in {{state}} that are hiring and growing right now, so you can judge it yourself. Want me to send them?',
+          'Deins',
+        ].join('\n\n'),
+        3: [
+          '{{first_name}}, last note from me on this.',
+          'If growing employers aren\'t a fit for how {{agency}} finds new accounts, even a quick "not for us" would help me as I build this out.',
+          'And if they are, happy to send over a few in {{state}} so you can see what I mean.',
+          'Deins',
+        ].join('\n\n'),
+      },
+    },
+  },
+};
+
+const deepFreeze = value => {
+  if (value && typeof value === 'object') { Object.values(value).forEach(deepFreeze); Object.freeze(value); }
+  return value;
+};
+
+const SLOTS = deepFreeze({
+  renewal_list_tx: renewalList('Texas'),
+  renewal_list_or: renewalList('Oregon'),
+  // Empty: waiting on the FMCSA (trucking) and CSLB (California) data-source research.
+  renewal_list_trucking: null,
+  renewal_list_ca: null,
+  // Empty: no lead carries this hook.
+  renewal_list_fl: null,
+  hiring_growth: HIRING_GROWTH,
+});
 
 let slotsForTests = null;
 const slots = () => slotsForTests || SLOTS;
