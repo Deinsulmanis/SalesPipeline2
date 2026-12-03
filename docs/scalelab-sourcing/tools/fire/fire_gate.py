@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import jevlib  # noqa: E402
 import v4config  # noqa: E402
-from fire_config import OWNERSHIP_RE, ACQ_RE, platform_hits  # noqa: E402
+from fire_config import ACQ_RE, ownership_phrases, platform_hits  # noqa: E402
 
 RUN = sys.argv[1]
 T = {"identity": 0.7, "identity_conflict": 0.5, "type": 0.7, "itm": 0.7, "commercial": 0.7, "us": 0.7, "reject": 0.8,
@@ -65,7 +65,7 @@ def evidence(c):
     full = "\n".join([(p.get("title") or "") + "\n" + p["text"] for p in pages])
     finals = sorted({re.sub(r"^www\.", "", re.sub(r"^https?://", "", (p.get("final_url") or "")).split("/")[0].lower()) for p in pages} - {""})
     plat = platform_hits(" ".join([c.get("company_name") or "", " ".join(c.get("job_names") or [])]), full, finals)
-    own = sorted({m.group(0)[:120] for m in OWNERSHIP_RE.finditer(full)})[:5]
+    own = ownership_phrases(full, c.get("company_name"))
     acq = []
     for m in ACQ_RE.finditer(full):
         ctx = full[max(0, m.start() - 160): m.end() + 160]
