@@ -35,6 +35,8 @@ def main():
     p = os.path.join(run, "maps_overlap_domains.json")
     if os.path.exists(p):
         maps = json.load(open(p))
+        if isinstance(maps, dict):
+            maps = maps.get("domains", [])
         chk = [d for d in maps if status(d) is not None]
         memb = [d for d in chk if status(d)]
         out["maps"] = {"domains": len(maps), "checked": len(chk), "in_pool": len(memb), "in_production": len(set(maps) & prod)}
