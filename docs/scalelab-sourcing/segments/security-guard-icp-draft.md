@@ -44,6 +44,15 @@ Andy Frain Services. **Franchises:** Signal 88. Any brand found on job boards as
 REJECT; otherwise HOLD. Firms that **acquire others** ("acquisitions" page, "we recently acquired") are HOLD until ownership
 is checked. LinkedIn parent-company data is not available free; job-board company names stand in for it.
 
+**Owner decisions for the sweep (2026-12-03):**
+- **Acquirers and parent phrases:** an acquisition / ownership news check decides them (`<run>/acquirer_review.json`).
+  No PE, platform or investor owner found = PASS with `acquirer_independent=true`; PE or platform owner found = REJECT
+  `PE_PLATFORM`; unclear = HOLD. Done so far: Per Mar, GuardTexas, MagnoSec independent; PalAmerican (Paladin Security
+  Group) and First Coast Security (ICTS Europe) platform-owned.
+- **Platform list extended** with the pilot's findings: Regiment Security Partners (Elite Investigations, Helix,
+  Allstate Security Services), Marsden / American Security & Investigations (Hudson Services, HUB Enterprises), Titan
+  Security Group (Quad-C; not Titan Protection & Consulting), SecurAmerica and Allegiance Security Group (Allied Universal).
+
 ## 3. Gate (adapted from qualify.py + icp_decide.py)
 
 Code: `docs/scalelab-sourcing/tools/security/sec_gate.py` (one Jev request per readable site, shared run budget
@@ -54,23 +63,27 @@ Code: `docs/scalelab-sourcing/tools/security/sec_gate.py` (one Jev request per r
   crowd management; executive protection; security training school; staffing agency; not security; insufficient.
 - `provides_guard_patrol`: provides security officers or mobile patrol to client sites.
 - `commercial_focus` (choice): commercial core / residential-led / residential only / insufficient.
-- `event_only`, `franchise`, `us_presence`, `platform_owned`, `recent_acquisition`, `acquires_others`, `multi_location`.
+- `event_only`, `franchise`, `platform_owned`, `recent_acquisition`, `acquires_others`, `multi_location`.
 - Service lines: `svc_armed`, `svc_unarmed`, `svc_mobile_patrol`, `svc_alarm_monitoring`.
 - Verticals (for copy and the meeting definition): `v_industrial_logistics`, `v_construction`, `v_property_hoa`,
   `v_retail_healthcare_office` (incl. cannabis).
 
 PASS = identity >= 0.7, contract guard / patrol business (p >= 0.7) or `provides_guard_patrol` >= 0.7 with a security
-business type, commercial core (p >= 0.7), US >= 0.7, `platform_owned` < 0.5, `franchise` < 0.5, `acquires_others` < 0.5,
+business type, commercial core (p >= 0.7), `platform_owned` < 0.5, `franchise` < 0.5, `acquires_others` < 0.5,
 no code platform / franchise hit, no manual-review tightening. Everything else is HOLD with reasons, or a REJECT code.
+The US-presence question was dropped for the sweep: pool firms come from the GetLeads US-HQ filter, and the question
+wrongly held 4 US firms in the pilot.
 
 ## 4. Buyer (one per company, no randomization)
 
-Order (`tools/security/sec_pick.py`, which imports `buyer_pick.tier`):
+Sweep tiers (owner decision 2026-12-03; `tools/security/sec_sweep_build.py`, `buyer_tier` column):
 
-1. Owner / co-owner / founder / president / CEO.
-2. VP or Director of Sales / Business Development; CRO; head of sales.
-3. Regional or branch manager, **only for multi-location firms** (flagged in the output).
-4. Operations manager, **only at firms under ~50 staff** (GetLeads band "11 to 50"; flagged).
+- `tier_1`: owner / co-owner / CEO / president / founder / general manager of the whole firm.
+- `tier_2`: regional VP / regional, branch, area or district manager, **only at a multi-branch firm**.
+- `tier_3`: operations manager / director of operations, **only when the firm has no tier_1 or tier_2 with a VALID email**.
+
+One buyer per firm, highest tier available, GetLeads VALID only. (The pilot order also had a sales-leader tier and limited
+ops managers to firms under ~50 staff; both were replaced by the tiers above.)
 
 Never: account managers who supervise posts, site supervisors, officers, HR / recruiting, scheduling, finance, IT,
 training staff.

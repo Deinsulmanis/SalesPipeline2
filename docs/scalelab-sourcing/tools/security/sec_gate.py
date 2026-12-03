@@ -20,10 +20,13 @@ sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import jevlib  # noqa: E402
 import v4config  # noqa: E402
-from sec_config import ACQ_RE, acquirer_mentions, franchise_hits, ownership_phrases, platform_hits  # noqa: E402
+from sec_config import ACQ_RE, KNOWN_ACQUIRERS, acquirer_mentions, franchise_hits, ownership_phrases, platform_hits  # noqa: E402
 
 RUN = sys.argv[1]
-T = {"identity": 0.7, "identity_conflict": 0.5, "type": 0.7, "guard": 0.7, "commercial": 0.7, "us": 0.7, "reject": 0.8,
+# <run>/acquirer_review.json: {domain: {"owner": "independent" | "pe_or_platform" | "unclear", "note": ..., "source": url}}
+_AR = os.path.join(RUN, "acquirer_review.json")
+ACQ_REVIEW = json.load(open(_AR)) if os.path.exists(_AR) else {}
+T = {"identity": 0.7, "identity_conflict": 0.5, "type": 0.7, "guard": 0.7, "commercial": 0.7, "reject": 0.8,
      "hold": 0.5, "svc": 0.6}
 KW = re.compile(r"(?i)\b(secur\w*|guard\w*|officers?|patrol\w*|armed|unarmed|uniformed|post orders|site|construction|warehouse\w*|"
                 r"industrial|logistics|distribution|retail|healthcare|hospital\w*|office\w*|property|properties|hoa|apartment\w*|"
@@ -66,7 +69,7 @@ def evidence(c):
     full = "\n".join([(p.get("title") or "") + "\n" + p["text"] for p in pages])
     finals = sorted({re.sub(r"^www\.", "", re.sub(r"^https?://", "", (p.get("final_url") or "")).split("/")[0].lower()) for p in pages} - {""})
     names = " ".join([c.get("company_name") or "", " ".join(c.get("job_names") or [])])
-    plat = platform_hits(names, full, finals)
+    plat = platform_hits(names, full, finals + [c["domain"]])
     fr = franchise_hits(names, full, finals)
     own = ownership_phrases(full, c.get("company_name"))
     acq = []
@@ -107,7 +110,6 @@ QUESTIONS = {
     "v_construction": {"type": "noul", "instructions": "Does the company mention serving construction sites?"},
     "v_property_hoa": {"type": "noul", "instructions": "Does the company mention serving property managers, HOAs, apartment or multifamily communities, or commercial real estate?"},
     "v_retail_healthcare_office": {"type": "noul", "instructions": "Does the company mention serving retail, healthcare / hospitals, corporate offices or cannabis businesses?"},
-    "us_presence": {"type": "noul", "instructions": "Do the excerpts show the company is based in or serves clients in the United States (a US city, state, address or US state license)?"},
     "platform_owned": {"type": "noul", "instructions": "Is this company a national security platform, a private-equity-backed roll-up, or a brand or local office that belongs to one (e.g. 'a ___ company', 'part of the ___ family', 'now part of ___', 'formerly ___'), rather than an independent owner-operated or family-owned company?"},
     "recent_acquisition": {"type": "noul", "instructions": "Do the excerpts say the company was recently acquired by, joined, merged with or 'partnered with' a larger group or investor?"},
     "acquires_others": {"type": "noul", "instructions": "Do the excerpts say the company acquires other security companies (e.g. 'we recently acquired ___', an acquisitions page, 'looking to sell your security company?')?"},
@@ -142,7 +144,7 @@ def decide(c, ev, res):
     j = {"identity": round(p(a, "identity_match"), 3), "type": a["business_type"]["choice"], "type_p": round(max(a["business_type"]["probabilities"].values()), 3),
          "guard": round(p(a, "provides_guard_patrol"), 3), "commercial": a["commercial_focus"]["choice"],
          "commercial_p": round(max(a["commercial_focus"]["probabilities"].values()), 3), "event_only": round(p(a, "event_only"), 3),
-         "franchise": round(p(a, "franchise"), 3), "us": round(p(a, "us_presence"), 3), "platform": round(p(a, "platform_owned"), 3),
+         "franchise": round(p(a, "franchise"), 3), "platform": round(p(a, "platform_owned"), 3),
          "recent_acq": round(p(a, "recent_acquisition"), 3), "acquirer": round(p(a, "acquires_others"), 3), "multi_location": round(p(a, "multi_location"), 3)}
     for k in ("armed", "unarmed", "mobile_patrol", "alarm_monitoring"):
         j["svc_" + k] = round(p(a, "svc_" + k), 3)
@@ -174,8 +176,6 @@ def decide(c, ev, res):
         why.append(f"guard / patrol not shown ({j['type']}, p={j['type_p']}, guard={j['guard']})")
     if not (j["commercial"] == "commercial_core" and j["commercial_p"] >= T["commercial"]):
         why.append(f"commercial not core ({j['commercial']}, p={j['commercial_p']})")
-    if j["us"] < T["us"]:
-        why.append(f"US presence not shown (p={j['us']})")
     if j["event_only"] >= T["hold"]:
         why.append(f"possibly event-only (p={j['event_only']})")
     if j["franchise"] >= T["hold"] or ev["franchise_hits"]:
@@ -189,10 +189,22 @@ def decide(c, ev, res):
     yr = recent_year(ev)
     if j["recent_acq"] >= T["hold"] and (yr is None or yr >= v4config.RUN_DAY.year - 1):
         why.append(f"recent acquisition / investor mention (p={j['recent_acq']}, year={yr})")
+    if c["domain"] in KNOWN_ACQUIRERS and not any(w.startswith("acquires other") for w in why):
+        why.append("known acquirer from the pilot: ownership to check")
     if why:
-        own_keys = ("possible platform", "ownership phrase", "recent acquisition", "acquires other", "possible franchise")
-        code = "POSSIBLE_PLATFORM" if all(w.startswith(own_keys) for w in why) else "UNVERIFIED"
-        return "HOLD", code, "; ".join(why), j
+        own_keys = ("possible platform", "ownership phrase", "recent acquisition", "acquires other", "known acquirer")
+        if all(w.startswith(own_keys) for w in why):
+            # Owner decision 2026-12-03: acquisition / ownership news check decides these.
+            rv = ACQ_REVIEW.get(c["domain"])
+            if rv and rv.get("owner") == "pe_or_platform":
+                return "REJECT", "PE_PLATFORM", f"news check: {rv.get('note', 'PE / platform owner')}", j
+            if rv and rv.get("owner") == "independent":
+                j["acquirer_independent"] = True
+                return "PASS", "VERIFIED_CONTRACT_SECURITY", f"independent after news check ({rv.get('note', 'no PE / platform owner found')}); was: {'; '.join(why)}", j
+            return "HOLD", "POSSIBLE_PLATFORM", "; ".join(why) + " [news check pending]", j
+        if all(w.startswith(own_keys + ("possible franchise",)) for w in why):
+            return "HOLD", "POSSIBLE_FRANCHISE" if all(w.startswith("possible franchise") for w in why) else "POSSIBLE_PLATFORM", "; ".join(why), j
+        return "HOLD", "UNVERIFIED", "; ".join(why), j
     svc = [k[4:] for k in j if k.startswith("svc_") and j[k] >= T["svc"]]
     vert = [k[2:] for k in j if k.startswith("v_") and j[k] >= T["svc"]]
     big = " [FLAG: GetLeads band 501-1,000]" if c.get("band_501_1000") else ""
@@ -272,7 +284,7 @@ def main():
                     "platform_hits": ev["platform_hits"], "ownership_phrases": ev["ownership_phrases"],
                     "acquisition_mentions": ev["acquisition_mentions"], "acquirer_mentions": ev["acquirer_mentions"],
                     "franchise_hits": ev["franchise_hits"], "final_hosts": ev["final_hosts"],
-                    "multi_location": (j.get("multi_location") or 0) >= 0.6, "employee_band": c.get("employee_band"),
+                    "multi_location": (j.get("multi_location") or 0) >= 0.6, "acquirer_independent": bool(j.get("acquirer_independent")), "employee_band": c.get("employee_band"),
                     "band_11_50": c.get("band_11_50"), "band_501_1000": c.get("band_501_1000"), "pool_query": c.get("pool_query"),
                     "source": c.get("source")})
     name = "icp_decisions_partial.json" if only is not None else "icp_decisions.json"

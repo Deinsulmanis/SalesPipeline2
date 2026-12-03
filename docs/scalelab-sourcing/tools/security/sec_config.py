@@ -33,17 +33,33 @@ PLATFORMS = {
     "GardaWorld": r"garda ?world|\bgarda\b",
     "Prosegur": r"\bprosegur\b|command security corp",
     "Inter-Con": r"inter-?con security",
-    "Covenant": r"covenant security|covenant services group",
+    "Covenant": r"covenant security|covenant services (group|worldwide)",
     "Metropolitan Security Services / Walden": r"metropolitan security services|walden security",
     "Brosnan": r"\bbrosnan\b",
     "Admiral Security": r"admiral security",
     "Andy Frain": r"andy frain",
+    # added after the 2026-12-03 pilot (news checks)
+    "Regiment Security Partners": r"regiment security|elite investigations|helix security|allstate security services",
+    "Marsden / American Security & Investigations": r"\bmarsden\b|american security (and|&) investigations|hudson ?services|\bhub enterprises",
+    "Titan Security Group (Quad-C)": r"titan security group",
+    "SecurAmerica (Allied Universal)": r"securamerica",
+    "Allegiance Security Group (Allied Universal)": r"allegiance security group",
 }
+# Domains confirmed as platform-owned in the pilot (matched on the firm's own domain or redirect host)
+PLATFORM_DOMAINS = {
+    "waldensecurity.com": "Metropolitan Security Services / Walden",
+    "eliteinvestigation.com": "Regiment Security Partners",
+    "hudsonservices.com": "Marsden / American Security & Investigations",
+}
+# Independent acquirers held in the pilot; the owner decision (2026-12-03) is a news check, then PASS with
+# acquirer_independent=true when no PE / platform owner is found, or REJECT PE_PLATFORM when one is.
+KNOWN_ACQUIRERS = {"permarsecurity.com", "palamerican.com", "guardtexas.com", "magnosec.com"}
 FRANCHISES = {
     "Signal 88": r"signal ?88",
 }
 _PLAT = {k: re.compile(v, re.I) for k, v in PLATFORMS.items()}
 _FR = {k: re.compile(v, re.I) for k, v in FRANCHISES.items()}
+_PLAT_HOST = {k: re.compile(v.replace(" ", "[ -]?"), re.I) for k, v in PLATFORMS.items()}
 FRANCHISE_TXT = re.compile(r"(?i)independently owned and operated franchise|franchise opportunit|own a franchise|franchisee|franchisor|"
                            r"become a franchise|franchise owner")
 ACQUIRER_TXT = re.compile(r"(?i)\b(we (have )?(recently )?acquired|has acquired|completed the acquisition of|announces? (the )?acquisition of|"
@@ -68,7 +84,15 @@ def _hits(table, name_text, site_text, hosts):
 
 
 def platform_hits(name_text, site_text, hosts):
-    return _hits(_PLAT, name_text, site_text, hosts)
+    h = set(_hits(_PLAT, name_text, site_text, hosts))
+    for host in hosts or []:
+        host = (host or "").lower().removeprefix("www.")
+        if host in PLATFORM_DOMAINS:
+            h.add(PLATFORM_DOMAINS[host])
+        for k, rx in _PLAT_HOST.items():  # hosts have no spaces: "covenantsecurity.com"
+            if rx.search(host):
+                h.add(k)
+    return sorted(h)
 
 
 def franchise_hits(name_text, site_text, hosts):
