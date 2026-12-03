@@ -215,6 +215,9 @@ test('crash/retry: the existing reservation store sends a recovery action at mos
 
 const REPLY_SCREEN_DRAFT_CALL = "const response = await gmail.users.drafts.create({ userId: 'me', requestBody: { message: { raw, threadId: row.thread_id } } });";
 const SAMPLE_LIST_DRAFT_CALL = "const response = await runWithGmailFeature('other', () => gmailForSender(sender).users.drafts.create({";
+// Narrowed 2026-12-03: the Insurance Campaign 1 sample list draft (PDF attached, owner review, never sent),
+// shared by its reply trigger and its dashboard button.
+const INSURANCE_SAMPLE_DRAFT_CALL = "const response = await gmail.users.drafts.create({ userId: 'me', requestBody: { message } });";
 test('production code has no Gmail call that can trash, delete or relabel mail', () => {
   const root = path.join(__dirname, '..');
   const files = ['outreach-agent.js', 'server.js',
@@ -230,14 +233,19 @@ test('production code has no Gmail call that can trash, delete or relabel mail',
       // employer list draft for owner review (createSampleListGmailDraft).
       // drafts.create is also sanctioned at the reply screen's "Save to Gmail
       // drafts" (owner button, integrations/scalelab-reply-send.js).
+      // And at the Insurance Campaign 1 sample list draft
+      // (integrations/insurance-sample-draft.js, one line).
       if (mutation.test(line) && !/users\.messages\.send\s*\(/.test(line)
           && !(file === 'outreach-agent.js' && line.trim() === SAMPLE_LIST_DRAFT_CALL)
-          && !(file === 'integrations/scalelab-reply-send.js' && line.trim() === REPLY_SCREEN_DRAFT_CALL)) offenders.push(`${file}: ${line.trim()}`);
+          && !(file === 'integrations/scalelab-reply-send.js' && line.trim() === REPLY_SCREEN_DRAFT_CALL)
+          && !(file === 'integrations/insurance-sample-draft.js' && line.trim() === INSURANCE_SAMPLE_DRAFT_CALL)) offenders.push(`${file}: ${line.trim()}`);
     }
   }
   assert.deepEqual(offenders, []);
   const agent = fs.readFileSync(path.join(root, 'outreach-agent.js'), 'utf8');
   assert.equal(agent.split('\n').filter(line => line.trim() === SAMPLE_LIST_DRAFT_CALL).length, 1);
+  const insuranceDraft = fs.readFileSync(path.join(root, 'integrations/insurance-sample-draft.js'), 'utf8');
+  assert.equal(insuranceDraft.split('\n').filter(line => line.trim() === INSURANCE_SAMPLE_DRAFT_CALL).length, 1);
   assert.match(agent, /async function createSampleListGmailDraft\([^)]*\) \{[\s\S]{0,600}users\.drafts\.create\(/);
 });
 

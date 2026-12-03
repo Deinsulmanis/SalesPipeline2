@@ -176,8 +176,13 @@ const { sampleListConfig, makeRecheck, draftSampleListForAction, autoSendReadyDr
   recordSentAndOutcomes } = require('./integrations/scalelab-sample-list-flow');
 const { createSampleListStore } = require('./integrations/scalelab-sample-list-store');
 const { createGetLeadsJobsClient } = require('./integrations/getleads-jobs');
-const { fastReplyConfig } = require('./integrations/scalelab-fast-reply');
-const { queueRoutedReplies, dispatchDueAlerts } = require('./integrations/scalelab-reply-alerts');
+const { fastReplyConfig, inActiveHours } = require('./integrations/scalelab-fast-reply');
+const { queueRoutedReplies, dispatchDueAlerts, setSampleAlert } = require('./integrations/scalelab-reply-alerts');
+const { insuranceSampleConfig, buildInsuranceSample } = require('./integrations/insurance-sample-list');
+const { createSocrataClient } = require('./integrations/insurance-sample-sources');
+const { draftInsuranceSampleForAction } = require('./integrations/insurance-sample-list-flow');
+const { createInsuranceSampleStore } = require('./integrations/insurance-sample-store');
+const { createSampleDraft } = require('./integrations/insurance-sample-draft');
 const { createReplyQueueStore } = require('./integrations/scalelab-reply-queue-store');
 const { createReplyDrafter, claudeEngine } = require('./integrations/scalelab-reply-drafter');
 const { sendOwnerSms } = require('./integrations/telnyx-sms');
@@ -3365,8 +3370,10 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
         }
       }
       // Sample employer list: a Gmail DRAFT for the owner after the routing
-      // step committed the hold and the human task. Off unless enabled.
-      if (scaleLab.mode === 'apply' && sampleListConfig().enabled) {
+      // step committed the hold and the human task. Off unless enabled
+      // (staffing: SCALELAB_SAMPLE_LIST_ENABLED; Insurance Campaign 1's PDF
+      // sample: INSURANCE_SAMPLE_LIST_ENABLED).
+      if (scaleLab.mode === 'apply' && (sampleListConfig().enabled || insuranceSampleConfig().enabled)) {
         try {
           await withAuth(() => runSampleListPass({ records, activities: activitiesForCycle, leads }));
         } catch (error) {
@@ -3532,22 +3539,38 @@ async function runFastReplyPass({ records, activities, leads, now = new Date() }
 // by default) hands a ready draft to deliverHardenedWarmReply, which applies
 // the final fresh gate, reservation and thread checks like every warm reply.
 async function runSampleListPass({ records, activities, leads, now = new Date() }) {
+  const staffingOn = sampleListConfig().enabled;
+  const insuranceOn = insuranceSampleConfig().enabled;
   const store = createSampleListStore();
-  const recheck = makeRecheck(createGetLeadsJobsClient(), now);
+  const jobsClient = createGetLeadsJobsClient();
+  const recheck = makeRecheck(jobsClient, now);
   const publishTask = async event => {
     if (activities.some(row => row.eventId === event.eventId)) return;
     await recordColdCallActivityStrict(event);
     activities.push(event);
   };
+  let insuranceAlertQueued = false;
   for (const record of records.values()) {
     if (record.mode !== 'apply' || record.step !== 'complete' || record.verdict?.intent !== SAMPLE_LIST_INTENT) continue;
     const inbound = activities.find(row => row.eventId === record.source_event_id && row.sourceLeadId === record.lead_id);
     const meta = activityMetadata(inbound);
     const sender = GMAIL_SENDERS.find(item => item.id === record.mailbox_id);
     const observed = leads.find(item => item.id === record.lead_id);
+    // Each campaign's sample only runs under its own flag; with the insurance
+    // flag off an insurance request stays the manual hand-off (staffing flag on).
+    const insuranceLead = isInsuranceMarked(observed || {});
+    if (insuranceLead ? !(insuranceOn || staffingOn) : !staffingOn) continue;
     try {
       const canonical = await readCanonicalOutreachRecipient(observed?.email);
       const lead = canonical?.ok && canonical.lead?.id === record.lead_id ? canonical.lead : null;
+      const insuranceSample = insuranceOn ? args => draftInsuranceSampleForAction({ ...args, deps: {
+        events: store, samples: createInsuranceSampleStore(), publishTask,
+        build: (sampleLead, at) => buildInsuranceSample({ lead: sampleLead, now: at,
+          deps: { socrata: insuranceSocrata, jobs: jobsClient, log: message => console.warn('[insurance-sample]', message) } }),
+        appendFooter: text => appendStaffingComplianceFooter(text, staffingSenderIdentity(), { includeWebsite: false }),
+        createDraft: draft => createInsuranceSampleGmailDraft({ sender, ...draft }),
+        alertOwner: async alert => { if (await insuranceSampleAlert({ ...alert, action: { ...alert.action, threadId: meta.gmailThreadId }, now })) insuranceAlertQueued = true; },
+        log: message => console.warn('[insurance-sample]', message) } }) : undefined;
       const result = await draftSampleListForAction({ now, suppressedEmails: SUPPRESSED_EMAILS, lead,
         action: { id: record.action_id, leadId: record.lead_id, messageId: record.message_id, mailboxId: record.mailbox_id,
           step: record.step, verdict: record.verdict, receivedAt: record.received_at },
@@ -3557,13 +3580,21 @@ async function runSampleListPass({ records, activities, leads, now = new Date() 
           notify: message => notifyOwner(message),
           appendFooter: text => appendStaffingComplianceFooter(text, staffingSenderIdentity()),
           meetingTimes: replyMeetingTimes(), bookingLink: bookingUrlForFamily(CAMPAIGN_FAMILY.STAFFING),
-          createDraft: draft => createSampleListGmailDraft({ sender, ...draft }) } });
+          createDraft: draft => createSampleListGmailDraft({ sender, ...draft }), insuranceSample } });
       if (result.status !== 'skipped' && result.status !== 'existing') {
-        console.log(`[sample-list] lead ${record.lead_id}: ${result.status}${result.reason ? ` (${result.reason})` : ''}`);
+        const timing = result.sampleId ? ` sample ${result.sampleId} in ${Date.now() - now.getTime()} ms` : '';
+        console.log(`[sample-list] lead ${record.lead_id}: ${result.status}${result.reason ? ` (${result.reason})` : ''}${timing}`);
       }
     } catch (error) {
       console.warn('[sample-list] draft pending', record.action_id, error.message);
     }
+  }
+  // The insurance sample alert goes out in this pass (quiet hours hold it to 06:00 Pacific).
+  if (insuranceAlertQueued && fastReplyConfig().enabled) {
+    try {
+      await dispatchDueAlerts({ store: createReplyQueueStore(), sendSms: text => sendOwnerSms(text),
+        notify: message => notifyOwner(message), now: new Date(), log: line => console.warn('[insurance-sample]', line) });
+    } catch (error) { console.warn('[insurance-sample] alert dispatch failed:', error.message); }
   }
   const events = await store.listEvents({ since: new Date(now.getTime() - 60 * 86400000).toISOString() });
   await recordSentAndOutcomes({ events, activities, store, now });
@@ -3580,6 +3611,40 @@ async function createSampleListGmailDraft({ sender, lead, inbound, subject, body
   const response = await runWithGmailFeature('other', () => gmailForSender(sender).users.drafts.create({
     userId: 'me', requestBody: { message: { raw, threadId: inbound.threadId } } }));
   return { id: response.data?.id || null };
+}
+
+// Public state data clients keep the datasets' freshness dates for six hours.
+const insuranceSocrata = createSocrataClient();
+
+/**
+ * The owner alert for an insurance sample: through the reply-alert queue when
+ * it is on (quiet hours, one SMS per reply). If the ordinary alert already went
+ * out, or the queue is unavailable, the push goes now and the SMS only between
+ * 06:00 and 21:00 Pacific. Returns true when the queue will send it.
+ */
+async function insuranceSampleAlert({ action, lead, text, status, now }) {
+  let result;
+  try {
+    result = await setSampleAlert({ store: createReplyQueueStore(), action, lead, text, status, now });
+  } catch (error) {
+    console.warn('[insurance-sample] alert queue unavailable:', error.message);
+    result = { status: 'error' };
+  }
+  if (result.status === 'queued') return true;
+  await notifyOwner({ title: 'Sample list', message: text }).catch(() => null);
+  if (result.status !== 'disabled' && fastReplyConfig().smsEnabled && inActiveHours(now)) {
+    const sms = await sendOwnerSms(text);
+    if (!sms.sent) console.warn('[insurance-sample] owner SMS failed:', sms.reason);
+  }
+  return false;
+}
+
+/** Gmail DRAFT (never sent) with the sample PDF attached, in the reply's thread. */
+async function createInsuranceSampleGmailDraft({ sender, lead, inbound, subject, body, attachments }) {
+  if (!sender) throw new Error('insurance sample sender inbox unavailable');
+  const draft = await runWithGmailFeature('other', () => createSampleDraft(gmailForSender(sender), { fromEmail: sender.email,
+    fromName: fromNameForSender(sender), to: String(lead.email || '').trim(), subject, body, attachments, inbound }));
+  return { id: draft.id, inbox: sender.email };
 }
 
 async function deliverSampleListDraft(row, { activities, leads }) {

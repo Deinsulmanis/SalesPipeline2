@@ -121,6 +121,9 @@ async function draftSampleListForAction({ action, inbound, lead, suppressedEmail
   // The routing step already put the lead on hold and created the human
   // follow-up task; this records the hand-off once and tells the owner.
   if (isInsuranceMarked(lead)) {
+    // INSURANCE_SAMPLE_LIST_ENABLED: the insurance flow builds its own PDF
+    // sample and drafts it (insurance-sample-list-flow.js). Off: hand-off.
+    if (typeof deps.insuranceSample === 'function') return deps.insuranceSample({ action, inbound, lead, suppressedEmails, now });
     if (await store.getEvent(ids.review)) return { status: 'existing', reason: 'already_in_review' };
     await store.logEvent({ kind: 'review', eventId: ids.review, actionId: action.id, leadId: action.leadId,
       messageId: action.messageId, mailboxId: action.mailboxId,
@@ -195,7 +198,9 @@ async function autoSendReadyDrafts({ events, env = process.env, now = new Date()
   if (env.SCALELAB_SAMPLE_LIST_AUTOSEND !== 'true') return [];
   const done = new Set(events.filter(row => ['sent', 'autosend_refused'].includes(row.kind)).map(row => row.action_id));
   const results = [];
-  for (const row of events.filter(item => item.kind === 'drafted' && item.detail?.status === 'ready' && !done.has(item.action_id))) {
+  // Insurance Campaign 1 sample drafts are never auto-sent: the owner sends them from Gmail.
+  for (const row of events.filter(item => item.kind === 'drafted' && item.detail?.status === 'ready' && !done.has(item.action_id)
+    && item.detail?.campaign !== 'insurance_campaign_1' && item.detail?.autoSendAllowed !== false)) {
     const decision = autoSendDecision({ env, now, draftedAt: row.detail.draftedAt,
       verdict: { intent: row.detail.verdict?.intent, confidence: row.detail.verdict?.confidence },
       list: { status: 'ready', usedStoredFallback: row.detail.usedStoredFallback, state: row.state, scope: row.scope },
@@ -393,6 +398,6 @@ async function restockSampleEmployers({ store, recheck, discover = null, demand 
   return summary;
 }
 
-module.exports = { TASK_EVENT, CLAIM_STALE_MS, AUTOSEND_DELAY_MS, INSURANCE_MANUAL_REASON, sampleListConfig, eventIds, greetingFor,
+module.exports = { TASK_EVENT, CLAIM_STALE_MS, REQUEST_MAX_AGE_MS, AUTOSEND_DELAY_MS, INSURANCE_MANUAL_REASON, sampleListConfig, eventIds, greetingFor,
   draftBlockReason, reSubject, makeRecheck, agencyDomain, withAgencyStates, draftSampleListForAction, autoSendReadyDrafts, recordSentAndOutcomes,
   restockSampleEmployers, restockTarget };

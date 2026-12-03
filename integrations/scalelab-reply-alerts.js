@@ -8,6 +8,14 @@ const { ALERT_INTENTS, NEEDS_YOU_INTENT, needsYouAlert, fastReplyConfig, nextAle
   isRecent } = require('./scalelab-fast-reply');
 const { isInsuranceMarked } = require('./insurance-campaign');
 
+// Insurance Campaign 1 sample request (INSURANCE_SAMPLE_LIST_ENABLED): the
+// reply alert waits for the sample flow, which replaces its text with
+// "Sample list ready for ..." or "... couldn't build the list, ...". If the
+// flow never reports, the ordinary alert goes out after this hold.
+const SAMPLE_ALERT_HOLD_MS = 10 * 60 * 1000;
+const holdsForInsuranceSample = (intent, lead, env) => intent === 'sample_list_request' && Boolean(lead)
+  && isInsuranceMarked(lead) && env.INSURANCE_SAMPLE_LIST_ENABLED === 'true';
+
 function namesFor(lead = {}) {
   let notes = {};
   try { notes = String(lead.campaign_notes || '').trim().startsWith('{') ? JSON.parse(lead.campaign_notes) : {}; } catch (_) { notes = {}; }
@@ -41,12 +49,16 @@ async function queueRoutedReplies({ records, leads, threads, store, drafter = nu
     if (thread.answered) continue;
     try {
       const { firstName, company } = namesFor(byLead.get(record.lead_id));
+      const sampleHold = holdsForInsuranceSample(intent, byLead.get(record.lead_id), env);
+      const sendAfter = sampleHold ? new Date(Math.max(nextAlertTime(now).getTime(), now.getTime() + SAMPLE_ALERT_HOLD_MS))
+        : nextAlertTime(now);
       let row = await store.enqueue({ action_id: record.action_id, lead_id: record.lead_id, message_id: record.message_id,
         thread_id: thread.threadId, mailbox_id: record.mailbox_id, intent, received_at: record.received_at,
         first_name: firstName, company, state: thread.state || null,
         alert_status: config.smsEnabled || env.OWNER_PUSH_URL ? 'pending' : 'disabled',
-        alert_send_after: nextAlertTime(now).toISOString() });
-      if (row && !row.draft_text && drafter && intent !== NEEDS_YOU_INTENT) {
+        alert_send_after: sendAfter.toISOString(), ...(sampleHold ? { alert_detail: { awaiting: 'insurance_sample' } } : {}) });
+      // The insurance sample's Gmail draft (with the PDF) is the reply: no placeholder draft.
+      if (row && !row.draft_text && drafter && intent !== NEEDS_YOU_INTENT && !sampleHold) {
         try {
           // An Insurance Campaign 1 reply gets a placeholder draft, never staffing wording.
           const offer = isInsuranceMarked(byLead.get(record.lead_id)) ? 'insurance' : undefined;
@@ -90,7 +102,10 @@ async function dispatchDueAlerts({ store, sendSms, notify, now = new Date(), env
     const claimed = await store.transition(row.action_id, { alert_status: row.alert_status, alert_attempts: row.alert_attempts },
       { alert_status: 'sending', alert_attempts: (row.alert_attempts || 0) + 1 }).catch(() => null);
     if (!claimed) continue;
-    const text = smsText({ firstName: row.first_name, company: row.company, intent: row.intent, link: replyLink(config.dashboardUrl, row.action_id) });
+    // An insurance sample alert carries its own text ("Sample list ready for ...").
+    const sample = row.alert_detail?.sample?.text ? { text: String(row.alert_detail.sample.text), status: row.alert_detail.sample.status } : null;
+    const text = sample ? sample.text
+      : smsText({ firstName: row.first_name, company: row.company, intent: row.intent, link: replyLink(config.dashboardUrl, row.action_id) });
     if (smsLeaksPersonal(text, {})) {
       await store.transition(row.action_id, { alert_status: 'sending' }, { alert_status: 'failed', alert_detail: { reason: 'sms_text_refused' } }).catch(() => null);
       continue;
@@ -100,11 +115,12 @@ async function dispatchDueAlerts({ store, sendSms, notify, now = new Date(), env
       sms = await sendSms(text);
       if (!sms.sent) { log(`sms failed for ${row.action_id}: ${sms.reason}; retrying once`); sms = await sendSms(text); }
     }
-    const push = env.OWNER_PUSH_URL ? await notify({ title: 'ScaleLab reply', message: text }).catch(() => ({ sent: false })) : { sent: false, reason: 'push_unconfigured' };
+    const push = env.OWNER_PUSH_URL ? await notify({ title: sample ? 'Sample list' : 'ScaleLab reply', message: text }).catch(() => ({ sent: false })) : { sent: false, reason: 'push_unconfigured' };
     const delivered = sms.sent || push.sent;
     const final = await store.transition(row.action_id, { alert_status: 'sending' }, {
       alert_status: delivered ? 'sent' : 'failed',
-      alert_detail: { sms: sms.sent ? 'sent' : sms.reason, smsId: sms.id || null, push: push.sent ? 'sent' : (push.reason || 'failed'), at: now.toISOString() },
+      alert_detail: { sms: sms.sent ? 'sent' : sms.reason, smsId: sms.id || null, push: push.sent ? 'sent' : (push.reason || 'failed'), at: now.toISOString(),
+        ...(sample ? { sample } : {}) },
     }).catch(() => null);
     if (!delivered) log(`owner alert failed for ${row.action_id}: sms ${sms.reason}, push ${push.reason || 'failed'}`);
     results.push(final || { action_id: row.action_id, alert_status: delivered ? 'sent' : 'failed' });
@@ -112,4 +128,34 @@ async function dispatchDueAlerts({ store, sendSms, notify, now = new Date(), env
   return results;
 }
 
-module.exports = { namesFor, queueRoutedReplies, dispatchDueAlerts };
+/**
+ * The insurance sample flow's owner alert, through the same queue, quiet hours
+ * and single-SMS claim as every reply alert. The routed reply's row (held by
+ * queueRoutedReplies) gets the sample text and becomes due now (06:00 Pacific
+ * in quiet hours); without a row one is added. Returns { status }:
+ * 'queued' (dispatch sends it), 'already_alerted' (the ordinary alert went out
+ * before the sample finished; the caller may send the sample text itself),
+ * or 'disabled'.
+ */
+async function setSampleAlert({ store, action, lead, text, status, now = new Date(), env = process.env }) {
+  const config = fastReplyConfig(env);
+  if (!config.enabled) return { status: 'disabled' };
+  const sample = { text: String(text), status, at: now.toISOString() };
+  const row = await store.get(action.id);
+  if (row) {
+    if (['sending', 'sent', 'failed'].includes(row.alert_status)) return { status: 'already_alerted', row };
+    if (row.alert_status === 'disabled') return { status: 'disabled', row };
+    const updated = await store.transition(action.id, { alert_status: row.alert_status, alert_attempts: row.alert_attempts },
+      { alert_detail: { ...(row.alert_detail || {}), awaiting: null, sample }, alert_send_after: nextAlertTime(now).toISOString() });
+    return updated ? { status: 'queued', row: updated } : { status: 'already_alerted', row };
+  }
+  const { firstName, company } = namesFor(lead);
+  const saved = await store.enqueue({ action_id: action.id, lead_id: action.leadId, message_id: action.messageId,
+    thread_id: action.threadId, mailbox_id: action.mailboxId, intent: 'sample_list_request',
+    received_at: action.receivedAt || now.toISOString(), first_name: firstName, company,
+    alert_status: config.smsEnabled || env.OWNER_PUSH_URL ? 'pending' : 'disabled',
+    alert_send_after: nextAlertTime(now).toISOString(), alert_detail: { sample } });
+  return { status: saved?.alert_status === 'disabled' ? 'disabled' : 'queued', row: saved };
+}
+
+module.exports = { SAMPLE_ALERT_HOLD_MS, namesFor, queueRoutedReplies, dispatchDueAlerts, setSampleAlert };

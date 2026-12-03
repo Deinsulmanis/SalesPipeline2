@@ -174,6 +174,12 @@ const { importInsuranceLeads } = require('./integrations/insurance-campaign-1-im
 const { assignInsuranceCopy } = require('./integrations/insurance-campaign-1-assign');
 const { INSURANCE_C1_HOOKS, currentCopyVersion } = require('./integrations/insurance-campaign-1-copy');
 const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integrations/insurance-campaign-1-share');
+const { registerInsuranceSampleRoutes } = require('./integrations/insurance-sample-route');
+const { buildInsuranceSample } = require('./integrations/insurance-sample-list');
+const { createSocrataClient } = require('./integrations/insurance-sample-sources');
+const { createInsuranceSampleStore } = require('./integrations/insurance-sample-store');
+const { createGetLeadsJobsClient } = require('./integrations/getleads-jobs');
+const { appendStaffingComplianceFooter, staffingSenderIdentity } = require('./integrations/staffing-compliance');
 const { convertCampaign3Leads } = require('./integrations/staffing-campaign-3-convert');
 const { staffingReviewStatus, isStaffingV2Marked, STAFFING_CAMPAIGN_V2,
   staffingV2CampaignNotesRefusal, STAFFING_V2_PROFILE_READ_ONLY } = require('./integrations/staffing-campaign');
@@ -3035,6 +3041,27 @@ app.get('/api/insurance/campaign-1/status', requireAuth, async (_req, res) => {
     console.error('[Insurance Campaign 1 Status]', e.message);
     res.status(500).json({ error: e.message });
   }
+});
+
+// "Generate sample" (dashboard, phone fallback to the reply trigger) and the
+// PDF download (integrations/insurance-sample-route.js). Builds the list and the
+// PDF, stores them, creates a Gmail DRAFT in the lead's reply thread and logs it
+// on the timeline. Never sends. One canonical lead row and the strict
+// suppression list are read per click; the thread comes from the shared snapshot.
+const insuranceSampleSocrata = createSocrataClient();
+registerInsuranceSampleRoutes(app, requireAuth, {
+  readLead: id => readCanonicalLead(id),
+  readSuppression: () => withAuth(() => readSuppressionStrict()),
+  readActivities: async () => (await withAuth(() => getOutreachDataset())).activities || [],
+  senders: () => configuredSenders(),
+  gmailFor: inboxId => gmailClientForInbox(inboxId),
+  samples: () => createInsuranceSampleStore(),
+  build: (lead, now) => buildInsuranceSample({ lead, now, deps: { socrata: insuranceSampleSocrata, jobs: createGetLeadsJobsClient(),
+    log: message => console.warn('[insurance-sample]', message) } }),
+  appendFooter: text => appendStaffingComplianceFooter(text, staffingSenderIdentity(), { includeWebsite: false }),
+  recordActivity: event => withAuth(() => appendColdCallActivities([event])),
+  afterWrite: () => invalidateOutreachCache('insurance_sample_generated'),
+  log: message => console.log('[insurance-sample]', message),
 });
 
 // Industrial Campaign 3 conversion (integrations/staffing-campaign-3-convert.js).

@@ -419,12 +419,18 @@ test('the sample-list code never sends by itself and the agent pass is feature-g
   const path = require('node:path');
   const root = path.join(__dirname, '..');
   for (const file of ['integrations/scalelab-sample-list.js', 'integrations/scalelab-sample-list-flow.js',
-    'integrations/scalelab-sample-list-store.js', 'integrations/getleads-jobs.js']) {
+    'integrations/scalelab-sample-list-store.js', 'integrations/getleads-jobs.js',
+    'integrations/insurance-sample-list.js', 'integrations/insurance-sample-list-flow.js', 'integrations/insurance-sample-sources.js',
+    'integrations/insurance-sample-pdf.js', 'integrations/insurance-sample-store.js', 'integrations/insurance-sample-route.js',
+    'integrations/insurance-sample-draft.js']) {
     const src = fs.readFileSync(path.join(root, file), 'utf8');
     assert.doesNotMatch(src, /messages\.send|drafts\.send|sendEmail\(|guardProviderSend/, file);
   }
   const agent = fs.readFileSync(path.join(root, 'outreach-agent.js'), 'utf8');
-  assert.match(agent, /if \(scaleLab\.mode === 'apply' && sampleListConfig\(\)\.enabled\) \{\s+try \{\s+await withAuth\(\(\) => runSampleListPass/);
+  // Gate (narrowed 2026-12-03): the staffing flag or the Insurance Campaign 1 sample flag, nothing else.
+  assert.match(agent, /if \(scaleLab\.mode === 'apply' && \(sampleListConfig\(\)\.enabled \|\| insuranceSampleConfig\(\)\.enabled\)\) \{\s+try \{\s+await withAuth\(\(\) => runSampleListPass/);
+  // Inside the pass each campaign only runs under its own flag.
+  assert.match(agent, /if \(insuranceLead \? !\(insuranceOn \|\| staffingOn\) : !staffingOn\) continue;/);
   // Auto-send reuses the hardened warm-reply delivery (final gate + reservation).
   assert.match(agent, /async function deliverSampleListDraft[\s\S]{0,1600}return deliverHardenedWarmReply\(/);
   assert.equal(flow.sampleListConfig({}).enabled, false);

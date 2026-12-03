@@ -1593,6 +1593,23 @@
 
   .btn-promote:hover { border-color: var(--green); color: var(--green); background: var(--green-bg); }
 
+  /* Insurance Campaign 1 sample list (lead drawer). Thumb-sized on a phone. */
+  .ce-sample-btn {
+    font-family: inherit; font-size: 13px; font-weight: 600; padding: 9px 14px; min-height: 40px;
+    border-radius: var(--radius-sm); border: 1px solid var(--green); background: var(--green-bg); color: var(--green); cursor: pointer;
+  }
+  .ce-sample-btn:disabled { opacity: 0.55; cursor: progress; }
+  .ce-sample-note { font-size: 12px; color: var(--text-muted); margin-top: 8px; line-height: 1.45; }
+  .ce-sample-note[data-tone="ok"] { color: var(--green); }
+  .ce-sample-note[data-tone="warn"] { color: var(--warn); }
+  .ce-sample-list { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  .ce-sample-item { font-size: 12px; color: var(--text-secondary); line-height: 1.4; }
+  .ce-sample-item a { font-weight: 600; }
+  @media (max-width: 768px) {
+    .ce-sample-btn { width: 100%; min-height: 48px; font-size: 15px; }
+    .ce-sample-item a { display: inline-block; padding: 6px 0; }
+  }
+
   .btn-ce-del {
     width: 24px; height: 24px;
     border-radius: var(--radius-sm);
@@ -4616,6 +4633,7 @@ async function transitionToCallBooked(leadId, { openOnRefusal = false } = {}) {
 
 const ACTIVITY_LABELS = {
   lead_created: 'Lead created',
+  insurance_sample_list_generated: 'Sample list generated',
   lead_queued: 'Lead queued for outreach',
   initial_email_sent: 'Initial email sent',
   email_opened: 'Email opened',
@@ -7058,6 +7076,101 @@ function updateCampaignFilterChip() {
 }
 
 // ── CE DETAIL PANEL ──────────────────────────────────────────────────────────
+
+// Insurance Campaign 1 sample list: "Generate sample" builds the one-page PDF
+// and a Gmail DRAFT in the lead's reply thread (nothing is sent; the owner
+// reviews and sends from Gmail). Recent samples link to their stored PDF.
+const ceSampleState = new Map();
+function isInsuranceCampaign1Lead(lead) {
+  const campaign = String((lead && lead.campaign) || '').trim();
+  return Boolean(lead && (lead.insuranceCopyState || campaign === 'Insurance Campaign 1' || campaign === 'insurance_campaign_1'));
+}
+// The section sits beside the lead drawer, not inside its code: the drawer
+// (openCeDetail, loadCeActivity and its markup) stays byte-identical to
+// production (test/client-conversation-drawer.test.js). It is inserted after
+// "Next Action" and refreshed whenever the drawer opens or shows another lead.
+function ensureCeSampleSection() {
+  let wrap = document.getElementById('ce-d-sample-wrap');
+  if (wrap) return wrap;
+  const anchor = document.getElementById('ce-d-pipeline');
+  const section = anchor && anchor.parentElement;
+  if (!section || !section.parentElement) return null;
+  wrap = document.createElement('div');
+  wrap.id = 'ce-d-sample-wrap';
+  wrap.hidden = true;
+  wrap.innerHTML = '<div class="detail-section-title">Sample list</div><div id="ce-d-sample"></div>';
+  section.parentElement.insertBefore(wrap, section);
+  return wrap;
+}
+function refreshCeSample() {
+  const overlay = document.getElementById('ce-detail-overlay');
+  if (!overlay || !overlay.classList.contains('open') || !ceDetailId) return;
+  const lead = ceLeads.find(row => row.id === ceDetailId);
+  if (lead) renderCeSample(lead);
+}
+(function watchCeDrawerForSample() {
+  const overlay = document.getElementById('ce-detail-overlay');
+  const name = document.getElementById('ce-d-name');
+  if (!overlay || typeof MutationObserver !== 'function') return;
+  const observer = new MutationObserver(refreshCeSample);
+  observer.observe(overlay, { attributes: true, attributeFilter: ['class'] });
+  if (name) observer.observe(name, { childList: true, characterData: true, subtree: true });
+})();
+function renderCeSample(lead) {
+  const wrap = ensureCeSampleSection();
+  if (!wrap) return;
+  if (!isInsuranceCampaign1Lead(lead)) { wrap.hidden = true; return; }
+  wrap.hidden = false;
+  const state = ceSampleState.get(lead.id) || {};
+  const note = state.note ? `<p class="ce-sample-note" data-tone="${escAttr(state.tone || '')}">${esc(state.note)}</p>` : '';
+  const latest = state.downloadUrl ? `<p class="ce-sample-note"><a href="${escAttr(state.downloadUrl)}" target="_blank" rel="noopener">Download the PDF</a></p>` : '';
+  const items = (state.samples || []).slice(0, 5).map(item => {
+    const when = item.createdAt ? new Date(item.createdAt).toLocaleString() : '';
+    const what = item.status === 'failed' ? `Couldn't build: ${item.reason || 'unknown reason'}`
+      : `${item.rows} employers, ${item.area || ''} (data ${item.dataFreshness || '—'})${item.drafted ? ' · Gmail draft' : ''}`;
+    const link = item.downloadUrl ? ` · <a href="${escAttr(item.downloadUrl)}" target="_blank" rel="noopener">PDF</a>` : '';
+    return `<div class="ce-sample-item">${esc(when)} · ${esc(what)}${link}</div>`;
+  }).join('');
+  document.getElementById('ce-d-sample').innerHTML =
+    `<button type="button" class="ce-sample-btn" ${state.busy ? 'disabled' : ''} onclick="generateCeSample('${escAttr(lead.id)}')">${state.busy ? 'Building sample…' : 'Generate sample'}</button>`
+    + note + latest
+    + (items ? `<div class="ce-sample-list">${items}</div>` : (state.loaded ? '' : '<p class="ce-sample-note">Loading recent samples…</p>'));
+  if (!state.loaded && !state.loading) loadCeSamples(lead.id);
+}
+async function loadCeSamples(id) {
+  const state = { ...(ceSampleState.get(id) || {}), loading: true };
+  ceSampleState.set(id, state);
+  try {
+    const response = await fetch(`/api/insurance/campaign-1/leads/${encodeURIComponent(id)}/samples`);
+    const data = response.ok ? await response.json() : { samples: [] };
+    ceSampleState.set(id, { ...(ceSampleState.get(id) || {}), loading: false, loaded: true, samples: data.samples || [] });
+  } catch (_) {
+    ceSampleState.set(id, { ...(ceSampleState.get(id) || {}), loading: false, loaded: true, samples: [] });
+  }
+  const lead = ceLeads.find(row => row.id === id);
+  if (lead && ceDetailId === id) renderCeSample(lead);
+}
+async function generateCeSample(id) {
+  const lead = ceLeads.find(row => row.id === id);
+  if (!lead || (ceSampleState.get(id) || {}).busy) return;
+  if (!confirm(`Build a sample list for ${lead.company || 'this lead'} and put a Gmail draft in the reply thread? Nothing is sent.`)) return;
+  ceSampleState.set(id, { ...(ceSampleState.get(id) || {}), busy: true, note: 'Pulling live data and building the PDF (up to a minute)…', tone: '' });
+  renderCeSample(lead);
+  let next;
+  try {
+    const response = await fetch(`/api/insurance/campaign-1/leads/${encodeURIComponent(id)}/sample`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) next = { note: data.reason || data.error || `Request failed (HTTP ${response.status}).`, tone: 'warn' };
+    else if (data.status === 'failed') next = { note: data.reason || "Couldn't build the list.", tone: 'warn' };
+    else next = { note: `${data.rows} employers, ${data.area}. ${data.draftNote || ''}`.trim(), tone: 'ok', downloadUrl: data.downloadUrl };
+  } catch (error) {
+    next = { note: 'Request failed: ' + error.message, tone: 'warn' };
+  }
+  ceSampleState.set(id, { ...(ceSampleState.get(id) || {}), ...next, busy: false, loaded: false, loading: false });
+  showToast(next.note, next.tone === 'ok' ? 'success' : 'error');
+  if (ceDetailId === id) { renderCeSample(lead); loadCeActivity(id); }
+}
 
 // ── REPLY DRILL-DOWN ────────────────────────────────────────────────────────
 // Read-only. Every row comes from /api/coldemail/replies, which returns the

@@ -2,7 +2,9 @@
 // GetLeads job-postings client (search_jobs over the hosted MCP endpoint).
 // One call at a time per process: GetLeads rejects concurrent queries with
 // 503 "too many concurrent queries", so every call is queued behind the last
-// and retried with backoff. Free jobs quota only; no plan-credit tools here.
+// and retried with backoff. search_jobs uses the free jobs quota. The one
+// plan-credit call is searchCompanies (1 credit per company row returned),
+// used only by the Insurance Campaign 1 hiring sample with a row limit.
 
 const DEFAULT_URL = 'https://app.getleads.io/api/mcp';
 const BACKOFF_MS = [2000, 5000, 10000, 20000];
@@ -61,10 +63,10 @@ function createGetLeadsJobsClient({ env = process.env, fetchImpl = global.fetch,
     await post({ jsonrpc: '2.0', method: 'notifications/initialized' });
   }
 
-  async function callOnce(args) {
+  async function callOnce(args, tool = 'search_jobs') {
     await ensureSession();
     const reply = await post({ jsonrpc: '2.0', id: nextId++, method: 'tools/call',
-      params: { name: 'search_jobs', arguments: args } });
+      params: { name: tool, arguments: args } });
     if (reply?.error) {
       if (/session/i.test(JSON.stringify(reply.error))) session = null;
       throw codedError(/concurrent/i.test(JSON.stringify(reply.error)) ? 'getleads_busy' : 'getleads_rpc_error',
@@ -74,17 +76,17 @@ function createGetLeadsJobsClient({ env = process.env, fetchImpl = global.fetch,
     const content = result?.content?.[0]?.text;
     if (result?.isError) {
       throw codedError(/concurrent|admission/i.test(String(content)) ? 'getleads_busy' : 'getleads_tool_error',
-        String(content || 'search_jobs failed').slice(0, 200));
+        String(content || `${tool} failed`).slice(0, 200));
     }
     const parsed = JSON.parse(content || 'null');
-    if (!parsed || !Array.isArray(parsed.data)) throw codedError('getleads_invalid_response', 'search_jobs returned no data array');
+    if (!parsed || !Array.isArray(parsed.data)) throw codedError('getleads_invalid_response', `${tool} returned no data array`);
     return parsed;
   }
 
-  async function withBackoff(args) {
+  async function withBackoff(args, tool) {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await callOnce(args);
+        return await callOnce(args, tool);
       } catch (error) {
         if (!retryable(error) || attempt >= backoff.length) throw error;
         await sleep(backoff[attempt]);
@@ -117,7 +119,28 @@ function createGetLeadsJobsClient({ env = process.env, fetchImpl = global.fetch,
     return run;
   }
 
-  return { searchCompanyJobs, searchCityEmployers, configured: Boolean(apiKey) };
+  /** Any search_jobs query (free jobs quota), queued like the others. */
+  function searchJobs(args) {
+    const run = queue.then(() => withBackoff({ ...args }, 'search_jobs'));
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  /**
+   * Company rows (search_companies). PLAN CREDITS: 1 per row returned, so a
+   * row limit is required and capped at 25.
+   */
+  function searchCompanies(args = {}) {
+    const limit = Number(args.limit);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 25) {
+      return Promise.reject(codedError('getleads_limit_required', 'searchCompanies needs a row limit of 1 to 25'));
+    }
+    const run = queue.then(() => withBackoff({ ...args, limit }, 'search_companies'));
+    queue = run.catch(() => {});
+    return run;
+  }
+
+  return { searchCompanyJobs, searchCityEmployers, searchJobs, searchCompanies, JOB_FUNCTIONS, configured: Boolean(apiKey) };
 }
 
 module.exports = { createGetLeadsJobsClient, JOB_FUNCTIONS, DEFAULT_URL };

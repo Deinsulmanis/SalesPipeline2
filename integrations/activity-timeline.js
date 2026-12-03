@@ -237,6 +237,8 @@ function eventPresentation(row, metadata, context = {}) {
     case 'linkedin_reply_task': return { title: 'LinkedIn reply task', summary: 'Answer in HeyReach or LinkedIn; the lead stays on hold until released' };
     case 'email_delivery_deferred': return { title: 'Delivery delayed', summary: [metadata.enhancedCode, metadata.diagnostic].filter(Boolean).join(' — ') };
     case 'email_delivery_failed': return { title: 'Delivery failed', summary: [metadata.enhancedCode, metadata.diagnostic].filter(Boolean).join(' — ') };
+    // Insurance Campaign 1 sample list: rows, data freshness and the stored file (sample id).
+    case 'insurance_sample_list_generated': return { title: row.subject || 'Sample list generated', summary: String(row.content || '') };
     default: return { title: row.subject || prettyStage(type) };
   }
 }

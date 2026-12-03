@@ -4,7 +4,7 @@ const { join } = require('node:path');
 const { resolveLeadClient } = require('./clients/ownership');
 const { classifyReplyText, REPLY_STATE } = require('./canonical-reply');
 const { stripQuotedReply, scrubOwnOutboundCopy } = require('./reply-reconciliation');
-const { INTENT: SAMPLE_LIST_INTENT, SAMPLE_OFFER, detectSampleListRequest } = require('./scalelab-sample-list');
+const { INTENT: SAMPLE_LIST_INTENT, SAMPLE_OFFER, INSURANCE_SAMPLE_OFFER, detectSampleListRequest } = require('./scalelab-sample-list');
 
 const VERSION = 'scalelab_reply_v1';
 const SCOPE = 'scalelab';
@@ -39,7 +39,9 @@ function verifiedContext(activities, { leadId, threadId, senderInboxId, messageI
     // The offer can sit past the 500-character excerpt, so it is flagged
     // from the full text of our own turn.
     return [{ id: row.eventId, at: row.occurredAt, actor, text: text.slice(0, 500),
-      ...(actor === 'scalelab' && SAMPLE_OFFER.test(text) ? { offersSampleList: true } : {}) }];
+      ...(actor === 'scalelab' && SAMPLE_OFFER.test(text) ? { offersSampleList: true } : {}),
+      // Insurance Campaign 1 Emails 2 and 3 make their own sample offer.
+      ...(actor === 'scalelab' && INSURANCE_SAMPLE_OFFER.test(text) ? { offersSampleList: true, offerKind: 'insurance' } : {}) }];
   }).sort((a, b) => a.at.localeCompare(b.at)).slice(-4);
 }
 

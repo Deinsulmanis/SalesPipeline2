@@ -18,6 +18,19 @@ const FULL_LIST_LINE = 'Happy to share the full list for your area on a quick ca
 // The offer appears in our own earlier turn ("Want me to pull a short sample
 // list of employers hiring in your market?"). Any wording of it counts.
 const SAMPLE_OFFER = /\b(?:sample (?:list|of (?:employers|companies))|(?:short |quick )?list of (?:employers|companies)(?: (?:that are|who are))? hiring|employers (?:that are |who are )?hiring in your (?:market|area|region))\b/i;
+// Insurance Campaign 1 Emails 2 and 3 offer a short sample in their own words
+// (renewal: "a short sample of {city} employers with workers' comp renewals
+// coming up"; hiring: "a few employers in {state} that are hiring and
+// growing", "happy to send over a few in {state}"). None of them matches
+// SAMPLE_OFFER, so the staffing threads are unaffected.
+const INSURANCE_SAMPLE_OFFER = new RegExp([
+  'short sample of [^.?!\\n]{1,60}? employers with (?:workers(?:\'|’)? comp )?renewals coming up',
+  'send you a few employers in [^.?!\\n]{1,40}? that are hiring and growing',
+  'happy to send over a few in [^.?!\\n]{1,40}? so you can see what i mean',
+].join('|'), 'i');
+// A yes to the insurance offer, which offers "them" and "a sample" rather than
+// "the list". Used only when the thread holds the insurance offer.
+const INSURANCE_EXPLICIT_REQUEST = /\b(?:send (?:me |us )?(?:them|those|the sample|a sample|that sample|the employers)(?: over)?|(?:i(?:'|’)?d|we(?:'|’)?d|i would|we would) (?:like|love) to see (?:them|those|the sample|the employers|some)|let(?:'|’)?s see (?:them|those|the sample))\b/i;
 const EXPLICIT_REQUEST = /\b(?:send (?:me |us |over |it over )?(?:the |that |a |your |over the )?(?:sample |short |employer )?list|(?:interested in|curious about) (?:the|that|a|your) (?:sample |employer )?list|(?:see|share|pull) (?:the|that|a) (?:sample |short |employer )?list|what (?:does|would) (?:that|the list|it|this) look like|(?:i(?:'|’)?d|we(?:'|’)?d|i would|we would) (?:like|love) to see (?:it|that|the list|a sample|one))\b/i;
 const SHORT_AFFIRM = /^(?:(?:yes|yeah|yep|yup|sure|ok|okay|absolutely|definitely|please)(?:[\s,!.]+(?:please|sure|send it|send it over|go ahead|thanks|thank you|why not|do it))*|please do|go ahead|send it(?: over)?|sounds good|why not|let.s see it|sure thing)[\s!.]*$/i;
 const NEGATIVE = /\b(?:not interested|no thanks|no thank you|unsubscribe|remove (?:me|us)|take (?:me|us) off|stop (?:emailing|sending|contacting)|do not (?:email|contact)|don(?:'|’)?t (?:email|contact)|not a fit|we(?:'|’)?re (?:all )?set|pass\b|spam)\b/i;
@@ -131,7 +144,13 @@ function askLines(body) {
 
 function offeredSampleList(context = []) {
   return context.some(turn => turn && turn.actor === 'scalelab'
-    && (turn.offersSampleList === true || SAMPLE_OFFER.test(String(turn.text || ''))));
+    && (turn.offersSampleList === true || SAMPLE_OFFER.test(String(turn.text || ''))
+      || INSURANCE_SAMPLE_OFFER.test(String(turn.text || ''))));
+}
+
+function offeredInsuranceSample(context = []) {
+  return context.some(turn => turn && turn.actor === 'scalelab'
+    && (turn.offerKind === 'insurance' || INSURANCE_SAMPLE_OFFER.test(String(turn.text || ''))));
 }
 
 /**
@@ -145,7 +164,8 @@ function detectSampleListRequest(body, context = []) {
   if (!ask) return { match: false, reason: 'empty' };
   if (NEGATIVE.test(ask)) return { match: false, reason: 'negative_signal' };
   const words = ask.split(/\s+/).filter(Boolean).length;
-  const explicit = EXPLICIT_REQUEST.exec(ask);
+  const explicit = EXPLICIT_REQUEST.exec(ask)
+    || (offeredInsuranceSample(context) ? INSURANCE_EXPLICIT_REQUEST.exec(ask) : null);
   // The explicit phrase may itself be a question ("what does that look like?").
   const remainder = explicit ? ask.replace(explicit[0], ' ').replace(/^[\s,.!?]+|[\s,.!?]+$/g, '') : ask.trim();
   if (words > 30 || MIXED.test(remainder) || /\?/.test(remainder)) {
@@ -461,8 +481,8 @@ function sampleListOutcome({ sentAt, activities = [], leadId, now = new Date() }
 
 module.exports = {
   INTENT, MAX_EMPLOYERS, MIN_IN_STATE, MIN_OPEN_ROLES, RECHECK_AFTER_DAYS, STORED_FALLBACK_DAYS, POSTING_WINDOW_DAYS,
-  AUTOSEND_DELAY_MS, SAMPLE_OFFER, STATE_NAMES, NEIGHBORS,
-  isHandsOnTitle, cleanTitle, summarizePostings, offeredSampleList, detectSampleListRequest,
+  AUTOSEND_DELAY_MS, SAMPLE_OFFER, INSURANCE_SAMPLE_OFFER, INSURANCE_EXPLICIT_REQUEST, STATE_NAMES, NEIGHBORS,
+  isHandsOnTitle, cleanTitle, summarizePostings, offeredSampleList, offeredInsuranceSample, detectSampleListRequest,
   stateCode, agencyStates, agencySeed, rotatePick, selectSampleList, freshenEmployers, buildSampleList,
   FULL_LIST_LINE, renderTable, renderSampleListBody, renderSampleListHtml, sampleListBodyProblem, sampleListHtmlProblem, autoSendDecision, sampleListOutcome, noDashes,
 };
