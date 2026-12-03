@@ -113,7 +113,7 @@ def main():
         best = None
         for it in items:
             r = it["row"]
-            title = r.get("job_title") or r.get("title") or r.get("Job Title") or ""
+            title = r.get("current_title") or r.get("job_title") or r.get("title") or r.get("Job Title") or ""
             ft = fire_tier(title, dec[d].get("multi_location"))
             email = (r.get("email") or r.get("work_email") or r.get("Email") or "").strip().lower()
             status = (r.get("email_status") or r.get("Email Status") or "").upper()
@@ -132,6 +132,8 @@ def main():
         edom = best["email"].split("@")[-1]
         if edom != d and not edom.endswith("." + d) and edom not in dec[d].get("final_hosts", []):
             best["qc"] = "HOLD: email domain differs from company domain (unproven)"
+        elif best["tier"] == "3" and "branch" in best["title"].lower():
+            best["qc"] = "HOLD: branch manager title implies more than one location"
         elif mx_ok(edom) is False:
             best["qc"] = "HOLD: no MX record"
         elif best["email_status"] == "VALID":

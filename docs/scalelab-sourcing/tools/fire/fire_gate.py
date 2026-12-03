@@ -240,7 +240,7 @@ def main():
         if ev["accessible"] and res is None and not ev["platform_hits"]:
             dec, code, reason = "HOLD", "NOT_JUDGED", "readable site not judged (Jev budget stop)"
         mr = review.get(c["domain"])
-        if mr and dec == "PASS" and mr.get("decision") in ("HOLD", "REJECT"):  # tighten only
+        if mr and ((dec == "PASS" and mr.get("decision") in ("HOLD", "REJECT")) or (dec == "HOLD" and mr.get("decision") == "REJECT")):  # tighten only
             dec, code, reason = mr["decision"], mr.get("code", "MANUAL_REVIEW"), "manual review: " + mr.get("reason", "")
         stats[(dec, code)] += 1
         out.append({"domain": c["domain"], "company_name": c["company_name"], "decision": dec, "reason_code": code, "reason": reason,
