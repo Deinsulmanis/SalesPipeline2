@@ -34,7 +34,6 @@ const WORKSPACE_CATALOG = Object.freeze([
   Object.freeze({ id: 'analytics', label: 'Analytics', section: 'growth', managedContext: 'Funnel, campaign, meeting and billing performance' }),
   Object.freeze({ id: 'staffing', label: 'Staffing Funnel', section: 'growth', managedContext: 'Tracked link funnel' }),
   Object.freeze({ id: 'sequences', label: 'Sequences', section: 'growth', managedContext: 'Stage sequences' }),
-  Object.freeze({ id: 'health', label: 'CRM Health', section: 'system', managedContext: 'System status' }),
   Object.freeze({ id: 'settings', label: 'Settings', section: 'system', managedContext: 'Client status, send capacity and sending inboxes' }),
 ]);
 
