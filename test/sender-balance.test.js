@@ -16,6 +16,9 @@ const { queueSelectedLeads, AUTO_SENDER } = require('../integrations/outreach-qu
 const { chooseSender } = require('../integrations/gmail-sender-routing');
 const { STAFFING_CAMPAIGN } = require('../integrations/staffing-campaign');
 const { STAFFING_RENDER_OPTIONS } = require('../test-support/staffing-mail');
+const { wallClockText, wallClockInstant } = require('../test-support/zone-clock');
+const { SEND_WINDOWS } = require('../integrations/sequence-timing');
+const { getClient } = require('../integrations/clients/registry');
 
 const NOW = Date.parse('2026-09-30T13:00:00.000Z'); // 06:00 Pacific, before the first window
 const ENV = Object.freeze({ STAFFING_LAUNCH_ACTIVATED_AT: '2026-09-01T00:00:00.000Z' });
@@ -67,6 +70,70 @@ const applyMoves = (leads, plan) => {
   const to = new Map(plan.moves.map(move => [move.leadId, move.to]));
   return leads.map(lead => (to.has(lead.id) ? { ...lead, senderInboxId: to.get(lead.id), revision: lead.revision + 1 } : lead));
 };
+
+test('refill uses remaining physical capacity, including sends for another client', () => {
+  const used = (id, count, clientId) => Array.from({ length: count }, (_, i) => ({
+    eventId: `${id}-${i}`, eventType: 'initial_email_sent', occurredAt: new Date(NOW).toISOString(),
+    metadata: JSON.stringify({ senderInboxId: id, clientId }),
+  }));
+  const events = [...used('primary', 24, 'scalelab'), ...used('tryscalelabai', 20, 'jole')];
+  const leads = Array.from({ length: 30 }, () => staffing('tryscalelabai'));
+  const plan = planSenderRebalance(input(leads, { senders: [sender('primary', 45), sender('tryscalelabai', 20)],
+    activities: [...events, events[0]], horizon: NOW, bufferRatio: 0 }));
+  assert.equal(row(plan, 'primary').sentInPlanningDay, 24, 'duplicate events count once and physical usage crosses client boundaries');
+  assert.equal(row(plan, 'primary').remainingCapacity, 21);
+  assert.equal(row(plan, 'tryscalelabai').remainingCapacity, 0);
+  assert.equal(plan.moves.length, 21, 'a capped inbox can spare its queued leads for the remaining gap');
+  assert.ok(plan.moves.every(move => move.to === 'primary'));
+  assert.deepEqual(plan.hardShortages, []);
+  assert.equal(planSenderRebalance(input(applyMoves(leads, plan), { senders: [sender('primary', 45), sender('tryscalelabai', 20)],
+    activities: events, horizon: NOW, bufferRatio: 0 })).moves.length, 0, 'refill is idempotent');
+});
+
+test('tomorrow refill does not subtract today sends and capped inboxes have no buffer deficit', () => {
+  const activities = [{ eventId: 'sent', eventType: 'initial_email_sent', occurredAt: new Date(NOW).toISOString(),
+    metadata: JSON.stringify({ senderInboxId: 'primary' }) }];
+  const today = senderWorkload(input([], { senders: [sender('primary', 1)], activities, horizon: NOW }));
+  assert.equal(today.senders[0].target, 0);
+  assert.equal(today.senders[0].hardDeficit, 0);
+  const tomorrow = senderWorkload(input([], { senders: [sender('primary', 1)], activities, horizon: NOW + DAY }));
+  assert.equal(tomorrow.senders[0].remainingCapacity, 1);
+  assert.equal(tomorrow.senders[0].target, 2);
+});
+
+test('live refill also respects the remaining normal windows for each client', () => {
+  // Each client's windows are read on its own clock. The instants come from the
+  // runtime's timezone data, so nothing here assumes how far apart the two
+  // clocks are: older data has ScaleLab's zone two hours behind Chicago in
+  // November, tz 2026b and later one hour.
+  const scalelabZone = SEND_WINDOWS.timezone;
+  const joleZone = getClient('jole').timezone;
+  const senders = [sender('primary', 45, { clientId: 'jole', perRunLimit: 5 }),
+    sender('deniels', 30, { clientId: 'jole', perRunLimit: 3 }),
+    sender('tryscalelabai', 60, { clientId: 'scalelab', perRunLimit: 6 })];
+  const capacityAt = (now, horizon = now) => senderWorkload(input([], { senders, now, horizon, bufferRatio: 0 }))
+    .senders.map(row => row.remainingCapacity);
+  // The half-hour windows 07:00 … 11:30 still ahead on a zone's own clock.
+  const windowsLeft = (zone, now) => {
+    const [hour, minute] = wallClockText(zone, now).slice(-5).split(':').map(Number);
+    return Array.from({ length: 10 }, (_, index) => 7 * 60 + 30 * index).filter(slot => slot > hour * 60 + minute).length;
+  };
+
+  const scalelabMorning = wallClockInstant(scalelabZone, '2026-11-10T07:40'); // Tuesday
+  const joleMorning = wallClockInstant(joleZone, '2026-11-10T09:40');
+  // 07:40 on the ScaleLab clock: 8 windows left (08:00 … 11:30), 6 per window.
+  assert.equal(capacityAt(scalelabMorning)[2], 48);
+  // 09:40 in Chicago: 4 Jole windows left (10:00 … 11:30), 5 and 3 per window.
+  assert.deepEqual(capacityAt(joleMorning).slice(0, 2), [20, 12]);
+  // At any one instant every inbox is held to its own client's clock, not to
+  // the other client's.
+  for (const now of [scalelabMorning, joleMorning]) {
+    assert.deepEqual(capacityAt(now),
+      [5 * windowsLeft(joleZone, now), 3 * windowsLeft(joleZone, now), 6 * windowsLeft(scalelabZone, now)]);
+  }
+  assert.deepEqual(capacityAt(scalelabMorning, scalelabMorning + DAY), [45, 30, 60]);
+  assert.deepEqual(capacityAt(joleMorning, joleMorning + DAY), [45, 30, 60]);
+});
 
 // 1 ────────────────────────────────────────────────────────────────────────
 test('staffing first-touch fills every eligible inbox to its own capacity target', () => {
@@ -403,15 +470,20 @@ test('concurrent applies cannot reassign the same lead twice (compare-and-set)',
   for (const move of planA.moves) assert.equal(store.get(move.leadId).revision, 2);
 });
 
-test('the refill is serialised and never runs beside an agent pass or inside the send window', () => {
+test('the refill is serialised; only scoped idle-proven Jole refills may run between send windows', () => {
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const body = server.slice(server.indexOf('async function runSenderRebalance'), server.indexOf("app.get('/api/ops/sender-balance'"));
   assert.match(body, /if \(senderRebalanceInFlight\) return \{ status: 409/);
   assert.match(body, /agentState\.running \|\| automationLaunchReserved/);
-  assert.match(body, /insideSendWindow\(\)/);
+  assert.match(body, /insideSendWindow\(new Date\(\), client\) && !\(client === 'jole' && allowBetweenRuns === true\)/);
+  assert.match(body, /assertSendQuotaIdle\(await readSendQuotaState\(\)\)/);
+  assert.ok(body.indexOf('automationLaunchReserved = true') < body.indexOf('assertSendQuotaIdle('));
+  assert.ok(body.indexOf('assertSendQuotaIdle(') < body.indexOf('loadSenderBalanceInput()'));
   assert.match(body, /patch: \{ senderInboxId: move\.to \}, row: rowsById\.get\(move\.leadId\)\[0\], expectedState: move\.expectedState/,
     'writes only senderInboxId, compare-and-set against the planned state');
   assert.match(server, /cron\.schedule\('40,50 6 \* \* 1-5'/);
+  assert.match(server, /cron\.schedule\('40,50 4 \* \* 1-5'/);
+  assert.match(server, /cron\.schedule\('24,54 5-9 \* \* 1-5'/);
 });
 
 // 12 ───────────────────────────────────────────────────────────────────────

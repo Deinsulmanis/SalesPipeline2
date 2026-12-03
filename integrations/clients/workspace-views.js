@@ -6,12 +6,14 @@
  * before shaping anything, so nothing of another client reaches the browser.
  */
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
 const { getClient, publicClient } = require('./registry');
 const { resolveSenderClient } = require('./ownership');
 const { clientSendState } = require('./send-policy');
 const { REPLY_EVENT_TYPE } = require('./reply-pipeline');
 const { createClientCapacityState, clientCapacityVerdict, clientSendCountsToday } = require('./capacity');
 const { activityLeadId } = require('./reporting');
+const { effectiveClientCapacity } = require('./sender-delegation');
 
 const text = value => String(value == null ? '' : value).trim();
 function meta(row) {
@@ -73,7 +75,7 @@ function buildClientInbox({ clientId, leads = [], activities = [], ledger = { av
  */
 function buildClientSettings({ clientId, leads = [], activities = [], inboxes = [], global = {}, env = process.env, now = new Date() }) {
   const client = getClient(clientId);
-  const dayKey = now.toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const dayKey = now.toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const leadsById = new Map(leads.map(lead => [lead.id, lead]));
   const sentTodayByClient = clientSendCountsToday(activities, { dayKey, leadsById });
   const capacityState = createClientCapacityState({
@@ -81,6 +83,7 @@ function buildClientSettings({ clientId, leads = [], activities = [], inboxes = 
     sentTodayByClient, env,
   });
   const verdict = clientCapacityVerdict(capacityState, client.id);
+  const capacity = effectiveClientCapacity(client, env);
   const clientInboxes = filterInboxesForClient(inboxes, client.id).map(inbox => ({
     id: inbox.id, email: inbox.email, domain: text(inbox.email).split('@')[1] || '',
     clientId: client.id, status: inbox.status, sendEligible: Boolean(inbox.sendEligible),
@@ -90,7 +93,7 @@ function buildClientSettings({ clientId, leads = [], activities = [], inboxes = 
     lastObserverSuccessAt: inbox.observer?.lastSuccessfulAt || null, observerError: inbox.observer?.lastError || null,
     activationBlockers: inbox.controls?.activationBlockers || [],
     allowedCampaignIds: inbox.allowedCampaignIds || (client.senderPolicy ? [...client.senderPolicy.allowedCampaignIds] : null),
-    hardDailyCap: client.senderPolicy?.maxDailyPerInbox ?? null,
+    hardDailyCap: inbox.hardDailyCap ?? client.senderPolicy?.maxDailyPerInbox ?? null,
     configuredDailyLimit: inbox.configuredDailyLimit ?? null,
     policyBlockers: inbox.policyBlockers || [],
   }));
@@ -103,7 +106,7 @@ function buildClientSettings({ clientId, leads = [], activities = [], inboxes = 
     },
     sending: clientSendState(client.id, env),
     capacity: {
-      dailyCap: client.capacity.dailyCap, windowCap: client.capacity.windowCap,
+      dailyCap: capacity.dailyCap, windowCap: capacity.windowCap,
       reservedDaily: client.capacity.reservedDaily, reservedWindow: client.capacity.reservedWindow,
       sentToday: sentTodayByClient.get(client.id) || 0,
       remainingToday: verdict.allowed ? (verdict.remaining === Infinity ? null : verdict.remaining) : 0,

@@ -1,5 +1,8 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
+const { calendarDay } = require('./day-key');
+
 const { LEGACY_UNKNOWN, parseMetadata, attributionFromActivity } = require('./campaign-versions');
 const { applyReplyDecisionsToReplyEvidence } = require('./reply-decision');
 
@@ -54,7 +57,7 @@ function sendMatches(attribution, filters) {
 
 function vancouverDay(value) {
   const at = validTime(value);
-  return at === null ? '' : new Date(at).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  return at === null ? '' : calendarDay(at, BUSINESS_TIMEZONE);
 }
 
 function withinCohort(row, filters) {
@@ -197,6 +200,8 @@ function buildFunnelAnalytics(input = {}, query = {}) {
   const replyTouch = new Map();
   const replyMessages = [];
   const categoryByLead = new Map(replyRecords.map(row => [String(row.leadId || ''), row.category]));
+  // A person corrected these leads' reply type; their per-step reply follows it.
+  const correctedLeads = new Set(replyRecords.filter(row => row.override).map(row => String(row.leadId || '')));
   const acquisitionByLead = new Map();
   const boardByLead = new Map();
   for (const board of boardLeads) {
@@ -219,7 +224,7 @@ function buildFunnelAnalytics(input = {}, query = {}) {
       const explicitOtherVersion = Boolean(touch.campaignVersion) && !versionMatches(touchVersion, version);
       if (version !== 'lifetime' && explicitOtherVersion) continue;
       replyMessages.push(reply);
-      const category = categoryForReply(reply, categoryByLead.get(id));
+      const category = correctedLeads.has(id) ? categoryByLead.get(id) : categoryForReply(reply, categoryByLead.get(id));
       attributedReply = true; attributedFallbackCategory = category;
       const key = `${touch.sequenceId || 'unknown'}:${touch.sequenceStep || 'unknown'}`;
       const value = replyTouch.get(key) || { sequenceId: touch.sequenceId || 'unknown', step: touch.sequenceStep || null, replies: new Set(), positive: new Set() };
@@ -263,11 +268,11 @@ function buildFunnelAnalytics(input = {}, query = {}) {
       // funnel step that never happened. Hot therefore needs either a stage
       // that IS Hot-or-beyond, or an explicit transition recorded in activity.
       if (['lifetime', LEGACY_UNKNOWN].includes(version)) {
-        const reachedHotByStage = ['hot', 'call_booked', 'closed_won'].includes(stage);
+        const reachedHotByStage = ['hot', 'call_booked', 'call_held', 'proposal_sent', 'closed_won'].includes(stage);
         const reachedHotByEvent = rows.some(row => row.eventType === 'stage_changed'
           && String(parseMetadata(row.metadata).toStage || '').toLowerCase() === 'hot');
         if (reachedHotByStage || reachedHotByEvent) stageSets.hot.add(id);
-        if (['call_booked', 'closed_won', 'closed_lost', 'closed', 'lost'].includes(stage) && board.meetingAt) stageSets.callBooked.add(id);
+        if (['call_booked', 'call_held', 'proposal_sent', 'closed_won', 'closed_lost', 'closed', 'lost'].includes(stage) && board.meetingAt) stageSets.callBooked.add(id);
       }
     }
   }

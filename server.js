@@ -27,6 +27,10 @@ const {
 } = require('./integrations/send-reconciliation');
 const { parseGoogleServiceAccountJson } = require('./integrations/google-service-account');
 const { createOutreachCache } = require('./integrations/outreach-cache');
+const { calendarDay } = require('./integrations/day-key');
+const { BUSINESS_TIMEZONE, OWNER_TIMEZONE, runtimeClockLine } = require('./integrations/business-clock');
+const { upcomingSendTick } = require('./integrations/send-tick-guard');
+const { SEND_PHASE_MARKER, REPLY_LANE_IDLE_WAIT_MS, createReplyLane } = require('./integrations/reply-lane');
 const { classifyReply: classifyProviderReply, CLASSIFICATION_TO_STATUS } = require('./integrations/reply-classifier');
 const {
   buildReplyMetrics, buildStoredClassificationMap,
@@ -37,8 +41,22 @@ const { parseRegistry: parseGmailInboxRegistry,
   credentialsFor: gmailInboxCredentialsFor, withDefaultInboxes, parseRuntimeOverlay,
   verifyInbox: verifyGmailInbox, verifyMailboxAccess, isStaffingOnlySender } = require('./integrations/gmail-inbox-registry');
 const { configuredSenders, observableSenders, senderCountsToday, successfulSendCountToday } = require('./integrations/gmail-sender-routing');
+// ScaleLab fast reply mode (owner alerts + reply screen). Flags default OFF.
+const { fastReplyConfig, inActiveHours } = require('./integrations/scalelab-fast-reply');
+const { createReplyQueueStore } = require('./integrations/scalelab-reply-queue-store');
+const { dispatchDueAlerts } = require('./integrations/scalelab-reply-alerts');
+const { sendFromReplyScreen, saveToGmailDrafts, dismissReply, saveDraftText } = require('./integrations/scalelab-reply-send');
+const { createReplyProbe } = require('./integrations/gmail-reply-probe');
+const { createNoShowPrompter } = require('./integrations/no-show-prompt');
+const { sendOwnerSms, telnyxConfig } = require('./integrations/telnyx-sms');
+const { notifyOwner } = require('./integrations/owner-notify');
+const { actionOwnership: fastReplyActionOwnership } = require('./integrations/clients/ownership');
+const { withGmailProviderSend: fastReplyProviderSend } = require('./integrations/send-lock');
+const { mailboxLeadScope } = require('./integrations/mailbox-conversation-ownership');
 const { capacityFromEnv, DEFAULT_INBOX_PER_RUN_LIMIT, MAX_INBOX_PER_RUN_LIMIT } = require('./integrations/gmail-sender-capacity');
 const { appendLeadsRow } = require('./integrations/leads-sheet-append');
+const { scaleLabOwner } = require('./integrations/scalelab-response-classification');
+const { routingConfig: scaleLabRoutingConfig } = require('./integrations/scalelab-reply-router');
 const {
   markWarmupReady, activateSender, pauseSender, activationBlockers,
 } = require('./integrations/gmail-sender-lifecycle');
@@ -56,8 +74,18 @@ const {
   mirrorOutreachLeadsInBackground, mirrorOutreachLeadFieldsInBackground, outreachStateMode,
   applyLeadChange, applyLeadChanges, outreachWriteDiagnostics,
   readOutreachCorpus, sheetsFallbackAllowed, outreachWriteAuthority, outreachCorpusReadStats,
-  readCanonicalLead,
+  readCanonicalLead, readCanonicalOutreachRecipient, readCanonicalLeadStates,
 } = require('./integrations/outreach-state');
+// HeyReach (LinkedIn) for ScaleLab. Off unless HEYREACH_ENABLED is exactly "true".
+const heyreachRoutes = require('./integrations/heyreach-routes');
+const { createHeyReachClient, heyreachConfig } = require('./integrations/heyreach-client');
+const { createHeyReachStore } = require('./integrations/heyreach-store');
+const { createLeadActions, retryUnfinishedEvents, dispatchLinkedInAlerts } = require('./integrations/heyreach-webhook');
+// LinkedIn outreach on top of it: the queue, the caps, tracking and the summary.
+const { registerLinkedInOutreachRoutes } = require('./integrations/linkedin-routes');
+const { createLinkedInStore } = require('./integrations/linkedin-outreach-store');
+const { linkedinConfig } = require('./integrations/linkedin-config');
+const linkedinRunner = require('./integrations/linkedin-runner');
 const { applyFalseOptOutCorrection, FALSE_OPT_OUT_TAG } = require('./integrations/false-opt-out-correction');
 const { planOooHoldRelease, planOooResumeSchedule } = require('./integrations/ooo-hold-repair');
 const { oooPauseState } = require('./integrations/ooo-pause');
@@ -137,6 +165,16 @@ async function stage2TimelineProbe({ leadId, sourceLeadId, email, authoritative,
   }
 }
 const { simulateRouting } = require('./integrations/gmail-routing-simulation');
+const { isStaffingV4Marked, STAFFING_CAMPAIGN_V4, isCampaign4Marked, STAFFING_CAMPAIGN_C4 } = require('./integrations/staffing-campaign');
+const { importCampaign3Leads } = require('./integrations/staffing-campaign-3-import');
+const { importCampaign4Leads } = require('./integrations/campaign-4-import');
+// Insurance Campaign 1: its own import, copy assignment and status (paused, no copy yet).
+const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQueueRefusal, insuranceSendBlock, insuranceC1Live, insuranceRenderProblem } = require('./integrations/insurance-campaign');
+const { importInsuranceLeads } = require('./integrations/insurance-campaign-1-import');
+const { assignInsuranceCopy } = require('./integrations/insurance-campaign-1-assign');
+const { INSURANCE_C1_HOOKS, currentCopyVersion } = require('./integrations/insurance-campaign-1-copy');
+const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integrations/insurance-campaign-1-share');
+const { convertCampaign3Leads } = require('./integrations/staffing-campaign-3-convert');
 const { staffingReviewStatus, isStaffingV2Marked, STAFFING_CAMPAIGN_V2,
   staffingV2CampaignNotesRefusal, STAFFING_V2_PROFILE_READ_ONLY } = require('./integrations/staffing-campaign');
 const { importStaffingV2Leads } = require('./integrations/staffing-v2-import');
@@ -144,7 +182,7 @@ const { staffingHoldStatus } = require('./integrations/staffing-hold');
 const { EMAIL_TEMPLATES, LEAD_TYPES, LEAD_TYPE_IDS, normalizeNiche, leadTypeLabel, isKnownLeadType, campaignVersionsForRoute, validateCampaignVersionRoute, validateRoute, routedLeadReady } = require('./integrations/campaign-routing');
 const {
   ARCHIVE_MARKER_PREFIX, ARCHIVE_EVENT_TYPE, ARCHIVED_REPLY_EVENT_TYPE, ARCHIVE_REASONS, ARCHIVE_REASON_LABELS,
-  isArchivedLead, archiveReasonFromNotes, retiredOfferBlock, retiredOfferById, currentArchiveRecord, isProtectedRecord,
+  isArchivedLead, archiveReasonFromNotes, retiredOfferBlock, retiredOfferById, retiredOfferFor, currentArchiveRecord, isProtectedRecord,
   planLeadArchive, planBoardArchive, planLeadRestore, planBoardRestore, completedCampaigns, completedCampaignByLabel,
 } = require('./integrations/lead-archive');
 const { planOfferRetirement } = require('./integrations/offer-retirement');
@@ -156,14 +194,23 @@ const { registerClientRoutes } = require('./integrations/clients/routes');
 const { importClientLeads } = require('./integrations/clients/lead-import');
 const { createImportBatchStore, processPendingImportBatches } = require('./integrations/clients/import-batches');
 const { leadsForClient, leadDefinitelyOtherClient, resolveLeadClient } = require('./integrations/clients/ownership');
+const { isArchivedMailbox, listedSenders } = require('./integrations/archived-mailboxes');
+const { planClientOffboarding } = require('./integrations/client-offboarding');
+// CRM Health reads the stored observer checkpoints (header row first, inbox id
+// in column A); an owner-archived mailbox's checkpoint is not reported.
+const listedObservationRows = (rows = []) => (rows || []).filter((row, index) => index === 0 || !isArchivedMailbox({ id: String((row || [])[0] || '') }));
 const { clientOutreachView } = require('./integrations/clients/outreach-view');
 const { resolveClientId, DEFAULT_CLIENT_ID, listClients, getClient: getManagedClientConfig } = require('./integrations/clients/registry');
 const { clientSendState, clientSendBlock } = require('./integrations/clients/send-policy');
-const { JOLE_EARLY_CRON } = require('./integrations/clients/send-windows');
+const { JOLE_EARLY_CRON, clientSendWindowVerdict } = require('./integrations/clients/send-windows');
+const { PLACEMENT_TEST_CLIENT, PLACEMENT_TEST_CONFIRM, PLACEMENT_TEST_RECIPIENTS, validPlacementLabel } = require('./integrations/placement-test');
 const { getLedgerStore } = require('./integrations/clients/ledger-store');
+const { createClientCalendarSync } = require('./integrations/clients/client-calendar');
+const { createBillingService } = require('./integrations/clients/billing');
+const { createStripeClient, verifyWebhook: verifyStripeWebhook } = require('./integrations/clients/stripe-api');
+const { createScaleLabBilling } = require('./integrations/scalelab-billing');
 const { emailUniquenessMode, leadsInEmailScope, leadsForCalendarMatching } = require('./integrations/clients/email-scope');
 const { filterInboxesForClient } = require('./integrations/clients/workspace-views');
-const { TEMPLATE_ID: ROOFING_SURVEY_TEMPLATE, qualifyLead: qualifyRoofingLead } = require('./integrations/roofing-survey-profile');
 const {
   COLD_CALL_ACTIVITY_SHEET,
   COLD_CALL_ACTIVITY_HEADER,
@@ -183,6 +230,7 @@ const { buildConfirmedSendActivity, buildCanonicalDigest, bouncedLeadIds } = req
 const { buildCrmHealth } = require('./integrations/crm-health');
 const { observerHealth } = require('./integrations/gmail-observer-health');
 const { clientInboundHealth } = require('./integrations/clients/inbound-health');
+const { clientDeliveryHealth } = require('./integrations/clients/delivery-health');
 const { gmailUsageSnapshot } = require('./integrations/gmail-api-guard');
 const { observeMailbox } = require('./integrations/gmail-mailbox-observer');
 const { planMailboxEvents } = require('./integrations/mailbox-observation-events');
@@ -198,6 +246,7 @@ const { buildConversationState } = require('./integrations/conversation-state');
 const {
   indexConversationEvidence, selectConversationEvidence, loadHumanReplyTexts,
 } = require('./integrations/conversation-evidence');
+const { scanStoredOptOuts } = require('./integrations/opt-out-scan');
 const {
   classifyCalendarEvent, matchBookingIdentity, bookingLifecycleAction,
   nextSyncState, providerEventKey, runGoogleCalendarSync: orchestrateGoogleCalendarSync,
@@ -234,6 +283,26 @@ const app = express();
 // Smartlead signs the exact request bytes. This public route must be registered
 // before the global JSON parser and dashboard authentication middleware.
 app.post('/api/webhooks/smartlead', express.raw({ type: 'application/json', limit: '1mb' }), handleSmartleadWebhook);
+// Stripe signs the exact request bytes too (STRIPE_WEBHOOK_SECRET). Public,
+// before the JSON parser and dashboard auth. Only invoices this pipeline
+// created are acted on; anything else is acknowledged and ignored.
+app.post('/api/webhooks/stripe', express.raw({ type: 'application/json', limit: '1mb' }), handleStripeWebhook);
+// HeyReach (LinkedIn) events. Public, before the JSON parser and dashboard auth:
+// the shared secret (or a signature over the exact bytes) is the gate. 401
+// without it, 503 unless HEYREACH_ENABLED is exactly "true".
+heyreachRoutes.registerHeyReachWebhookRoute(app, { express, getDeps: () => heyreachDeps() });
+// Where a client lands after saving a card on Stripe's setup page. Public and
+// static: it shows no account data, and the card itself is confirmed by the
+// signed webhook, never by this page.
+app.get('/billing/card-saved', (req, res) => {
+  const cancelled = req.query.cancelled === '1';
+  res.set('Cache-Control', 'no-store').type('html').send(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${cancelled ? 'Card not saved' : 'Card saved'}</title>
+<style>body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#f8fafc;color:#1e293b}
+main{max-width:420px;padding:32px 24px;text-align:center}h1{font-size:22px;margin:0 0 12px}p{line-height:1.5;margin:0}</style></head>
+<body><main><h1>${cancelled ? 'Your card was not saved' : 'Thank you, your card is saved'}</h1>
+<p>${cancelled ? 'No card was added. If this was a mistake, please use the link you were sent again.' : 'You will receive an invoice by email after each charge. You can close this page.'}</p></main></body></html>`);
+});
 // Staffing landing-page collector (public, Netlify-signed, 2 KB text body).
 // Also before the JSON parser and dashboard auth; a no-op 204 unless
 // LANDING_COLLECTOR_ENABLED is exactly "true".
@@ -740,9 +809,59 @@ let ceSheetIdCache = null;
 // ── AGENT RUNNER STATE ────────────────────────────────────────────────────────
 
 const LOG_CAP    = 300;
-const agentState = { running: false, dryRun: true, startedAt: null, log: [], exitCode: null };
+const agentState = { running: false, dryRun: true, startedAt: null, log: [], exitCode: null,
+  kind: null, sendPhaseAt: null };
 let   agentChild = null;
 let automationLaunchReserved = false;
+
+// Reply lane (integrations/reply-lane.js): a check-only process for incoming
+// replies, started by the fast-reply probe only while a live send run is in
+// its send phase. agentState.running stays true until both have exited, so
+// every existing "an agent pass is running" guard also covers the lane.
+const replyLane = createReplyLane({
+  spawnProcess: laneEnv => {
+    const child = spawn('node', ['outreach-agent.js'], {
+      cwd: __dirname, env: { ...process.env, ...laneEnv }, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    // Every lane line is prefixed, in the deploy log and the run log, because it
+    // interleaves with the send run's own output.
+    const streams = [[child.stdout, process.stdout, '[reply-lane] '], [child.stderr, process.stderr, '[reply-lane][stderr] ']];
+    for (const [stream, sink, prefix] of streams) {
+      const emit = line => {
+        sink.write(`${prefix}${line}\n`);
+        agentPushLine(prefix + line);
+        if (line.includes(AGENT_CORPUS_READ_LINE)) egressMeter.agentCorpusReads += 1;
+      };
+      let buffer = '';
+      stream.setEncoding('utf8');
+      stream.on('data', chunk => {
+        buffer += chunk;
+        const lines = buffer.split('\n');
+        buffer = lines.pop();
+        lines.filter(Boolean).forEach(emit);
+      });
+      stream.on('end', () => { if (buffer) emit(buffer); buffer = ''; });
+    }
+    return child;
+  },
+  readAgent: () => ({ running: agentState.running, childActive: Boolean(agentChild), kind: agentState.kind,
+    dryRun: agentState.dryRun, sendPhaseAt: agentState.sendPhaseAt }),
+  // The slot opens once the send run has exited too.
+  onExit: code => {
+    console.log(`[reply-lane] finished (exit ${code})`);
+    if (!agentChild) agentState.running = false;
+  },
+});
+
+// A send window or a :15/:45 check that opens while only a reply lane is still
+// running waits for it rather than being skipped; the lane holds the agent
+// slot until it exits.
+async function waitForReplyLane(label) {
+  if (!replyLane.running || agentChild) return;
+  console.log(`[cron] ${label}: reply lane still running; waiting for it before starting`);
+  const idle = await replyLane.idle(REPLY_LANE_IDLE_WAIT_MS);
+  if (!idle) console.warn(`[cron] ${label}: reply lane still running after ${REPLY_LANE_IDLE_WAIT_MS / 60000} min`);
+}
 // Ceiling on any one inbox's scheduled-window bucket. Each inbox's own
 // perRunLimit can only lower it, so a 5- or 2-per-window inbox is unaffected.
 const SCHEDULED_SEND_PER_INBOX_CAP = MAX_INBOX_PER_RUN_LIMIT;
@@ -801,6 +920,8 @@ function startAgentProcess(extraEnv, dryRun) {
   agentState.startedAt = new Date().toISOString();
   agentState.log       = [];
   agentState.exitCode  = null;
+  agentState.kind      = extraEnv.CHECK_ONLY === 'true' || extraEnv.PLACEMENT_TEST_LABEL ? 'check' : 'send';
+  agentState.sendPhaseAt = null;
 
   const child = spawn('node', ['outreach-agent.js'], {
     cwd: __dirname,
@@ -828,6 +949,10 @@ function startAgentProcess(extraEnv, dryRun) {
     // text, so the safety-critical comparison reaches the parity endpoint.
     lines.forEach(l => { ingestProbeLine(l); agentPushLine(l); });
     lines.forEach(readAgentLine);
+    // The send run has committed its mailbox cursors: a reply lane may start.
+    if (agentState.kind === 'send' && !agentState.sendPhaseAt && lines.some(l => l.includes(SEND_PHASE_MARKER))) {
+      agentState.sendPhaseAt = new Date().toISOString();
+    }
   });
 
   child.stderr.setEncoding('utf8');
@@ -841,8 +966,10 @@ function startAgentProcess(extraEnv, dryRun) {
   child.on('exit', code => {
     if (outBuf) { readAgentLine(outBuf); agentPushLine(outBuf); outBuf = ''; }
     if (errBuf) { agentPushLine('[stderr] ' + errBuf); errBuf = ''; }
-    agentState.running  = false;
+    // A reply lane still running keeps the slot until it exits (replyLane.onExit).
+    agentState.running  = replyLane.running;
     agentState.exitCode = code;
+    agentState.sendPhaseAt = null;
     agentChild = null;
   });
 
@@ -866,17 +993,19 @@ function spawnAgent(dryRun, extraEnv = {}) {
 // Check-only pass: real sheet writes (reply/bounce detection), no sends.
 // Guards on agentState.running so it never spawns a second concurrent process
 // while a full run is already going.
+// Returns true when the pass was started, false when another pass holds the slot.
 function spawnAgentCheckOnly(extraEnv = {}) {
   if (agentState.running || automationLaunchReserved) {
     console.log('[cron] Agent already running — skipping check-only pass this tick');
-    return;
+    return false;
   }
   startAgentProcess({ DRY_RUN: 'false', CHECK_ONLY: 'true', ...extraEnv }, false);
+  return true;
 }
 
 function isDailyLateReplyWindow(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Vancouver', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(date);
   const clock = Object.fromEntries(parts.map(part => [part.type, part.value]));
   return clock.hour === '12' && clock.minute === '15';
@@ -1343,9 +1472,25 @@ async function readColdEmailDashboardRows() {
 // hides changes made OUTSIDE this process — e.g. someone editing the sheet by
 // hand or the agent writing from its own process.
 const OUTREACH_CACHE_TTL_MS = 30000;
+// Refresh-ahead for the read-only dashboard views: a view served a snapshot
+// older than this starts the next load in the background, so a person moving
+// between pages finds the next snapshot ready (or already loading) instead of
+// waiting for a full rebuild. Nothing older than the 30-second TTL is served,
+// and writes still drop the snapshot at once.
+const OUTREACH_REFRESH_AHEAD_MS = 20000;
+const logBackgroundRefreshError = name => error =>
+  console.warn(`[outreach-cache] background ${name} refresh failed: ${error && error.message}`);
 const outreachDatasetCache = createOutreachCache({
-  load: () => loadOutreachDataset(),
+  // One line per rebuild, so the dashboard's load cost stays visible in the logs.
+  load: async () => {
+    const startedAt = Date.now();
+    const dataset = await loadOutreachDataset();
+    console.log(`[outreach-cache] snapshot built in ${Date.now() - startedAt}ms (${(dataset.leads || []).length} leads, ${(dataset.activities || []).length} activity rows)`);
+    return dataset;
+  },
   ttlMs: OUTREACH_CACHE_TTL_MS,
+  refreshAheadMs: OUTREACH_REFRESH_AHEAD_MS,
+  onBackgroundError: logBackgroundRefreshError('dataset'),
 });
 
 function currentOutreachCache() {
@@ -1358,6 +1503,8 @@ const NEXT_ACTIONS_CACHE_TTL_MS = OUTREACH_CACHE_TTL_MS;
 const nextActionsCache = createOutreachCache({
   load: () => loadNextActionsView(),
   ttlMs: NEXT_ACTIONS_CACHE_TTL_MS,
+  refreshAheadMs: OUTREACH_REFRESH_AHEAD_MS,
+  onBackgroundError: logBackgroundRefreshError('next-actions'),
 });
 
 function invalidateOutreachCache(reason) {
@@ -1421,6 +1568,14 @@ function toLightRow(lead, category, attribution = {}, sender = null, extras = {}
     row.staffingFit = review?.fit || '';
     row.staffingPersonalization = review?.personalization || '';
     row.staffingRoutingReady = review?.routingReady ?? false;
+  }
+  // Insurance Campaign 1: where the lead stands ("Awaiting copy" until a variant is assigned).
+  const insurance = insuranceCopyState(lead);
+  if (insurance) {
+    row.insuranceCopyState = insurance.state;
+    row.insuranceFinalHook = insurance.finalHook;
+    row.insuranceCopyVariant = insurance.variant;
+    row.insuranceCatchAll = insurance.catchAll;
   }
   row.suppressed = row.bounced || /\[(?:UNSUBSCRIBED|SUPPRESSED|BOUNCED)/i.test(lead.notes || '') || /^(?:Unsub|Unsubscribed)$/i.test(lead.stage || '');
   row.campaignVersion = attribution.campaignVersion || LEGACY_UNKNOWN;
@@ -1689,15 +1844,24 @@ async function loadOutreachDataset() {
     Object.assign(row, pipelineIndex.byColdEmailId.get(lead.id));
     row.sequenceState = outreachSequenceState(lead);
     const automation = deriveAutomationState(lead);
-    row.automationState = automation.state;
-    row.automationReason = automation.reason;
+    // A canonical bounce suppresses the address and the send gate refuses it
+    // (sendSuppressionReason), so a bounced lead is never shown as a live
+    // sequence even while its ColdEmail row still reads emailed.
+    const bouncedStop = row.bounced && automation.state === 'active';
+    row.automationState = bouncedStop ? 'stopped' : automation.state;
+    row.automationReason = bouncedStop ? 'email bounced — address suppressed, no further sends' : automation.reason;
     return row;
   });
   const rows = allRows.filter(row => !row.archived);
   const archivedRows = allRows.filter(row => row.archived);
+  // A card already represented by an archived row (same CE id or same
+  // normalized email) is not counted twice. Looked up in sets built once rather
+  // than by rescanning every archived row for every card.
+  const archivedRowIds = new Set(archivedRows.map(row => `CE-${row.id}`));
+  const archivedRowEmails = new Set(archivedRows.map(row => normalizeEmail(row.email)));
   counts.total = rows.length;
-  counts.archived = archivedRows.length + archivedBoardLeads.filter(card => !archivedRows
-    .some(row => `CE-${row.id}` === card.id || normalizeEmail(row.email) === normalizeEmail(card.email))).length;
+  counts.archived = archivedRows.length + archivedBoardLeads.filter(card => !(archivedRowIds.has(card.id)
+    || archivedRowEmails.has(normalizeEmail(card.email)))).length;
 
   // Opens remain passive telemetry.
   // These headline numbers used to be computed in the browser from the full
@@ -1796,8 +1960,8 @@ function analyticsScopeBlocks(dataset) {
       definition: 'Leads that are not archived and whose offer is not retired, with their own activity only.' },
     senderAnalytics: buildSenderAnalytics({
       leads: active, activities: activitiesForLeads(dataset.activities || [], active),
-      senders: configuredSenders().map(sender => ({ ...sender, staffingOnly: isStaffingOnlySender(sender) })),
-      replyCategoryByLead: categoryByLead,
+      senders: listedSenders(configuredSenders()).map(sender => ({ ...sender, staffingOnly: isStaffingOnlySender(sender) })),
+      replyCategoryByLead: categoryByLead, holds: coldSenderHolds(),
     }),
     historical: {
       scope: ANALYTICS_SCOPE.HISTORICAL, includesArchived: true, archivedLeads: (dataset.archivedRows || []).length,
@@ -1815,6 +1979,14 @@ async function getOutreachDataset({ force = false } = {}) {
   return outreachDatasetCache.get({ force });
 }
 
+// For read-only dashboard views: the same 30-second snapshot as every other
+// caller, plus refresh-ahead (see OUTREACH_REFRESH_AHEAD_MS). ?refresh=1 still
+// forces a fresh read.
+async function getOutreachDatasetForDisplay(query = {}) {
+  if (query.refresh === '1') return outreachDatasetCache.get({ force: true });
+  return outreachDatasetCache.get({ refreshAhead: true });
+}
+
 const DEFAULT_CE_PAGE = 100;
 const MAX_CE_PAGE = 500;
 
@@ -1824,7 +1996,7 @@ function outreachClientView(dataset, query) {
   if (!client.ok) return client;
   // Send-activity days are counted on the client's own clock (client config).
   return { ok: true, view: clientOutreachView(dataset, client.clientId, configuredSenders(),
-    getManagedClientConfig(client.clientId).timezone || 'America/Vancouver') };
+    getManagedClientConfig(client.clientId).timezone || BUSINESS_TIMEZONE) };
 }
 
 function filterOutreachRows(rows, query) {
@@ -1888,7 +2060,7 @@ function filterOutreachRows(rows, query) {
 // panel, which genuinely aggregates across the whole set.
 app.get('/api/coldemail', requireAuth, async (req, res) => {
   try {
-    const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
+    const dataset = await withAuth(() => getOutreachDatasetForDisplay(req.query));
     // Client scope is applied on the server. A missing query selects ScaleLab.
     const scope = outreachClientView(dataset, req.query);
     if (!scope.ok) return res.status(400).json({ error: scope.reason, code: scope.code });
@@ -1911,7 +2083,7 @@ app.get('/api/coldemail', requireAuth, async (req, res) => {
       leadTypeLabels: Object.fromEntries(LEAD_TYPE_IDS.map(id => [id, leadTypeLabel(id)])),
       // The inbox filter's options, from the same identity map the rows used.
       // Address and id only — nothing about credentials travels to the browser.
-      senderOptions: senderFilterOptions(scope.view ? scope.view.senderRows : visibleSenderIdentities()),
+      senderOptions: senderFilterOptions(listedSenders(scope.view ? scope.view.senderRows : visibleSenderIdentities())),
       pipelineAudit: scope.view?.pipelineAudit || dataset.pipelineAudit,
       sendActivity: scope.view?.sendActivity || dataset.sendActivity,
       fetchedAt: new Date(dataset.at).toISOString(),
@@ -1922,6 +2094,82 @@ app.get('/api/coldemail', requireAuth, async (req, res) => {
     res.status(500).json({ error: e.message });
   }
 });
+
+// ── MANAGED-CLIENT BILLING (Stripe) ─────────────────────────────────────────
+// Qualified held meetings → Stripe invoices (integrations/clients/billing.js).
+// Off unless STRIPE_BILLING_ENABLED=true with STRIPE_SECRET_KEY (a restricted
+// key) and the client's Stripe customer id; drafts are never sent without an
+// operator's click.
+const billingService = createBillingService({
+  stripe: createStripeClient({ secretKey: process.env.STRIPE_SECRET_KEY }),
+  getStore: () => getLedgerStore(),
+  log: console,
+});
+
+// ScaleLab's own clients: the tech fee from the Bookings tracker. Operator
+// actions only; nothing here touches the outreach sender, its caps, sequences,
+// stages or holds. (Onboarding documents are written in Gmail itself: the
+// tracker only opens a prefilled Gmail compose window in the browser.)
+const scalelabBilling = createScaleLabBilling({
+  stripe: createStripeClient({ secretKey: process.env.STRIPE_SECRET_KEY }),
+  findLead: async leadId => {
+    const dataset = await withAuth(() => getOutreachDataset());
+    return (dataset.boardLeads || []).find(lead => String(lead.id) === String(leadId)) || null;
+  },
+  log: console,
+});
+const operatorFail = (res, error, label) => {
+  const status = /not_found$/.test(error.code || '') ? 404
+    : ['billing_disabled', 'billing_not_configured', 'mailbox_unavailable'].includes(error.code) ? 503
+      : error.code ? 422 : 500;
+  if (status === 500) console.error(`[${label}]`, error.message);
+  return res.status(status).json({ error: error.message, code: error.code || 'error' });
+};
+app.get('/api/scalelab-billing/overview', requireAuth, async (_req, res) => {
+  try { res.json({ ...(await scalelabBilling.overview()), mainMailbox: String(process.env.FROM_EMAIL || '').toLowerCase() }); }
+  catch (error) { operatorFail(res, error, 'scalelab-billing'); }
+});
+app.get('/api/scalelab-billing/prices', requireAuth, async (_req, res) => {
+  try { res.json({ prices: await scalelabBilling.prices() }); } catch (error) { operatorFail(res, error, 'scalelab-billing'); }
+});
+app.post('/api/scalelab-billing/:leadId/invoice', requireAuth, async (req, res) => {
+  try {
+    res.json(await scalelabBilling.emailInvoice({ leadId: req.params.leadId, priceId: req.body?.priceId,
+      daysUntilDue: req.body?.daysUntilDue, email: req.body?.email, nonce: req.body?.nonce }));
+  } catch (error) { operatorFail(res, error, 'scalelab-billing'); }
+});
+app.post('/api/scalelab-billing/:leadId/card-link', requireAuth, async (req, res) => {
+  try { res.json(await scalelabBilling.cardSetupLink({ leadId: req.params.leadId, email: req.body?.email })); }
+  catch (error) { operatorFail(res, error, 'scalelab-billing'); }
+});
+app.post('/api/scalelab-billing/:leadId/charge', requireAuth, async (req, res) => {
+  try { res.json(await scalelabBilling.chargeCard({ leadId: req.params.leadId, priceId: req.body?.priceId, nonce: req.body?.nonce })); }
+  catch (error) { operatorFail(res, error, 'scalelab-billing'); }
+});
+
+async function handleStripeWebhook(req, res) {
+  let event;
+  try {
+    event = verifyStripeWebhook(req.body, req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET);
+  } catch (error) {
+    console.warn(`[Stripe webhook] rejected: ${error.message}`);
+    return res.status(400).json({ error: 'invalid signature' });
+  }
+  try {
+    const own = await scalelabBilling.handleEvent(event);
+    if (!own.ignored) {
+      console.log(`[Stripe webhook] ${event.type}: card saved for ScaleLab lead ${own.leadId || ''}`);
+      return res.json({ received: true });
+    }
+    const result = await billingService.handleEvent(event);
+    if (!result.ignored) console.log(`[Stripe webhook] ${event.type} ${result.invoiceId}: ${result.status}`);
+    return res.json({ received: true });
+  } catch (error) {
+    // 500 makes Stripe retry; the hourly reconcile is the second safety net.
+    console.error(`[Stripe webhook] ${event.type} failed: ${error.message}`);
+    return res.status(500).json({ error: 'processing failed' });
+  }
+}
 
 registerClientRoutes(app, {
   requireAuth,
@@ -1936,6 +2184,8 @@ registerClientRoutes(app, {
   },
   importLeads: options => importManagedClientLeads(options),
   importBatches: () => clientImportBatchStore,
+  calendarSyncFor: clientId => clientCalendarSyncs.get(clientId) || null,
+  billing: billingService,
 });
 
 // ── MANAGED-CLIENT IMPORT BATCHES + READINESS ───────────────────────────────
@@ -1958,7 +2208,7 @@ function logManagedClientReadiness() {
     const copyEnv = client.copyEnv || {};
     console.log(JSON.stringify({
       event: 'client_readiness', client_id: client.id, sending: clientSendState(client.id).sendingEnabled,
-      ledger_available: Boolean(store?.enabled), capacity_daily: client.capacity.dailyCap,
+      ledger_available: Boolean(store?.enabled), capacity_daily: require('./integrations/clients/sender-delegation').effectiveClientCapacity(client).dailyCap,
       senders: mine.length, senders_eligible: mine.filter(sender => sender.sendEligible).length,
       landing_page_configured: Boolean(copyEnv.landingPageUrl && process.env[copyEnv.landingPageUrl]),
       mailing_address_configured: Boolean(copyEnv.mailingAddress && process.env[copyEnv.mailingAddress]),
@@ -1968,7 +2218,10 @@ function logManagedClientReadiness() {
 }
 
 app.get('/api/campaign-versions', requireAuth, (req, res) => {
-  res.json({ active: ACTIVE_CAMPAIGN_VERSION, versions: CAMPAIGN_VERSIONS, completedCampaigns: completedCampaigns() });
+  // `active` is the send-routing default per family (unchanged); `current` is
+  // the live campaign the dashboard names as "Current campaign".
+  res.json({ active: ACTIVE_CAMPAIGN_VERSION, current: { industrial_staffing: currentLiveCampaignVersion() },
+    versions: CAMPAIGN_VERSIONS, completedCampaigns: completedCampaigns() });
 });
 
 // Non-secret operational configuration for the CRM Settings workspace. This
@@ -1987,7 +2240,6 @@ app.get('/api/crm/ui-status', requireAuth, (_req, res) => {
     stageSequences: { enabled: enabled(process.env.STAGE_SEQUENCES_ENABLED) },
     calendarSync: { enabled: enabled(process.env.GOOGLE_CALENDAR_BOOKING_SYNC_ENABLED), configured: Boolean(process.env.GOOGLE_BOOKING_CALENDAR_ID) },
     smartlead: { enabled: enabled(process.env.SMARTLEAD_INTEGRATION_ENABLED), liveMutations: enabled(process.env.SMARTLEAD_LIVE_MUTATIONS_ENABLED) },
-    roofingReplyFlow: { enabled: enabled(process.env.ROOFING_SURVEY_REPLY_FLOW_ENABLED) },
     deployment: { sha: String(process.env.RAILWAY_GIT_COMMIT_SHA || process.env.GIT_COMMIT_SHA || '').trim() || null },
   });
 });
@@ -2046,9 +2298,9 @@ app.get('/api/send-lock/health', requireAuth, async (_req, res) => {
   }
 });
 
-app.get('/api/send-lock/reservations', requireAuth, async (_req, res) => {
+app.get('/api/send-lock/reservations', requireAuth, async (req, res) => {
   try {
-    const listed = await listUnresolvedReservations();
+    const listed = await listUnresolvedReservations(process.env, { includeActive: req.query.includeActive === 'true' });
     const publicRow = row => operatorRow(row);
     res.json({
       enabled: listed.enabled !== false,
@@ -2071,7 +2323,7 @@ app.get('/api/send-lock/reservations', requireAuth, async (_req, res) => {
 app.get('/api/coldemail/funnel', requireAuth, async (req, res) => {
   try {
     const startedAt = process.hrtime.bigint();
-    const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
+    const dataset = await withAuth(() => getOutreachDatasetForDisplay(req.query));
     const clientScope = outreachClientView(dataset, req.query);
     if (!clientScope.ok) return res.status(400).json({ error: clientScope.reason, code: clientScope.code });
     const view = clientScope.view;
@@ -2148,7 +2400,7 @@ app.get('/api/crm/health', requireAuth, async (req, res) => {
     // The suppression list is the sender's OWN rule, bound to the live list, so
     // health cannot disagree with what the sender would actually do.
     const [dataset, suppressedEmails, calendarSyncState] = await Promise.all([
-      withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' })),
+      withAuth(() => getOutreachDatasetForDisplay(req.query)),
       loadSuppressedEmails(),
       CALENDAR_SYNC_ENABLED ? readCalendarSyncState().catch(() => null) : null,
     ]);
@@ -2164,27 +2416,28 @@ app.get('/api/crm/health', requireAuth, async (req, res) => {
       leads: activeLeadsOf(dataset), boardLeads: dataset.boardLeads, activities: dataset.activities,
       replyRecords: dataset.replyRecords,
       suppressionReason: lead => sendSuppressionReason(lead, { suppressedEmails }),
+      suppressedEmails,
       sequencesEnabled: process.env.STAGE_SEQUENCES_ENABLED === 'true',
       calendarSyncEnabled: CALENDAR_SYNC_ENABLED,
       bookingCalendarId: BOOKING_CALENDAR_ID,
       appointmentScheduleId: BOOKING_APPOINTMENT_SCHEDULE_ID,
       calendarSyncState,
       canonicalReplyBoundary: process.env.CANONICAL_REPLY_BOUNDARY || null,
-      mailboxObservationState: dataset.mailboxObservationState,
-      observerSenderIds: observableSenders(configuredSenders()).map(item => item.id),
+      mailboxObservationState: listedObservationRows(dataset.mailboxObservationState),
+      observerSenderIds: observableSenders(listedSenders(configuredSenders())).map(item => item.id),
       funnel,
     });
     let gmailObserver;
     try {
-      const rows = dataset.mailboxObservationState || [];
-      gmailObserver = observerHealth(rows, { senderIds: observableSenders(configuredSenders()).map(item => item.id) });
+      const rows = listedObservationRows(dataset.mailboxObservationState);
+      gmailObserver = observerHealth(rows, { senderIds: observableSenders(listedSenders(configuredSenders())).map(item => item.id) });
     } catch (error) {
       gmailObserver = [{ health: 'unavailable', lastError: `checkpoint state unavailable: ${error.message}` }];
     }
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     const metadataOf = row => { try { return JSON.parse(row.metadata || '{}'); } catch (_) { return {}; } };
     const activityToday = (dataset.activities || []).filter(row => row.occurredAt
-      && new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) === dayKey);
+      && calendarDay(row.occurredAt, BUSINESS_TIMEZONE) === dayKey);
     // Reply rows as production decided them, so a reply the model or staffing
     // overlay classified positive counts as positive here too.
     const repliesToday = applyReplyDecisionsToReplyEvidence(activityToday)
@@ -2285,15 +2538,14 @@ app.get('/api/crm/health', requireAuth, async (req, res) => {
 
 // ── DAILY DIGEST ──────────────────────────────────────────────────────────────
 // One summary card per day, rendered on the dashboard (not SMS, not email).
-// Generated at 18:00 America/Vancouver and cached in its own tab so it is
+// Generated at 18:00 on the owner clock and cached in its own tab so it is
 // idempotent: asking twice on the same day returns the same stored row.
 const DIGEST_SHEET  = 'DailyDigest';
 const DIGEST_HEADER = ['date','generatedAt','payload'];
 
-// Every date comparison in the digest uses the Vancouver calendar day, not UTC,
+// Every date comparison in the digest uses the business calendar day, not UTC,
 // or an evening event would land in tomorrow's summary.
-const vanDay = (d = new Date()) =>
-  new Date(d).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+const vanDay = (d = new Date()) => calendarDay(d, BUSINESS_TIMEZONE);
 
 async function ensureDigestSheet() {
   const s  = sheets();
@@ -2309,7 +2561,12 @@ async function ensureDigestSheet() {
   });
 }
 
-// Computes today's numbers from the source tabs. Read-only.
+// The digest card is ScaleLab's own (the dashboard loads it only in the
+// ScaleLab workspace), so every count is scoped to ScaleLab's active leads:
+// a managed client's sends, replies and drafts never appear in it.
+const DIGEST_CLIENT_ID = 'scalelab';
+
+// Computes the day's numbers from the source tabs. Read-only.
 async function computeDigest(day) {
   const [ceR, opR, drR, actR] = await Promise.all([
     sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: CE_COL_RANGE }),
@@ -2320,13 +2577,16 @@ async function computeDigest(day) {
     }).catch(() => ({ data: {} })),
   ]);
 
-  const leadRows = (ceR.data.values || []).slice(1).filter(r => r[0]);
-  const leads = leadRows.map(r => Object.fromEntries(CE_COLUMNS.map((field, i) => [field, r[i] || ''])));
+  const allLeads = (ceR.data.values || []).slice(1).filter(r => r[0])
+    .map(r => Object.fromEntries(CE_COLUMNS.map((field, i) => [field, r[i] || ''])));
+  const leads = leadsForClient(allLeads, DIGEST_CLIENT_ID);
+  const clientLeadIds = new Set(leads.map(lead => lead.id));
+  const leadRows = (ceR.data.values || []).slice(1).filter(r => r[0] && clientLeadIds.has(r[0]));
   const activities = (actR.data.values || []).slice(1).map(row => Object.fromEntries(
     COLD_CALL_ACTIVITY_HEADER.map((field, i) => [field, row[i] || '']),
   ));
-  const canonical = buildCanonicalDigest({ day, activities, leads,
-    activeLeadIds: new Set(scopeLeads(leads, ANALYTICS_SCOPE.ACTIVE).map(lead => lead.id)) });
+  const activeLeadIds = new Set(scopeLeads(leads, ANALYTICS_SCOPE.ACTIVE).map(lead => lead.id));
+  const canonical = buildCanonicalDigest({ day, activities, leads, activeLeadIds });
   const isToday  = ts => { try { return ts && vanDay(new Date(ts)) === day; } catch (_e) { return false; } };
 
   // ── real opens today: the shared scanner filter, not raw rows ──
@@ -2347,7 +2607,10 @@ async function computeDigest(day) {
   const autoAnswered = leadRows.filter(r => isToday(r[9]) && /auto-answered/.test(r[11] || '')).length;
   const draftRows = (drR.data.values || []).slice(1);
   const draftsToday   = draftRows.filter(r => isToday(r[0])).length;
-  const draftsPending = draftRows.filter(r => (r[8] || 'pending').toLowerCase() === 'pending').length;
+  // Only drafts a person can still act on: pending, on an active ScaleLab lead.
+  // Drafts left on archived or retired-offer leads are not a review queue.
+  const draftsPending = draftRows.filter(r => (r[8] || 'pending').toLowerCase() === 'pending'
+    && activeLeadIds.has(String(r[1] || '').trim())).length;
 
   // ── booking links sent, by trigger ──
   const bookingByTrigger = { 'question reply': autoAnswered };
@@ -2362,13 +2625,45 @@ async function computeDigest(day) {
     answers: { autoSent: autoAnswered, draftsCreated: draftsToday, draftsPending },
     bookingLinksSent: { total: Object.values(bookingByTrigger).reduce((a, b) => a + b, 0), byTrigger: bookingByTrigger },
     sendClasses: canonical.sendClasses,
+    // LinkedIn outreach, today only and only while HeyReach is on. Null otherwise;
+    // a failure here never fails the digest.
+    linkedin: await linkedinDigestBlock(day),
   };
 }
 
-// Idempotent: returns the stored digest for the day if one exists, otherwise
-// computes and stores it. `force` recomputes but still overwrites in place, so
-// there is never more than one row per date.
-async function getOrCreateDigest(day, { force = false } = {}) {
+async function linkedinDigestBlock(day) {
+  if (!heyreachConfig().enabled || day !== vanDay()) return null;
+  try { return await linkedinRunner.buildSummary({ deps: linkedinDeps() }); }
+  catch (error) { console.warn('[linkedin] summary unavailable for the digest:', String(error.message || error).slice(0, 160)); return null; }
+}
+
+// A stored digest is final only once its day has ended in Vancouver. A row
+// generated during the day (an early dashboard load, the 18:00 cron) is a
+// partial snapshot and is recomputed once the day is over.
+function digestRowIsFinal(day, generatedAt) {
+  const at = new Date(generatedAt || '');
+  return Number.isFinite(at.getTime()) && vanDay(at) > day;
+}
+
+// Today's digest is computed live (cached for a few minutes) and never stored,
+// so the card follows the day's sends instead of freezing at the first load.
+const DIGEST_LIVE_TTL_MS = 5 * 60 * 1000;
+let liveDigestCache = null;
+
+// Idempotent: returns the stored digest for a finished day if one exists,
+// otherwise computes and stores it. `force` recomputes but still overwrites in
+// place, so there is never more than one row per date. The current day is
+// stored only when `store` is set (the 18:00 cron), and is still recomputed
+// after the day ends.
+async function getOrCreateDigest(day, { force = false, store = false } = {}) {
+  if (day === vanDay() && !store) {
+    if (!force && liveDigestCache && liveDigestCache.day === day && Date.now() - liveDigestCache.at < DIGEST_LIVE_TTL_MS) {
+      return liveDigestCache.digest;
+    }
+    const live = await computeDigest(day);
+    liveDigestCache = { day, at: Date.now(), digest: live };
+    return live;
+  }
   await ensureDigestSheet();
   const existing = await sheets().spreadsheets.values.get({
     spreadsheetId: SPREADSHEET_ID, range: `${DIGEST_SHEET}!A:C`,
@@ -2376,7 +2671,7 @@ async function getOrCreateDigest(day, { force = false } = {}) {
   const rows = existing.data.values || [];
   const idx  = rows.findIndex((r, i) => i > 0 && r[0] === day);
 
-  if (idx !== -1 && !force) {
+  if (idx !== -1 && !force && (day === vanDay() || digestRowIsFinal(day, rows[idx][1]))) {
     try { return JSON.parse(rows[idx][2]); } catch (_e) { /* corrupt row — recompute below */ }
   }
 
@@ -2426,7 +2721,7 @@ app.get('/api/proposalOpens', requireAuth, async (_req, res) => {
   try {
     // Annotated once inside the shared snapshot, so the Opens panel and the
     // Opens/Warm cards can never disagree about what counts as a real open.
-    const dataset = await getOutreachDataset();
+    const dataset = await getOutreachDatasetForDisplay(_req.query);
     const scope = outreachClientView(dataset, _req.query);
     if (!scope.ok) return res.status(400).json({ error: scope.reason, code: scope.code });
     res.json(scope.view?.opens || dataset.annotatedOpens);
@@ -2551,6 +2846,253 @@ function importManagedClientLeads({ clientId, campaignId, rows, dryRun }) {
 // Import-stage leads through the same primitives as the managed-client import —
 // one ColdEmail append, then the background outreach_leads mirror — and does
 // nothing else: no queue, sender, reservation, schedule or V2 activation.
+// Industrial Campaign 3 (staffing V4): new Import-stage leads with a sealed,
+// server-selected variant profile. Dry run unless dry_run is false. Never queues.
+app.post('/api/staffing/campaign-3/leads/import', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  try {
+    const result = await withAuth(() => importCampaign3Leads({
+      payload: body, dryRun,
+      readCorpus: readClientImportCorpus,
+      appendLeads: async leads => {
+        await sheets().spreadsheets.values.append({
+          spreadsheetId: SPREADSHEET_ID, range: CE_COL_RANGE, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
+          requestBody: { values: leads.map(lead => CE_COLUMNS.map(col => String(lead[col] ?? ''))) },
+        });
+        ceRowMap.clear();
+      },
+      mirrorLeads: async leads => {
+        if (outreachStateMode() !== 'off') mirrorOutreachLeadsInBackground(leads);
+        return { scheduled: outreachStateMode() !== 'off', leads: leads.length };
+      },
+      newId: () => Date.now().toString(36) + crypto.randomBytes(6).toString('hex'),
+    }));
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Campaign 3 Import]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Campaign 4 "HOLD Company Test" (integrations/campaign-4-import.js): new
+// Import-stage leads with a sealed Campaign 4 profile. Refuses any address
+// already in the database and any company that already has a ScaleLab lead
+// (Campaign 3 or earlier). Dry run unless dry_run is false. Never queues.
+app.post('/api/staffing/campaign-4/leads/import', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  try {
+    const result = await withAuth(() => importCampaign4Leads({
+      payload: body, dryRun,
+      readCorpus: readClientImportCorpus,
+      appendLeads: async leads => {
+        await sheets().spreadsheets.values.append({
+          spreadsheetId: SPREADSHEET_ID, range: CE_COL_RANGE, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
+          requestBody: { values: leads.map(lead => CE_COLUMNS.map(col => String(lead[col] ?? ''))) },
+        });
+        ceRowMap.clear();
+      },
+      mirrorLeads: async leads => {
+        if (outreachStateMode() !== 'off') mirrorOutreachLeadsInBackground(leads);
+        return { scheduled: outreachStateMode() !== 'off', leads: leads.length };
+      },
+      newId: () => Date.now().toString(36) + crypto.randomBytes(6).toString('hex'),
+    }));
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Campaign 4 Import]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// ── Insurance Campaign 1 (integrations/insurance-campaign*.js) ────────────────
+// Import: new Import-stage leads with a sealed Insurance Campaign 1 profile, in
+// the "Awaiting copy" state. Refuses any address already in the database and
+// any agency domain that already has a ScaleLab lead (any campaign). Dry run
+// unless dry_run is false. Never queues, routes or sends.
+app.post('/api/insurance/campaign-1/leads/import', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  try {
+    const result = await withAuth(() => importInsuranceLeads({
+      payload: body, dryRun,
+      readCorpus: readClientImportCorpus,
+      appendLeads: async leads => {
+        await sheets().spreadsheets.values.append({
+          spreadsheetId: SPREADSHEET_ID, range: CE_COL_RANGE, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
+          requestBody: { values: leads.map(lead => CE_COLUMNS.map(col => String(lead[col] ?? ''))) },
+        });
+        ceRowMap.clear();
+      },
+      mirrorLeads: async leads => {
+        if (outreachStateMode() !== 'off') mirrorOutreachLeadsInBackground(leads);
+        return { scheduled: outreachStateMode() !== 'off', leads: leads.length };
+      },
+      newId: () => Date.now().toString(36) + crypto.randomBytes(6).toString('hex'),
+    }));
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Insurance Campaign 1 Import]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Copy assignment: change final_hook and assign a copy variant per lead or by
+// rule (by final_hook / hook_segment / cohort), without re-importing. The only
+// field written is campaign_notes (the re-sealed profile), one compare-and-set
+// per lead. A variant whose slot has no copy is refused. Dry run unless dry_run
+// is false. Never queues, routes or sends.
+app.post('/api/insurance/campaign-1/leads/assign', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (!dryRun && (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase')) {
+    return res.status(409).json({ error: 'Insurance Campaign 1 assignment requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => assignInsuranceCopy({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('insurance_campaign_1_assign'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Insurance Campaign 1 Assign]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Read-only status: how many Insurance Campaign 1 leads exist, where each
+// stands (awaiting copy, assigned, send ready), and how many are queued or in
+// sequence. Counts only; costs one canonical corpus read.
+app.get('/api/insurance/campaign-1/status', requireAuth, async (_req, res) => {
+  try {
+    const corpus = await withAuth(() => readOutreachCorpus());
+    if (!corpus.ok) return res.status(503).json({ error: `outreach corpus unreadable: ${corpus.reason}`, code: 'corpus_unavailable' });
+    const leads = corpus.leads.filter(isInsuranceMarked);
+    const tally = keyOf => leads.reduce((acc, lead) => { const key = keyOf(lead) || '(blank)'; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+    const states = new Map(leads.map(lead => [lead, insuranceCopyState(lead)]));
+    const contacted = lead => Boolean(String(lead.lastEmailedAt || '').trim() || String(lead.emailStatus || '').trim() || Number(lead.emailStep) > 0);
+    const scalelabCap = Number(capacityFromEnv(configuredSenders()).clientLimits?.[DEFAULT_CLIENT_ID]?.daily) || 0;
+    const share = insuranceShareFromEnv(process.env, scalelabCap);
+    res.json({
+      campaignId: INSURANCE_CAMPAIGN_1.id, campaign: INSURANCE_CAMPAIGN_1.name, live: insuranceC1Live(), paused: !insuranceC1Live(),
+      dailyShare: { configured: share.share, allowanceToday: share.allowance, source: share.source, scalelabDailyCap: share.cap,
+        protectedForCampaigns3And4: C3_C4_PROTECTED_DAILY_SENDS },
+      copy: Object.fromEntries(INSURANCE_C1_HOOKS.map(hook => [hook, currentCopyVersion(hook) || 'empty'])),
+      leads: leads.length,
+      byStage: tally(lead => String(lead.stage || '').trim()),
+      byCopyState: tally(lead => states.get(lead)?.state),
+      byCohort: tally(lead => states.get(lead)?.cohort),
+      byFinalHook: tally(lead => states.get(lead)?.finalHook),
+      byHookSegment: tally(lead => states.get(lead)?.hookSegment),
+      catchAll: leads.filter(lead => states.get(lead)?.catchAll).length,
+      // Leads whose own values cannot fill their copy (a blank city, an address in
+      // the city field, a lead outside the hook's state): by hook and reason. A
+      // lead whose hook has no copy yet is not counted; there is nothing to render.
+      cannotRender: (() => {
+        const blocked = leads.map(lead => [states.get(lead)?.finalHook || '(blank)', insuranceRenderProblem(lead)]).filter(([, problem]) => problem);
+        return { total: blocked.length, assigned: leads.filter(lead => states.get(lead)?.state === 'Copy assigned, cannot render').length,
+          byReason: blocked.reduce((acc, [hook, problem]) => { const key = `${hook}: ${problem}`; acc[key] = (acc[key] || 0) + 1; return acc; }, {}) };
+      })(),
+      queued: leads.filter(lead => String(lead.stage || '').trim() === 'Queued').length,
+      withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
+      contacted: leads.filter(contacted).length,
+      sendable: leads.filter(lead => !insuranceSendBlock(lead)).length,
+    });
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[Insurance Campaign 1 Status]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Industrial Campaign 3 conversion (integrations/staffing-campaign-3-convert.js).
+// A never-contacted V1 / Campaign 2 Import-stage lead is refused by the import
+// because its own row already exists; conversion seals the V4 profile onto that
+// one row instead (same lead id, no second row). dry_run is the default and
+// writes nothing. A live run requires canonical (Supabase) reads and writes; each
+// lead is one compare-and-set through applyLeadChanges, mirrored to Sheets.
+async function readCampaign3ConvertCorpus() {
+  const [corpus, suppression] = await Promise.all([
+    readOutreachCorpus(),
+    sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${SUPPRESSION_SHEET}!A:A` }),
+  ]);
+  if (!corpus.ok) throw Object.assign(new Error(`outreach corpus unreadable: ${corpus.reason}`), { code: 'corpus_unavailable' });
+  const suppressedEmails = new Set((suppression.data.values || []).slice(1).map(row => normalizeEmail(row[0])).filter(Boolean));
+  return { leads: corpus.leads, suppressedEmails };
+}
+
+app.post('/api/staffing/campaign-3/leads/convert', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase') {
+    return res.status(409).json({ error: 'Campaign 3 conversion requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => convertCampaign3Leads({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState, releaseMarkers: change.releaseMarkers,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('campaign_3_convert'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Campaign 3 Convert]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.post('/api/staffing/v2/leads/import', requireAuth, async (req, res) => {
   const body = req.body || {};
   const dryRun = body.dry_run !== false;
@@ -2590,6 +3132,21 @@ app.post('/api/coldemail/import', requireAuth, async (req, res) => {
   if (isStaffingV2Marked({ campaign: String(campaign).trim(), campaign_notes })
     || String(campaign).trim() === STAFFING_CAMPAIGN_V2.emailTemplateId) {
     return res.status(422).json({ error: 'Industrial Staffing V2 leads use POST /api/staffing/v2/leads/import', code: 'use_staffing_v2_import' });
+  }
+  // Industrial Campaign 3 enters only through its own import, with its sealed profile.
+  if (isStaffingV4Marked({ campaign: String(campaign).trim(), campaign_notes })
+    || String(campaign).trim() === STAFFING_CAMPAIGN_V4.emailTemplateId) {
+    return res.status(422).json({ error: 'Industrial Campaign 3 leads use POST /api/staffing/campaign-3/leads/import', code: 'use_campaign_3_import' });
+  }
+  // Campaign 4 (HOLD Company Test) enters only through its own import, with its sealed profile.
+  if (isCampaign4Marked({ campaign: String(campaign).trim(), campaign_notes })
+    || String(campaign).trim() === STAFFING_CAMPAIGN_C4.emailTemplateId) {
+    return res.status(422).json({ error: 'HOLD Company Test leads use POST /api/staffing/campaign-4/leads/import', code: 'use_campaign_4_import' });
+  }
+  // Insurance Campaign 1 enters only through its own import, with its sealed profile.
+  if (isInsuranceMarked({ campaign: String(campaign).trim(), campaign_notes, leadNiche: normalizeNiche(lead_niche) })
+    || String(campaign).trim() === INSURANCE_CAMPAIGN_1.emailTemplateId) {
+    return res.status(422).json({ error: 'Insurance Campaign 1 leads use POST /api/insurance/campaign-1/leads/import', code: 'use_insurance_campaign_1_import' });
   }
   const leadNiche = normalizeNiche(lead_niche);
   if (!leadNiche) return res.status(422).json({ error: 'Lead niche is required' });
@@ -3177,7 +3734,7 @@ async function loadNextActionsView() {
 
 app.get('/api/leads/next-actions', requireAuth, async (req, res) => {
   try {
-    const { at: _cachedAt, ...view } = await nextActionsCache.get({ force: req.query.refresh === '1' });
+    const { at: _cachedAt, ...view } = await nextActionsCache.get(req.query.refresh === '1' ? { force: true } : { refreshAhead: true });
     res.json(view);
   } catch (e) {
     if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
@@ -3642,6 +4199,81 @@ app.post('/api/leads/:id/reply-override/reverse', requireAuth, async (req, res) 
   }
 });
 
+// ── REPLY TYPE CORRECTION (Analytics reply list) ────────────────────────────
+// A person fixes a reply the classifier read wrong, so analytics stop counting
+// it as the wrong type. Keyed to the OUTREACH lead, so a reply can be corrected
+// whether or not the lead is on the Pipeline board. It is the same append-only
+// reply_classification_override the lead panel writes (reply-overrides.js):
+// analytics, the Inbox and next-action labels follow it. It sends nothing,
+// suppresses or un-suppresses no one, and moves no stage; the provider
+// evidence stays exactly as it was, and a reversal retires the correction.
+function outreachLeadOverrideRow(row, leadId) {
+  return row.eventType === OVERRIDE_KIND.CLASSIFICATION
+    && (String(row.sourceLeadId || '') === leadId || String(row.leadId || '') === `CE-${leadId}`);
+}
+
+app.post('/api/coldemail/:id/reply-classification', requireAuth, async (req, res) => {
+  try {
+    const dataset = await withAuth(() => getOutreachDataset({ force: true }));
+    const scope = outreachClientView(dataset, req.query);
+    if (!scope.ok) return res.status(400).json({ error: scope.reason, code: scope.code });
+    const id = String(req.params.id || '').replace(/^CE-/, '').trim();
+    const lead = (scope.view.leads || []).find(row => String(row.id) === id);
+    if (!lead) return res.status(404).json({ error: 'lead not found in this workspace' });
+    const record = (scope.view.replyRecords || []).find(row => String(row.leadId) === id);
+    if (!record) return res.status(409).json({ error: 'this lead has no reply to classify' });
+    const built = buildClassificationOverride({
+      leadId: `CE-${id}`, by: String(req.body?.by || 'crm_user'), note: 'analytics reply list',
+      previousState: record.category, state: req.body?.state, reason: req.body?.reason,
+      subtype: req.body?.subtype || null,
+    });
+    if (!built.ok) return res.status(422).json({ error: built.error });
+    const next = built.record.next;
+    if (record.category === next.state && (record.unsubscribe === true) === (next.subtype === 'unsubscribe_request')) {
+      return res.json({ ok: true, unchanged: true, category: record.category });
+    }
+    const eventId = stableActivityId('reply-classification', [id, built.record.at, next.state, next.subtype || '']);
+    await withAuth(() => appendColdCallActivities([{ eventId, leadId: `CE-${id}`, sourceLeadId: id,
+      email: lead.email || '', company: lead.company || '', eventType: built.record.kind,
+      occurredAt: built.record.at, subject: 'Reply type corrected', content: next.reason,
+      metadata: JSON.stringify(built.record) }]));
+    res.json({ ok: true, eventId, override: built.record });
+  } catch (error) {
+    if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[Reply type correction]', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.post('/api/coldemail/:id/reply-classification/reverse', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id || '').replace(/^CE-/, '').trim();
+    const eventId = String(req.body?.eventId || '');
+    const rows = await withAuth(() => readIntegrationRows(COLD_CALL_ACTIVITY_SHEET, COLD_CALL_ACTIVITY_HEADER));
+    const original = rows.find(row => row.eventId === eventId && outreachLeadOverrideRow(row, id));
+    if (!original) return res.status(404).json({ error: 'correction not found for this lead' });
+    let parsed;
+    try { parsed = JSON.parse(original.metadata || '{}'); } catch (_) {
+      return res.status(409).json({ error: 'correction metadata is invalid; nothing was changed' });
+    }
+    if (parsed.status !== 'active') return res.status(409).json({ error: 'that record is not an active correction' });
+    const reversed = reverseOverride({ ...parsed, overrideId: original.eventId },
+      { by: String(req.body?.by || 'crm_user'), reason: req.body?.reason || 'undone from the Analytics reply list' });
+    const at = reversed.record.reversedAt;
+    const reversalId = stableActivityId('reply-classification-reversed', [original.eventId, at]);
+    if (rows.some(row => row.eventId === reversalId)) return res.json({ ok: true, duplicate: true, eventId: reversalId });
+    await withAuth(() => appendColdCallActivities([{ eventId: reversalId, leadId: original.leadId || `CE-${id}`,
+      sourceLeadId: original.sourceLeadId || '', email: original.email, company: original.company,
+      eventType: original.eventType, occurredAt: at, subject: 'Reply type correction undone',
+      content: reversed.record.reversalReason, metadata: JSON.stringify(reversed.record) }]));
+    res.json({ ok: true, duplicate: false, eventId: reversalId });
+  } catch (error) {
+    if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[Reply type correction reversal]', error.message);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // ── FALSE OPT-OUT CORRECTION ────────────────────────────────────────────────
 // The one supported way to lift an opt-out tag our own classifier invented. The
 // decision logic, every refusal and the audit record live in
@@ -3888,6 +4520,37 @@ async function writeCalendarSyncState(state) {
     { key: 'state', value: JSON.stringify(state), updatedAt: now });
 }
 
+// ── MANAGED-CLIENT CALENDARS ────────────────────────────────────────────────
+// A managed client's own calendar (Jole: Jorge's) feeds that client's meeting
+// ledger, read-only, through client-calendar.js. Separate checkpoint sheet from
+// ScaleLab's CalendarSync, one row per client, and its own flag per client
+// (JOLE_CALENDAR_SYNC_ENABLED), so neither sync can disturb the other.
+const CLIENT_CALENDAR_SYNC_SHEET = 'ClientCalendarSync';
+const CLIENT_CALENDAR_SYNC_HEADER = ['clientId', 'state', 'updatedAt'];
+
+async function readClientCalendarState(clientId) {
+  const rows = await readIntegrationRows(CLIENT_CALENDAR_SYNC_SHEET, CLIENT_CALENDAR_SYNC_HEADER);
+  const row = rows.find(item => item.clientId === clientId);
+  if (!row || !row.state) return {};
+  // A corrupt checkpoint must stop the sync, never silently restart it.
+  return JSON.parse(row.state);
+}
+
+async function writeClientCalendarState(clientId, state) {
+  await upsertIntegrationRow(CLIENT_CALENDAR_SYNC_SHEET, CLIENT_CALENDAR_SYNC_HEADER, 'clientId',
+    { clientId, state: JSON.stringify(state), updatedAt: new Date().toISOString() });
+}
+
+const clientCalendarSyncs = new Map(['jole'].map(clientId => [clientId, createClientCalendarSync({
+  clientId,
+  fetchChanges: params => fetchCalendarChanges(params),
+  readState: () => withAuth(() => readClientCalendarState(clientId)),
+  writeState: state => withAuth(() => writeClientCalendarState(clientId, state)),
+  loadLeads: async () => (await withAuth(() => getOutreachDataset())).leads || [],
+  getStore: () => getLedgerStore(),
+  log: console,
+})]));
+
 /**
  * One page-walk of the Calendar API. Returns a result shaped for nextSyncState,
  * so a failure or an expired token can never advance the checkpoint.
@@ -4067,8 +4730,10 @@ async function applyCalendarPlanItem(item, context) {
       };
       // Human-owned stage safety is fail-closed: hold before creating the card.
       if (stageRequiresHold('call_booked')) await withAuth(() => applyManualHold(boardId, boardLead.email));
-      await withAuth(() => appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: SHEET_NAME,
+      const atomicIdentity = scaleLabOwner(ceLead) && scaleLabRoutingConfig()?.mode === 'apply';
+      const write = await withAuth(() => appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: SHEET_NAME, atomicIdentity,
         values: [...COLUMNS.map(field => String(boardLead[field] ?? '')), '', '', '', meetingAt, '', ''] }));
+      if (atomicIdentity && write.duplicate) return { ok: false, error: 'Pipeline card changed during booking; refresh and retry' };
       createdBoard = true;
       context.boardLeads.push(boardLead);
       const promotionEventId = stableActivityId('pipeline-promotion', [ceLead.id, boardId, 'call_booked', PROMOTION_TRIGGER.MEETING_BOOKED]);
@@ -4339,7 +5004,7 @@ app.get('/api/leads/:id/sequence', requireAuth, async (req, res) => {
       ? resolveSequenceThread(ctx.activities, { senderInboxId: senderProof.senderInboxId }) : null;
     const senders = configuredSenders();
     const sender = senderProof.ok ? senders.find(item => item.id === senderProof.senderInboxId) : null;
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     const senderCount = sender ? (senderCountsToday(ctx.allActivities, dayKey).get(sender.id) || 0) : null;
     const globalCount = successfulSendCountToday(ctx.allActivities, dayKey);
     const globalLimit = capacityFromEnv(senders).globalDailyLimit;
@@ -5119,7 +5784,7 @@ const {
 // Temporary recipient-provider gate: one domain-level MX cache for the server.
 const recipientProviderClassifier = createProviderClassifier();
 const {
-  assignBatch, planSenderRebalance, nextSendDayHorizon,
+  assignBatch, planSenderRebalance, nextSendDayHorizon, scopedBalanceInput, coldAssignableSenders,
 } = require('./integrations/sender-balance');
 const { staffingLaunchState } = require('./integrations/staffing-launch-gate');
 app.get('/api/staffing/launch-readiness', requireAuth, async (_req, res) => {
@@ -5168,8 +5833,8 @@ app.post('/api/coldemail/queue', requireAuth, async (req, res) => {
       // 'auto': one capacity-weighted inbox per lead, from the same canonical
       // state loadState() just read, plus the durable send lock's open rows.
       assignSenders: senderInboxId === AUTO_SENDER ? (batch, state) => (state.lockedLeadIds instanceof Set
-        ? assignBatch({ batch, input: { ...state, senders: configuredSenders(), lockedLeadIds: state.lockedLeadIds,
-          horizon: nextSendDayHorizon(new Date()), env: process.env } })
+        ? assignBatch({ batch, input: { ...state, senders: coldAssignableSenders(configuredSenders()), lockedLeadIds: state.lockedLeadIds,
+          horizon: nextSendDayHorizon(new Date()), now: Date.now(), env: process.env } })
         : { assignments: new Map(), refused: [{ leadId: batch[0]?.id || '',
           reason: 'automatic sender assignment requires Supabase canonical state and the durable send lock' }] })
         : undefined,
@@ -5186,7 +5851,6 @@ app.post('/api/coldemail/queue', requireAuth, async (req, res) => {
         if (!route.ok) return route;
         const versionRoute = validateCampaignVersionRoute({ niche: lead.leadNiche || lead.tradeType, emailTemplateId, campaignVersionId });
         if (!versionRoute.ok) return versionRoute;
-        if (emailTemplateId === ROOFING_SURVEY_TEMPLATE && !qualifyRoofingLead(lead).ok) return { ok: false, reason: 'Insufficient roofing-business evidence' };
         return { ok: true };
       },
       applyChanges: async changes => {
@@ -5236,7 +5900,8 @@ app.post('/api/coldemail/queue', requireAuth, async (req, res) => {
 // else, one compare-and-set per lead, and never runs beside a send pass.
 
 async function unresolvedReservationLeadIds() {
-  const listed = await listUnresolvedReservations();
+  // Balancing must also exclude fresh reservations, not only expired leases.
+  const listed = await listUnresolvedReservations(process.env, { includeActive: true });
   if (listed.enabled === false) throw new Error('Durable send lock is disabled; sender balancing refuses to run without it');
   return new Set(['sentUnconfirmed', 'reconciliationRequired', 'staleReserved', 'expiredSending']
     .flatMap(key => listed[key] || [])
@@ -5254,15 +5919,19 @@ async function loadSenderBalanceInput() {
     leads: corpus.leads, activities: dataset.activities || [], boardLeads: dataset.boardLeads || [],
     suppressedEmails: dataset.suppressedEmails || new Set(),
     lockedLeadIds: await unresolvedReservationLeadIds(),
-    senders: configuredSenders(), horizon: nextSendDayHorizon(new Date()), env: process.env,
+    // Never plan a move onto a cold-held or out-of-pool inbox (coldAssignableSenders).
+    senders: coldAssignableSenders(configuredSenders()), horizon: nextSendDayHorizon(new Date()), now: Date.now(), env: process.env,
   };
 }
 
-// 06:55–12:00 Pacific on weekdays: the send windows and their passes.
-function insideSendWindow(now = new Date()) {
-  const pacific = new Date(now.toLocaleString('en-US', { timeZone: 'America/Vancouver' }));
+// Protect Jole's earlier first window too. A scoped, idle-only Jole refill is
+// allowed between normal runs; ordinary and cross-client operator calls are not.
+function insideSendWindow(now = new Date(), client) {
+  const pacific = new Date(now.toLocaleString('en-US', { timeZone: BUSINESS_TIMEZONE }));
   const minutes = pacific.getHours() * 60 + pacific.getMinutes();
-  return ![0, 6].includes(pacific.getDay()) && minutes >= 6 * 60 + 55 && minutes < 12 * 60;
+  const start = client === 'scalelab' ? 6 * 60 + 55 : 4 * 60 + 55;
+  const end = client === 'jole' ? 10 * 60 : 12 * 60;
+  return ![0, 6].includes(pacific.getDay()) && minutes >= start && minutes < end;
 }
 
 const SENDER_REBALANCE_MAX_MOVES = 400;
@@ -5271,26 +5940,30 @@ let senderRebalanceInFlight = false;
 function senderBalanceView(plan) {
   return {
     horizon: new Date(plan.horizon).toISOString(), bufferRatio: plan.bufferRatio,
-    formula: 'load = pinned follow-ups due by horizon + assigned movable step-1; phase A fills every inbox to dailyLimit (donors keep dailyLimit); phase B fills to target = dailyLimit + ceil(dailyLimit × bufferRatio) (donors keep target)',
+    formula: 'load = pinned follow-ups due by horizon + assigned movable step-1; remainingCapacity = min(dailyLimit - successful physical-mailbox sends on planning day, remaining normal windows × per-window cap); phase A fills remainingCapacity; phase B fills remainingCapacity plus buffer; donors keep the same phase floor',
     before: plan.before, after: plan.after, hardShortages: plan.hardShortages, shortages: plan.shortages, excluded: plan.excluded,
     moves: plan.moves.map(({ leadId, from, to, niche }) => ({ leadId, from, to, niche })),
   };
 }
 
-async function runSenderRebalance({ trigger, apply }) {
+async function runSenderRebalance({ trigger, apply, client, bufferRatio, allowBetweenRuns = false }) {
   if (senderRebalanceInFlight) return { status: 409, error: 'A sender rebalance is already running' };
   if (apply && (agentState.running || automationLaunchReserved)) {
     return { status: 409, error: 'An agent pass is active or launching; sender assignments are not changed beside it' };
   }
-  if (apply && insideSendWindow()) {
-    return { status: 409, error: 'Sender assignments are not changed between 06:55 and 12:00 Pacific on weekdays' };
+  if (apply && insideSendWindow(new Date(), client) && !(client === 'jole' && allowBetweenRuns === true)) {
+    return { status: 409, error: 'Sender assignments are not changed during sending hours without a scoped idle-only Jole refill' };
   }
   senderRebalanceInFlight = true;
   // Holding the launch reservation keeps any agent pass from starting while
   // assignments are being written; the refill runs well clear of a send tick.
   if (apply) automationLaunchReserved = true;
   try {
-    const input = await withAuth(() => loadSenderBalanceInput());
+    if (apply) {
+      const { assertSendQuotaIdle } = require('./integrations/send-quota-inspection');
+      assertSendQuotaIdle(await readSendQuotaState());
+    }
+    const input = scopedBalanceInput(await withAuth(() => loadSenderBalanceInput()), { client, bufferRatio });
     const plan = planSenderRebalance(input);
     const view = senderBalanceView(plan);
     if (!apply) return { status: 200, applied: false, ...view };
@@ -5349,9 +6022,10 @@ async function runSenderRebalance({ trigger, apply }) {
 }
 
 // Read-only plan: what the refill would move right now, and why.
-app.get('/api/ops/sender-balance', requireAuth, async (_req, res) => {
+app.get('/api/ops/sender-balance', requireAuth, async (req, res) => {
   try {
-    const result = await runSenderRebalance({ trigger: 'ops_plan', apply: false });
+    const result = await runSenderRebalance({ trigger: 'ops_plan', apply: false,
+      client: req.query.client, bufferRatio: req.query.bufferRatio });
     res.status(result.status).json(result);
   } catch (error) {
     if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
@@ -5360,9 +6034,10 @@ app.get('/api/ops/sender-balance', requireAuth, async (_req, res) => {
   }
 });
 
-app.post('/api/ops/sender-balance', requireAuth, async (_req, res) => {
+app.post('/api/ops/sender-balance', requireAuth, async (req, res) => {
   try {
-    const result = await runSenderRebalance({ trigger: 'ops_manual', apply: true });
+    const result = await runSenderRebalance({ trigger: 'ops_manual', apply: true,
+      client: req.query.client, bufferRatio: req.query.bufferRatio, allowBetweenRuns: req.body?.allowBetweenRuns === true });
     res.status(result.status).json(result);
   } catch (error) {
     if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
@@ -5538,7 +6213,7 @@ function archiveFacets(rows) {
 
 app.get('/api/archive', requireAuth, async (req, res) => {
   try {
-    const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
+    const dataset = await withAuth(() => getOutreachDatasetForDisplay(req.query));
     const scope = outreachClientView(dataset, req.query);
     if (!scope.ok) return res.status(400).json({ error: scope.reason, code: scope.code });
     let unresolved = null;
@@ -5735,6 +6410,80 @@ app.post('/api/ops/offer-retirement/:offerId', requireAuth, async (req, res) => 
   }
 });
 
+// ── Client offboarding: archive every lead of an offboarded managed client ──
+// Read-only dry run, then bounded batches exactly like an offer retirement.
+// Only a client whose config says lifecycleStatus "offboarded" qualifies, and
+// only leads that resolve to that client without conflict are planned.
+function planOffboardingFrom(inputs, clientId, archivedBy, now = new Date()) {
+  return planClientOffboarding({
+    clientId, leads: inputs.leads, activities: inputs.dataset.activities || [],
+    unresolvedByLead: inputs.unresolvedByLead, archivedBy, source: 'client_offboarding', now, stableId: stableActivityId,
+  });
+}
+function offboardingClient(raw) {
+  const resolved = resolveClientId(raw);
+  if (!resolved.ok) return null;
+  const client = getManagedClientConfig(resolved.clientId);
+  return client.isDefault || client.lifecycleStatus !== 'offboarded' ? null : client;
+}
+
+app.get('/api/ops/client-offboarding/:clientId', requireAuth, async (req, res) => {
+  const client = offboardingClient(req.params.clientId);
+  if (!client) return res.status(404).json({ error: 'not an offboarded managed client' });
+  try {
+    const inputs = await loadArchiveInputs();
+    const plan = planOffboardingFrom(inputs, client.id, 'dry_run');
+    res.json({ dryRun: true, client: plan.client, summary: plan.summary, toArchive: { leads: plan.leadPlans.length } });
+  } catch (error) {
+    if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[client-offboarding plan]', error.message);
+    res.status(503).json({ error: 'Offboarding plan could not be computed: ' + error.message });
+  }
+});
+
+// Apply one bounded batch. Body: { by, expectedLeads, limit }. expectedLeads
+// must equal the dry run's toArchive.leads; any drift refuses. Repeat until
+// nothing is left; a repeat after completion is a no-op.
+app.post('/api/ops/client-offboarding/:clientId', requireAuth, async (req, res) => {
+  const client = offboardingClient(req.params.clientId);
+  if (!client) return res.status(404).json({ error: 'not an offboarded managed client' });
+  const by = String(req.body?.by || '').trim();
+  if (!by) return res.status(422).json({ error: 'by is required (who is archiving)' });
+  const blocked = archiveMutationBlocked();
+  if (blocked) return res.status(409).json({ error: blocked });
+  if (archiveRunInFlight) return res.status(409).json({ error: 'An archive run is already in progress' });
+  archiveRunInFlight = true;
+  automationLaunchReserved = true;
+  try {
+    const inputs = await loadArchiveInputs();
+    const plan = planOffboardingFrom(inputs, client.id, by);
+    if (Number(req.body?.expectedLeads) !== plan.leadPlans.length) {
+      return res.status(409).json({ error: 'The plan changed since it was reviewed; re-run the dry run', summary: plan.summary, toArchive: { leads: plan.leadPlans.length } });
+    }
+    const limit = Math.min(ARCHIVE_BATCH_MAX, Math.max(1, parseInt(req.body?.limit, 10) || 100));
+    const batch = plan.leadPlans.slice(0, limit);
+    const eventsAppended = await withAuth(() => appendMissingEvents(batch.map(item => item.event), inputs.dataset.activities));
+    const results = await applyArchivePlans(batch);
+    invalidateOutreachCache('client_offboarding');
+    ceRowMap.clear();
+    const count = status => results.filter(item => item.status === status).length;
+    const remainingLeads = plan.leadPlans.length - count('succeeded') - count('unchanged');
+    console.log('[client-offboarding] ' + client.id + ': ' + count('succeeded') + '/' + batch.length + ' lead(s) archived ('
+      + count('unchanged') + ' unchanged, ' + count('refused') + ' refused, ' + count('conflict') + ' conflict, '
+      + count('failed') + ' failed); events +' + eventsAppended + '; ' + remainingLeads + ' left; by ' + by);
+    res.json({ applied: true, client: plan.client, batch: batch.length, eventsAppended,
+      succeeded: count('succeeded'), unchanged: count('unchanged'), refused: count('refused'), conflict: count('conflict'), failed: count('failed'),
+      remainingLeads, results: results.filter(item => item.status !== 'succeeded') });
+  } catch (error) {
+    if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[client-offboarding apply]', error.message);
+    res.status(503).json({ error: 'Offboarding batch failed: ' + error.message });
+  } finally {
+    archiveRunInFlight = false;
+    automationLaunchReserved = false;
+  }
+});
+
 // Archive one lead by hand (the general feature). Body: { by, reason? }.
 app.post('/api/archive/leads/:id', requireAuth, async (req, res) => {
   const by = String(req.body?.by || '').trim();
@@ -5867,8 +6616,8 @@ function scopedOutreachStats(dataset, view) {
     scope: { scope: 'active', activeLeads: view.rows.length, definition: 'This client only.' },
     senderAnalytics: buildSenderAnalytics({
       leads: view.leads.filter(lead => view.rows.some(row => String(row.id) === String(lead.id))),
-      activities: view.activeActivities, senders: view.senderRows,
-      replyCategoryByLead: categoryByLead,
+      activities: view.activeActivities, senders: listedSenders(view.senderRows),
+      replyCategoryByLead: categoryByLead, holds: coldSenderHolds(),
     }),
     historical: {
       scope: 'historical', includesArchived: true, archivedLeads: view.archivedRows.length,
@@ -5881,7 +6630,7 @@ function scopedOutreachStats(dataset, view) {
 
 app.get('/api/coldemail/stats', requireAuth, async (req, res) => {
   try {
-    const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
+    const dataset = await withAuth(() => getOutreachDatasetForDisplay(req.query));
     const scope = outreachClientView(dataset, req.query);
     if (!scope.ok) return res.status(400).json({ error: scope.reason, code: scope.code });
     if (scope.view) return res.json(scopedOutreachStats(dataset, scope.view));
@@ -5906,7 +6655,7 @@ app.get('/api/coldemail/stats', requireAuth, async (req, res) => {
 // Alias under the newer naming. Same shared snapshot, same numbers.
 app.get('/api/coldemail/summary', requireAuth, async (req, res) => {
   try {
-    const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
+    const dataset = await withAuth(() => getOutreachDatasetForDisplay(req.query));
     const scope = outreachClientView(dataset, req.query);
     if (!scope.ok) return res.status(400).json({ error: scope.reason, code: scope.code });
     if (scope.view) return res.json(scopedOutreachStats(dataset, scope.view));
@@ -5931,7 +6680,7 @@ app.get('/api/coldemail/summary', requireAuth, async (req, res) => {
 // so opening a drill-down costs no sheet read at all.
 app.get('/api/coldemail/replies', requireAuth, async (req, res) => {
   try {
-    const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
+    const dataset = await withAuth(() => getOutreachDatasetForDisplay(req.query));
     const scope = outreachClientView(dataset, req.query);
     if (!scope.ok) return res.status(400).json({ error: scope.reason, code: scope.code });
     const view = scope.view || dataset;
@@ -5985,6 +6734,18 @@ app.post('/api/coldemail', requireAuth, async (req, res) => {
   if (isStaffingV2Marked({ ...lead, campaign: String(lead.campaign || '').trim() })
     || String(lead.campaign || '').trim() === STAFFING_CAMPAIGN_V2.emailTemplateId) {
     return res.status(422).json({ error: 'Industrial Staffing V2 leads use POST /api/staffing/v2/leads/import', code: 'use_staffing_v2_import' });
+  }
+  if (isStaffingV4Marked({ ...lead, campaign: String(lead.campaign || '').trim() })
+    || String(lead.campaign || '').trim() === STAFFING_CAMPAIGN_V4.emailTemplateId) {
+    return res.status(422).json({ error: 'Industrial Campaign 3 leads use POST /api/staffing/campaign-3/leads/import', code: 'use_campaign_3_import' });
+  }
+  if (isCampaign4Marked({ ...lead, campaign: String(lead.campaign || '').trim() })
+    || String(lead.campaign || '').trim() === STAFFING_CAMPAIGN_C4.emailTemplateId) {
+    return res.status(422).json({ error: 'HOLD Company Test leads use POST /api/staffing/campaign-4/leads/import', code: 'use_campaign_4_import' });
+  }
+  if (isInsuranceMarked({ ...lead, campaign: String(lead.campaign || '').trim() })
+    || String(lead.campaign || '').trim() === INSURANCE_CAMPAIGN_1.emailTemplateId) {
+    return res.status(422).json({ error: 'Insurance Campaign 1 leads use POST /api/insurance/campaign-1/leads/import', code: 'use_insurance_campaign_1_import' });
   }
   // Same choke point as the CSV import: validate format and reject junk,
   // then dedupe against the sheet — this path previously had neither, so a
@@ -6168,6 +6929,9 @@ app.put('/api/coldemail/:id', requireAuth, rejectArchived('coldemail'), async (r
     });
     const notesRefusal = staffingV2CampaignNotesRefusal(current, vals[0][CE_EDITABLE_COLUMNS.indexOf('campaign_notes')]);
     if (notesRefusal) return res.status(422).json({ error: notesRefusal, code: STAFFING_V2_PROFILE_READ_ONLY });
+    // Nor may it queue an Insurance Campaign 1 lead that has no assigned copy.
+    const insuranceQueue = insuranceQueueRefusal(current, Object.fromEntries(CE_EDITABLE_COLUMNS.map((col, i) => [col, vals[0][i]])));
+    if (insuranceQueue) return res.status(422).json({ error: insuranceQueue, code: 'insurance_campaign_1_held' });
     await withAuth(async () => {
       await sheets().spreadsheets.values.update({
         spreadsheetId:   SPREADSHEET_ID,
@@ -6271,8 +7035,11 @@ app.post('/api/coldemail/:id/promote', requireAuth, rejectArchived('coldemail'),
         valueInputOption: 'RAW', requestBody: { values: [[meetingAt || identity.boardLead.meetingAt || '', outcome || identity.boardLead.outcome || '']] },
       }));
     } else {
-      await withAuth(() => appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: SHEET_NAME,
-        values: [...COLUMNS.map(field => String(boardLead[field] ?? '')), '', '', '', meetingAt, outcome, String(req.body?.conversationContext || '').trim().slice(0, 10000)] }));
+      const atomicIdentity = scaleLabOwner(ceLead) && scaleLabRoutingConfig()?.mode === 'apply';
+      const write = await withAuth(() => appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: SHEET_NAME,
+        values: [...COLUMNS.map(field => String(boardLead[field] ?? '')), '', '', '', meetingAt, outcome, String(req.body?.conversationContext || '').trim().slice(0, 10000)],
+        atomicIdentity }));
+      if (atomicIdentity && write.duplicate) return res.status(409).json({ error: 'Pipeline card changed during promotion; refresh and retry.' });
     }
 
     const eventId = stableActivityId('pipeline-promotion', [ceLead.id, boardId, decision.targetStage, PROMOTION_TRIGGER.MANUAL]);
@@ -6415,6 +7182,7 @@ function gmailInboxOptions() {
     clientId: sender.clientId || DEFAULT_CLIENT_ID,
     ...(sender.allowedCampaignIds ? { allowedCampaignIds: [...sender.allowedCampaignIds] } : {}),
     ...(sender.configuredDailyLimit !== undefined ? { configuredDailyLimit: sender.configuredDailyLimit } : {}),
+    ...(sender.hardDailyCap !== undefined ? { hardDailyCap: sender.hardDailyCap } : {}),
     ...(sender.policyBlockers?.length ? { policyBlockers: [...sender.policyBlockers] } : {}),
     // Managed inboxes: operational readiness and send authority, kept apart.
     ...(sender.preparationBlockers ? {
@@ -6466,23 +7234,33 @@ async function gmailInboxStatus() {
   let inboundHealth = null;
   try {
     const dataset = await getOutreachDataset();
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     sentToday = senderCountsToday(dataset.activities || [], dayKey);
     observers = observerHealth(dataset.mailboxObservationState || [], {
       senderIds: observableSenders(senders).map(item => item.id),
     });
     inboundHealth = {
       jole: clientInboundHealth({
-        clientId: 'jole', senders, observerRows: dataset.mailboxObservationState || [],
+        clientId: 'jole', senders, leads: dataset.leads || [], observerRows: dataset.mailboxObservationState || [],
         activities: dataset.activities || [],
       }),
     };
   } catch (_) { /* status-only fallback: registry remains visible */ }
+  // A cold hold (COLD_SENDER_HOLDS) stops every cold send from that inbox, so
+  // the status shows it as not sending: no eligibility, no remaining capacity,
+  // and the hold reason. Display only — the send gates read the holds directly.
+  const holds = coldSenderHolds();
   return {
-    inboxes: inboxes.map(inbox => {
+    // Owner-archived mailboxes are not listed (see archived-mailboxes.js).
+    inboxes: listedSenders(inboxes).map(rawInbox => {
+      const holdReason = holds.get(rawInbox.id) || null;
+      const inbox = holdReason
+        ? { ...rawInbox, sendEligible: false, sendingActive: false, coldHold: holdReason,
+          coldHoldLabel: /archived/.test(holdReason) ? 'Archived' : 'Held' }
+        : rawInbox;
       const observer = observers.find(item => item.senderInboxId === inbox.id) || null;
       const sent = sentToday.get(inbox.id) || 0;
-      const remaining = Math.max(0, Number(inbox.dailyLimit || 0) - sent);
+      const remaining = holdReason ? 0 : Math.max(0, Number(inbox.dailyLimit || 0) - sent);
       const auth = {
         authenticated: inbox.credentialConfigured,
         identityVerified: inbox.identityVerified,
@@ -6507,7 +7285,7 @@ async function gmailInboxStatus() {
         controls: {
           canMarkReady: inbox.status === 'warming',
           canActivate: (inbox.status === 'ready' || inbox.status === 'paused') && blockers.length === 0,
-          canPause: inbox.status === 'active',
+          canPause: inbox.status === 'active' && !holdReason,
           activationBlockers: blockers,
         },
       };
@@ -6532,7 +7310,12 @@ app.get('/api/integrations/gmail-inboxes', requireAuth, async (req, res) => {
     if (req.query.client !== undefined) {
       const client = resolveClientId(req.query.client);
       if (!client.ok) return res.status(400).json({ error: client.reason, code: client.code });
-      return res.json({ ...status, inboxes: filterInboxesForClient(status.inboxes, client.clientId) });
+      const inboxes = filterInboxesForClient(status.inboxes, client.clientId);
+      const limits = status.capacity.clientLimits[client.clientId] || { daily: 0, perRun: 0 };
+      return res.json({ inboxes, capacity: { activeSenders: inboxes.filter(item => item.sendEligible).length,
+        globalDailyLimit: limits.daily, globalPerRunLimit: limits.perRun,
+        clientLimits: { [client.clientId]: limits } },
+        inboundHealth: status.inboundHealth?.[client.clientId] ? { [client.clientId]: status.inboundHealth[client.clientId] } : {} });
     }
     res.json(status);
   } catch (error) { res.status(500).json({ error: error.message }); }
@@ -6545,9 +7328,13 @@ app.get('/api/integrations/gmail-inboxes', requireAuth, async (req, res) => {
 // background quota pressure.
 app.get('/api/ops/send-audit', requireAuth, (req, res) => {
   const date = String(req.query.date || '').trim()
-    || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    || new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return res.status(422).json({ error: 'date must be YYYY-MM-DD' });
-  const child = spawn('node', ['scripts/audit-gmail-crm-sends.js', `--date=${date}`], {
+  // ?client= audits one managed client's inboxes. Its absence is the ScaleLab audit.
+  const client = req.query.client === undefined ? null : resolveClientId(req.query.client);
+  if (client && !client.ok) return res.status(422).json({ error: client.reason });
+  const scoped = client && client.clientId !== DEFAULT_CLIENT_ID ? [`--client=${client.clientId}`] : [];
+  const child = spawn('node', ['scripts/audit-gmail-crm-sends.js', `--date=${date}`, ...scoped], {
     cwd: __dirname, env: process.env,
   });
   let stdout = '', stderr = '';
@@ -6862,6 +7649,26 @@ app.post('/api/ops/agent-v2/kill-switch', requireAuth, async (req, res) => {
   }
 });
 
+// Read-only: every stored inbound reply, of every client and campaign, re-read
+// from the prospect's own words with the explicit opt-out rule
+// (integrations/opt-out-scan.js). Reports each opt-out and whether its address
+// is on the global Suppression list. Writes nothing; fails closed when the
+// Suppression list cannot be read.
+app.get('/api/ops/opt-out-scan', requireAuth, async (req, res) => {
+  try {
+    const [dataset, suppressedEmails] = await Promise.all([
+      withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' })),
+      withAuth(() => readSuppressionStrict()),
+    ]);
+    res.json({ scannedAt: new Date().toISOString(),
+      ...scanStoredOptOuts({ leads: dataset.leads, activities: dataset.activities, suppressedEmails }) });
+  } catch (error) {
+    if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[opt-out scan]', error.message);
+    res.status(503).json({ error: 'Opt-out scan could not read the ledger or the Suppression list', code: 'scan_unavailable' });
+  }
+});
+
 app.get('/api/ops/conversation-state/:leadId', requireAuth, async (req, res) => {
   try {
     const dataset = await withAuth(() => getOutreachDataset({ force: req.query.refresh === '1' }));
@@ -6999,9 +7806,36 @@ app.get('/api/ops/jole-inbound-health', requireAuth, async (_req, res) => {
     const senders = configuredSenders();
     const dataset = await getOutreachDataset({ force: true });
     res.json(clientInboundHealth({
-      clientId: 'jole', senders, observerRows: dataset.mailboxObservationState || [],
+      clientId: 'jole', senders, leads: dataset.leads || [], observerRows: dataset.mailboxObservationState || [],
       activities: dataset.activities || [],
     }));
+  } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+// Unowned inbound evidence belongs to the operator, never to a tenant. No
+// message body or prospect identity is returned before ownership is resolved.
+app.get('/api/ops/mailbox-ownership-review', requireAuth, async (_req, res) => {
+  try {
+    const dataset = await getOutreachDataset();
+    const records = (dataset.activities || []).filter(row => row.eventType === 'gmail_ownership_review')
+      .map(row => {
+        let data;
+        try { data = typeof row.metadata === 'object' ? row.metadata : JSON.parse(row.metadata || '{}'); } catch (_) { data = {}; }
+        return { eventId: row.eventId, occurredAt: row.occurredAt, senderInboxId: data.senderInboxId,
+          gmailMessageId: data.gmailMessageId, gmailThreadId: data.gmailThreadId, reason: data.reason };
+      }).sort((a, b) => String(b.occurredAt || '').localeCompare(String(a.occurredAt || '')));
+    res.json({ operatorOnly: true, total: records.length, records: records.slice(0, 200) });
+  } catch (_) { res.status(503).json({ error: 'Mailbox ownership review is unavailable' }); }
+});
+
+// Read-only: how this client's mail is failing, by class, inbox and domain, from
+// the activity ledger. No Gmail call, no send, no write.
+app.get('/api/ops/client-delivery-health', requireAuth, async (req, res) => {
+  try {
+    const client = resolveClientId(req.query.client);
+    if (!client.ok) return res.status(422).json({ error: client.reason });
+    const dataset = await getOutreachDataset();
+    res.json(clientDeliveryHealth({ clientId: client.clientId, senders: configuredSenders(), leads: dataset.leads || [], activities: dataset.activities || [] }));
   } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
@@ -7014,10 +7848,8 @@ app.get('/api/ops/mailbox-diagnostic', requireAuth, async (req, res) => {
       const row = (dataset.mailboxObservationState || []).find(row => row[0] === sender.id) || [];
       const trace = [];
       try {
-        // Same client scope as the agent's observer: an inbox never matches
-        // another client's leads.
-        const owner = require('./integrations/clients/ownership').resolveSenderClient(sender);
-        const scopedLeads = owner.ok ? leadsInEmailScope(dataset.leads, owner.clientId) : dataset.leads;
+        // Use the same proven historical-conversation scope as the observer.
+        const scopedLeads = mailboxLeadScope(dataset.leads, sender, dataset.activities || []);
         const observation = await observeMailbox({ ...mailbox, senderInboxId: sender.id, senderEmail: mailbox.email,
           leads: scopedLeads, activities: dataset.activities, historyId: row[1] || null,
           lastSuccessfulObservationAt: row[2] || null, previousHealth: row[5] || null,
@@ -7265,7 +8097,7 @@ app.get('/api/outreach/routing-options', requireAuth, (_req, res) => {
         offerVersion: version.offerVersion, status: version.status,
       }));
     res.json({ niches: LEAD_TYPE_IDS, leadTypes: LEAD_TYPES.map(type => ({ id: type.id, label: type.label })),
-      inboxes: gmailInboxOptions(), versions, templates: EMAIL_TEMPLATES, staffingLaunch: staffingLaunchState() });
+      inboxes: listedSenders(gmailInboxOptions()), versions, templates: EMAIL_TEMPLATES, staffingLaunch: staffingLaunchState() });
   }
   catch (error) { res.status(500).json({ error: error.message }); }
 });
@@ -7288,8 +8120,126 @@ app.post('/api/integrations/gmail-inboxes/:id/verify', requireAuth, async (req, 
       return res.status(404).json({ error: 'Gmail inbox is not registered' });
     }
     res.json(await verifyGmailInbox(entry));
-  } catch (error) { res.status(422).json({ error: error.message }); }
+  } catch (error) {
+    const workspaceReviewRequired = /access_not_configured|admin_policy_enforced/i.test(String(error.message || ''));
+    res.status(422).json({ error: error.message,
+      ...(workspaceReviewRequired ? { actionRequired: 'workspace_admin_app_access',
+        // OAuth client IDs are public identifiers, not credentials. Never return
+        // the client secret, token, request config or raw provider response.
+        oauthClientId: req.params.id === 'primary' ? process.env.GOOGLE_CLIENT_ID : process.env.GMAIL_SECONDARY_GOOGLE_CLIENT_ID,
+        requiredScope: 'https://www.googleapis.com/auth/gmail.modify' } : {}) });
+  }
 });
+
+// ── ScaleLab reply screen (fast reply mode) ─────────────────────────────────
+// Owner-only actions behind the dashboard auth. Nothing sends without the
+// Send button; Send goes through the human_reply final gate and a durable
+// reservation in the original inbox and Gmail thread.
+function fastReplyGuard(res) {
+  const config = fastReplyConfig();
+  if (!config.enabled) { res.status(404).json({ error: 'fast reply mode is off' }); return null; }
+  return config;
+}
+function gmailClientForInbox(inboxId) {
+  const sender = configuredSenders().find(item => item.id === inboxId);
+  if (!sender) throw new Error(`inbox ${inboxId} is not configured`);
+  let auth;
+  if (sender.id === 'primary') {
+    auth = new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_REDIRECT_URI);
+    auth.setCredentials(JSON.parse(process.env.GMAIL_TOKEN_JSON || '{}'));
+  } else {
+    const entry = withDefaultInboxes(parseGmailInboxRegistry()).find(item => item.id === sender.id);
+    if (!entry) throw new Error(`inbox ${inboxId} is not registered`);
+    auth = new google.auth.OAuth2(process.env.GMAIL_SECONDARY_GOOGLE_CLIENT_ID, process.env.GMAIL_SECONDARY_GOOGLE_CLIENT_SECRET,
+      process.env.GMAIL_SECONDARY_GOOGLE_REDIRECT_URI);
+    auth.setCredentials(gmailInboxCredentialsFor(entry));
+  }
+  return { sender: { ...sender, fromName: sender.fromName || process.env.FROM_NAME || 'Deins' }, gmail: google.gmail({ version: 'v1', auth }) };
+}
+// Fail-closed: a Send never proceeds on an unreadable Suppression list.
+async function readSuppressionStrict() {
+  const r = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${SUPPRESSION_SHEET}!A:A` });
+  return new Set((r.data.values || []).slice(1).map(row => String(row[0] || '').toLowerCase().trim()).filter(Boolean));
+}
+function replyActionDeps(row) {
+  const { sender, gmail } = gmailClientForInbox(row.mailbox_id);
+  return {
+    store: createReplyQueueStore(), sender, gmail, env: process.env,
+    readLead: async leadId => {
+      const canonical = await readCanonicalLead(leadId);
+      if (!canonical.ok) throw new Error(`lead read failed: ${canonical.reason}`);
+      return { lead: canonical.lead, current: canonical.lead, suppressedEmails: await readSuppressionStrict() };
+    },
+    withGmailProviderSend: fastReplyProviderSend, confirmReservation: confirmOutboundReservation,
+    ownership: (lead, inbox) => fastReplyActionOwnership(lead, inbox, { senders: configuredSenders() }),
+    recordActivity: event => appendColdCallActivities([event]),
+    ensureHold: lead => applyManualHold(`CE-${lead.id}`, lead.email),
+  };
+}
+const MESSAGE_TEXT_LIMIT = 6000;
+function plainTextOf(payload) {
+  if (!payload) return '';
+  if (payload.mimeType === 'text/plain' && payload.body?.data) return Buffer.from(payload.body.data, 'base64').toString('utf8');
+  for (const part of payload.parts || []) { const text = plainTextOf(part); if (text) return text; }
+  return '';
+}
+// Campaign labels for reply-screen rows: one canonical single-row read per
+// pending reply (the pending list is short; at most REPLY_CAMPAIGN_LOOKUPS are
+// read). Display only: a failed read leaves the label blank, never blocks.
+const REPLY_CAMPAIGN_LOOKUPS = 50;
+async function replyCampaignLabels(leadIds) {
+  const ids = [...new Set(leadIds.map(id => String(id || '').trim()).filter(Boolean))].slice(0, REPLY_CAMPAIGN_LOOKUPS);
+  const pairs = await Promise.all(ids.map(async id => {
+    try {
+      const canonical = await readCanonicalLead(id);
+      return [id, canonical.ok ? String(canonical.lead?.campaign || '').trim() : ''];
+    } catch (_) { return [id, '']; }
+  }));
+  return new Map(pairs);
+}
+app.get('/api/scalelab/replies', requireAuth, async (_req, res) => {
+  if (!fastReplyGuard(res)) return;
+  try {
+    const rows = await createReplyQueueStore().listPending();
+    // The campaign label (e.g. HOLD Company Test vs Industrial Campaign 3) comes
+    // from the leads, in one batch read; if that read fails the list still loads.
+    const campaigns = await replyCampaignLabels(rows.map(row => row.lead_id));
+    res.json({ replies: rows.map(row => ({ id: row.action_id, leadId: row.lead_id, firstName: row.first_name, company: row.company,
+      campaign: campaigns.get(String(row.lead_id)) || '',
+      state: row.state, intent: row.intent, receivedAt: row.received_at, mailboxId: row.mailbox_id, hasDraft: Boolean(row.draft_text) })) });
+  } catch (error) { operatorFail(res, error, 'scalelab-replies'); }
+});
+app.get('/api/scalelab/replies/:id', requireAuth, async (req, res) => {
+  if (!fastReplyGuard(res)) return;
+  try {
+    const row = await createReplyQueueStore().get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'reply not found' });
+    const { gmail } = gmailClientForInbox(row.mailbox_id);
+    const thread = (await gmail.users.threads.get({ userId: 'me', id: row.thread_id, format: 'full' })).data;
+    const header = (m, name) => (m.payload?.headers || []).find(h => h.name.toLowerCase() === name)?.value || '';
+    const messages = [...(thread.messages || [])].sort((a, b) => Number(a.internalDate || 0) - Number(b.internalDate || 0))
+      .map(m => ({ id: m.id, from: header(m, 'from'), date: header(m, 'date'), subject: header(m, 'subject'),
+        text: plainTextOf(m.payload).slice(0, MESSAGE_TEXT_LIMIT) || m.snippet || '', isInbound: m.id === row.message_id }));
+    const campaign = (await replyCampaignLabels([row.lead_id])).get(String(row.lead_id)) || '';
+    res.json({ id: row.action_id, leadId: row.lead_id, firstName: row.first_name, company: row.company, campaign, state: row.state,
+      intent: row.intent, receivedAt: row.received_at, status: row.status, mailboxId: row.mailbox_id,
+      draft: row.draft_text || '', draftSource: row.draft_source || null, messages });
+  } catch (error) { operatorFail(res, error, 'scalelab-replies'); }
+});
+const replyAction = action => async (req, res) => {
+  if (!fastReplyGuard(res)) return;
+  try {
+    const row = await createReplyQueueStore().get(req.params.id);
+    if (!row) return res.status(404).json({ error: 'reply not found' });
+    const result = await action({ actionId: row.action_id, draftText: req.body?.draft, deps: replyActionDeps(row) });
+    if (!result.ok) return res.status(409).json({ error: result.reason, code: result.code });
+    res.json(result);
+  } catch (error) { operatorFail(res, error, 'scalelab-replies'); }
+};
+app.post('/api/scalelab/replies/:id/draft', requireAuth, replyAction(saveDraftText));
+app.post('/api/scalelab/replies/:id/send', requireAuth, replyAction(sendFromReplyScreen));
+app.post('/api/scalelab/replies/:id/gmail-draft', requireAuth, replyAction(saveToGmailDrafts));
+app.post('/api/scalelab/replies/:id/dismiss', requireAuth, replyAction(({ actionId, deps }) => dismissReply({ actionId, deps })));
 
 function senderById(id) {
   return configuredSenders().find(item => item.id === String(id || '').trim()) || null;
@@ -7366,11 +8316,30 @@ app.post('/api/integrations/gmail-inboxes/:id/pause', requireAuth, async (req, r
   } catch (error) { res.status(422).json({ error: error.message }); }
 });
 
+// Starts one controlled inbox-placement test (integrations/placement-test.js).
+// The agent process does the sending, behind the same authorization, reservation
+// and quota as a scheduled run. Owned mailboxes only; a repeated label sends nothing.
+app.post('/api/ops/placement-test', requireAuth, (req, res) => {
+  const label = String(req.body?.label || '').trim();
+  if (req.body?.confirm !== PLACEMENT_TEST_CONFIRM || !validPlacementLabel(label)) {
+    return res.status(422).json({ error: 'label and confirmation are required', sends: 0 });
+  }
+  if (clientSendWindowVerdict(PLACEMENT_TEST_CLIENT).allowed) {
+    return res.status(409).json({ error: 'refused: the client send window is open', sends: 0 });
+  }
+  if (agentState.running || automationLaunchReserved) {
+    return res.status(409).json({ error: 'refused: an automation run is active', sends: 0 });
+  }
+  spawnAgent(false, { PLACEMENT_TEST_LABEL: label });
+  res.status(202).json({ started: true, label, recipients: PLACEMENT_TEST_RECIPIENTS.map(item => item.id) });
+});
+// End placement test route
+
 app.get('/api/ops/send-quota', requireAuth, async (_req, res) => {
   try {
     const senders = configuredSenders();
     const capacity = capacityFromEnv(senders);
-    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     let sentToday = new Map();
     try {
       const dataset = await getOutreachDataset();
@@ -7392,6 +8361,24 @@ app.get('/api/ops/send-quota', requireAuth, async (_req, res) => {
       })),
     });
   } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+async function readSendQuotaState() {
+  let pool;
+  try {
+    const { sendLockDatabaseUrl, sendLockEnabled } = require('./integrations/send-lock-config');
+    if (!sendLockEnabled() || !sendLockDatabaseUrl()) throw new Error('Send quota database is unavailable');
+    const { Pool } = require('pg');
+    pool = new Pool({ connectionString: sendLockDatabaseUrl(), max: 1, connectionTimeoutMillis: 4000 });
+    const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
+    return await require('./integrations/send-quota-inspection').inspectSendQuota(pool, dayKey);
+  }
+  finally { if (pool) await pool.end().catch(() => {}); }
+}
+
+app.get('/api/ops/send-quota-state', requireAuth, async (_req, res) => {
+  try { res.json(await readSendQuotaState()); }
+  catch (_) { res.status(503).json({ error: 'Send quota state could not be read' }); }
 });
 
 // Token-protected, read-only production diagnostic. It cannot send or mutate
@@ -7436,7 +8423,7 @@ app.get('/api/internal/gmail-routing-simulation', async (req, res) => {
     const proposedSenders = configuredSenders().map(sender => sender.id === 'primary'
       ? { ...sender, dailyLimit: 20, sendEligible: sender.credentialConfigured }
       : { ...sender, status: 'active', dailyLimit: 20, sendEligible: sender.credentialConfigured });
-    const dayKey = new Date().toLocaleDateString('en-CA',{timeZone:'America/Vancouver'});
+    const dayKey = new Date().toLocaleDateString('en-CA',{timeZone:BUSINESS_TIMEZONE});
     const simulation = simulateRouting({ leads, activities,
       suppressedEmails:new Set(suppression.map(row=>String(row.email||'').toLowerCase())),
       senders:proposedSenders, sendsToday:senderCountsToday(activities,dayKey) });
@@ -7447,7 +8434,7 @@ app.get('/api/internal/gmail-routing-simulation', async (req, res) => {
       currentVersion:currentLiveCampaignVersion() },{version:'lifetime'});
     const health = buildCrmHealth({ leads:activeLeadsOf(dataset), boardLeads:dataset.boardLeads,
       activities:dataset.activities, replyRecords:dataset.replyRecords,
-      suppressionReason:lead=>sendSuppressionReason(lead,{suppressedEmails}),
+      suppressionReason:lead=>sendSuppressionReason(lead,{suppressedEmails}), suppressedEmails,
       sequencesEnabled:process.env.STAGE_SEQUENCES_ENABLED==='true', calendarSyncEnabled:CALENDAR_SYNC_ENABLED,
       bookingCalendarId:BOOKING_CALENDAR_ID, appointmentScheduleId:BOOKING_APPOINTMENT_SCHEDULE_ID,
       calendarSyncState:null, canonicalReplyBoundary:process.env.CANONICAL_REPLY_BOUNDARY||null, funnel });
@@ -7512,7 +8499,7 @@ app.post('/api/integrations/smartlead/campaigns/:internalCampaignId/leads/:leadI
         return again ? again.lead : null;
       },
       loadSuppressedEmails: loadSuppressionEmails,
-    }, { purpose: 'cold' });
+    }, { purpose: 'cold', email1: true });
     if (!safety.allowed) return res.status(409).json({ error: safety.reason || safety.code });
     const sendAction = {
       actionId: smartleadEnqueueActionId(found.lead.id, mapping.externalCampaignId),
@@ -7656,7 +8643,10 @@ async function handleSmartleadWebhook(req, res) {
 
 async function reconcileSmartlead() {
   if (!smartleadClient.integrationEnabled) return { skipped: true };
-  const mappings = (await readIntegrationRows(CAMPAIGN_INTEGRATIONS_SHEET, CAMPAIGN_INTEGRATIONS_HEADER)).filter(row => row.provider === 'smartlead' && row.externalCampaignId);
+  // Campaigns of retired offers (e.g. the old dental test campaign) are not
+  // reconciled: nothing of theirs can send, and their mapping only failed hourly.
+  const mappings = (await readIntegrationRows(CAMPAIGN_INTEGRATIONS_SHEET, CAMPAIGN_INTEGRATIONS_HEADER))
+    .filter(row => row.provider === 'smartlead' && row.externalCampaignId && !retiredOfferFor({ campaign: row.internalCampaignId }));
   const startedAt = new Date().toISOString();
   const result = { attempted: mappings.length, successful: 0, failed: 0, pages: 0, leads: 0, errors: [] };
   for (const mapping of mappings) {
@@ -7721,6 +8711,180 @@ app.post('/api/integrations/smartlead/events/:eventId/retry', requireAuth, async
   } catch (error) { res.status(500).json({ error: 'Event retry failed' }); }
 });
 
+// ── HEYREACH (LinkedIn, ScaleLab only) ───────────────────────────────────────
+// integrations/heyreach-*.js hold the logic; this block only lends them this
+// process's canonical lead reader and writer, the activity ledger, the
+// Suppression list, the reply classifier and the owner alert. Nothing here
+// sends email, and every lead write goes through applyLeadChange.
+const heyreachLocks = new KeyedLock();
+let heyreachStoreInstance = null;
+let heyreachClientInstance = null;
+const heyreachClient = () => (heyreachClientInstance = heyreachClientInstance || createHeyReachClient());
+
+// The canonical row, or null when there is no such lead. Canonical state that
+// is not Supabase's, or cannot be read, throws: a LinkedIn event never decides
+// from a mirror, and an outage is never read as "no such lead".
+async function heyreachReadLead(leadId) {
+  if (outreachWriteAuthority() !== 'supabase' || outreachStateMode() !== 'primary') {
+    throw new Error('canonical outreach authority required');
+  }
+  const canonical = await readCanonicalLead(leadId);
+  if (canonical.ok) return canonical.lead;
+  if (canonical.reason === 'lead not found in Supabase') return null;
+  throw new Error(`canonical lead read failed (${canonical.reason})`);
+}
+
+// By address. Two leads sharing one address cannot be told apart: reported as
+// ambiguous, which the event keeps as an orphan.
+async function heyreachReadLeadByEmail(email) {
+  const canonical = await readCanonicalOutreachRecipient(email);
+  if (canonical.ok) return canonical.lead;
+  if (canonical.ambiguous) return { ambiguous: true };
+  throw new Error(`canonical lead read failed (${canonical.reason})`);
+}
+
+async function heyreachWriteLead(leadId, patch, { resumeIntent = false } = {}) {
+  const row = await findCERow(leadId);
+  if (!row) throw new Error('lead row not found in the ColdEmail sheet');
+  await applyLeadChange(leadId, patch, { row, sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID, resumeIntent });
+  invalidateOutreachCache('heyreach-linkedin');
+}
+
+// Strict on both sides: an unreadable Suppression tab throws (the event is
+// retried), and the new row is read back before the step counts as done.
+async function heyreachAddSuppression(email, reason, company, source) {
+  const address = normalizeEmail(email);
+  if (!address) return;
+  const known = await loadSuppressionEmails();
+  if (known.has(address)) return;
+  await addSuppression(address, reason, company, source, known);
+  if (!(await loadSuppressionEmails()).has(address)) throw new Error('suppression commitment not verified');
+}
+
+// First attempt: one append. A retry may follow an append whose result was
+// lost, so it goes through the id check in column A and cannot land twice.
+async function heyreachAppendActivity(event, { checkExisting = false } = {}) {
+  if (!checkExisting) return appendColdCallActivities([event]);
+  await ensureIntegrationSheet(COLD_CALL_ACTIVITY_SHEET, COLD_CALL_ACTIVITY_HEADER);
+  const written = await appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: COLD_CALL_ACTIVITY_SHEET,
+    values: COLD_CALL_ACTIVITY_HEADER.map(field => String(event[field] ?? '')) });
+  if (written.appended) { invalidateOutreachCache('heyreach-linkedin'); mirrorEventsInBackground([event]); }
+}
+
+function heyreachDeps() {
+  heyreachStoreInstance = heyreachStoreInstance || createHeyReachStore();
+  return {
+    store: heyreachStoreInstance, locks: heyreachLocks, env: process.env, now: () => new Date(),
+    log: line => console.warn('[heyreach]', line),
+    getLeadById: heyreachReadLead, getLeadByEmail: heyreachReadLeadByEmail,
+    ...createLeadActions({ readLead: heyreachReadLead, writeLead: heyreachWriteLead }),
+    addSuppression: heyreachAddSuppression, appendTimeline: heyreachAppendActivity,
+    classify: ({ text, lead }) => classifyProviderReply({ provider: 'heyreach',
+      lead: { id: lead.id || '', company: lead.company || '', email: lead.email || '' },
+      campaign: { name: 'LinkedIn (HeyReach)' }, subject: '', plainTextReply: text }),
+    sendSms: text => sendOwnerSms(text), notify: notifyOwner,
+    // The lead's LinkedIn outreach row follows the event. Before the tables
+    // exist (migration not applied) there is nothing to track.
+    trackOutreach: async args => {
+      try { return await linkedinRunner.trackEvent({ store: linkedinStore(), ...args }); }
+      catch (error) { if (/returned 404/.test(String(error.message))) return 'not_installed'; throw error; }
+    },
+  };
+}
+
+// What a list load and the daily push are checked against: one canonical corpus
+// read, the Suppression list read strictly, and each lead's own activity (send
+// history for the email cadence, stage sequences). Any of them unreadable
+// refuses the plan; nothing falls back to a mirror.
+async function linkedinCorpusInputs() {
+  const corpus = await readOutreachCorpus();
+  if (!corpus.ok) throw Object.assign(new Error(`outreach corpus unreadable: ${corpus.reason}`), { code: 'corpus_unavailable' });
+  const suppressedEmails = await loadSuppressionEmails();
+  const activitiesByLead = new Map();
+  for (const row of await readIntegrationRows(COLD_CALL_ACTIVITY_SHEET, COLD_CALL_ACTIVITY_HEADER)) {
+    const key = activityLeadKey(row);
+    if (!key) continue;
+    if (!activitiesByLead.has(key)) activitiesByLead.set(key, []);
+    activitiesByLead.get(key).push(row);
+  }
+  return { leads: corpus.leads, suppressedEmails, activitiesByLead };
+}
+
+let linkedinStoreInstance = null;
+const linkedinStore = () => (linkedinStoreInstance = linkedinStoreInstance || createLinkedInStore());
+
+function linkedinDeps() {
+  return {
+    store: linkedinStore(), leadMapStore: heyreachDeps().store, getClient: heyreachClient,
+    env: process.env, now: () => new Date(), log: line => console.log('[linkedin]', line),
+    readCorpus: linkedinCorpusInputs,
+    // Narrow canonical rows for leads already in LinkedIn outreach; refused unless Supabase is the authority.
+    readLeadStates: async ids => {
+      const result = await readCanonicalLeadStates(ids);
+      if (!result.ok) throw new Error(`lead state unreadable (${result.reason})`);
+      return result.byId;
+    },
+    readSuppressedStrict: loadSuppressionEmails,
+    // The owner alert for a lead HeyReach could not stop: the same SMS and push as reply alerts.
+    sendSms: text => sendOwnerSms(text), notify: notifyOwner,
+  };
+}
+
+// Hold and opt-out state for the leads shown with a reply: one canonical row
+// each, for the most recent forty. A lead that cannot be read is left out, and
+// the page shows its hold as unknown.
+async function heyreachLeadStates(leadIds) {
+  if (!leadIds.length) return { leads: new Map(), suppressedEmails: new Set() };
+  const [rows, suppressedEmails] = await Promise.all([
+    Promise.all(leadIds.slice(0, 40).map(id => heyreachReadLead(id).catch(() => null))), loadSuppressedEmails()]);
+  return { leads: new Map(rows.filter(Boolean).map(row => [row.id, row])), suppressedEmails };
+}
+
+heyreachRoutes.registerHeyReachDashboardRoutes(app, requireAuth, {
+  getDeps: () => heyreachDeps(), getClient: heyreachClient, readLeadStates: heyreachLeadStates,
+});
+registerLinkedInOutreachRoutes(app, requireAuth, { getDeps: () => linkedinDeps() });
+
+// Events that did not finish (an outage, a restart) and alerts held for quiet
+// hours. Does nothing while the integration is off.
+let heyreachMaintenanceRunning = false;
+async function runHeyReachMaintenance() {
+  if (!heyreachConfig().enabled || heyreachMaintenanceRunning) return;
+  heyreachMaintenanceRunning = true;
+  try {
+    const deps = heyreachDeps();
+    await retryUnfinishedEvents(deps);
+    await dispatchLinkedInAlerts({ store: deps.store, sendSms: deps.sendSms, notify: deps.notify, now: deps.now(), env: deps.env, log: deps.log });
+  } catch (error) {
+    console.warn('[heyreach] maintenance failed:', String(error.message || error).slice(0, 200));
+  } finally {
+    heyreachMaintenanceRunning = false;
+  }
+}
+
+// Email-side stops, the 14-day rule and InMail flags. Does nothing while HeyReach is off.
+let linkedinSweepRunning = false;
+async function runLinkedInSweep() {
+  if (!heyreachConfig().enabled || linkedinSweepRunning) return;
+  linkedinSweepRunning = true;
+  try { await linkedinRunner.runSweep({ deps: linkedinDeps(), apply: true }); }
+  catch (error) { console.warn('[linkedin] sweep failed:', String(error.message || error).slice(0, 200)); }
+  finally { linkedinSweepRunning = false; }
+}
+
+// The weekday push of the day's quota. Two switches must both be on:
+// HEYREACH_ENABLED and LINKEDIN_AUTO_PUSH_ENABLED. The caps are enforced inside.
+async function runLinkedInAutoPush() {
+  if (!heyreachConfig().enabled || !linkedinConfig().autoPushEnabled) return;
+  try {
+    await runLinkedInSweep();          // take stopped leads out before adding new ones
+    const result = await linkedinRunner.runDailyPush({ deps: linkedinDeps(), apply: true, unattended: true });
+    console.log(`[linkedin] auto push ${result.date}: pushed=${result.pushed} waiting=${result.summary.waiting} quotaBlock=${result.quota.block || 'none'}`);
+  } catch (error) {
+    console.warn('[linkedin] auto push did not run:', String(error.message || error).slice(0, 200));
+  }
+}
+
 // ── AGENT ROUTES ─────────────────────────────────────────────────────────────
 
 app.post('/api/agent/run', requireAuth, async (req, res) => {
@@ -7743,6 +8907,7 @@ app.post('/api/agent/run', requireAuth, async (req, res) => {
 
 app.post('/api/agent/stop', requireAuth, (_req, res) => {
   if (agentChild) agentChild.kill('SIGTERM');
+  replyLane.stop();
   res.json({ stopped: true });
 });
 
@@ -7753,6 +8918,7 @@ app.get('/api/agent/status', requireAuth, (_req, res) => {
     startedAt: agentState.startedAt,
     log:       agentState.log,
     exitCode:  agentState.exitCode,
+    replyLane: replyLane.snapshot(),
   });
 });
 
@@ -7790,6 +8956,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   cron.schedule('0,30 7-11 * * 1-5', async () => {
     const tick = new Date();
     console.log('[cron] Triggering scheduled outreach agent run...');
+    await waitForReplyLane('scheduled outreach run');
     if (agentState.running || automationLaunchReserved) {
       // Never replay missed windows back-to-back. A slow run must reduce the
       // day's volume, not create a burst outside its scheduled slot.
@@ -7809,7 +8976,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       return true;
     });
   }, {
-    timezone: 'America/Vancouver',
+    timezone: BUSINESS_TIMEZONE,
   });
   // Chicago 07:00-08:30 precedes ScaleLab's Pacific scheduler. Its remaining
   // 09:00-11:30 Chicago slots coincide with Pacific 07:00-09:30. The worker
@@ -7817,6 +8984,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   cron.schedule(JOLE_EARLY_CRON, async () => {
     const tick = new Date();
     if (clientSendBlock('jole', process.env)) return;
+    await waitForReplyLane('scheduled Jole outreach run');
     if (agentState.running || automationLaunchReserved) {
       console.log(JSON.stringify({ event: 'send_tick_skipped', scheduledTick: tick.toISOString(),
         reason: 'prior_run_active', scope: 'jole', activeRunStartedAt: agentState.startedAt }));
@@ -7835,6 +9003,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       return true;
     });
   }, { timezone: 'America/Chicago' });
+  console.log(runtimeClockLine());
   const bootCaps = scheduledSendCaps();
   console.log(`[cron] Outreach agent scheduled: :00 and :30, 7–11:30am Pacific, Mon–Fri (${bootCaps.perInbox}/inbox, ${bootCaps.total}/run, ${bootCaps.daily}/day, ${bootCaps.activeCount} active)`);
   console.log(JSON.stringify({ ...describeColdDeliveryPolicy(configuredSenders()), label: 'cron_boot' }));
@@ -7844,12 +9013,115 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   // agentState.running guard (whichever lost a tick was silently skipped, and
   // a check-only win used to cost a whole send window). Offset schedules cannot
   // collide.
-  cron.schedule('15,45 * * * *', () => {
+  // Fast reply mode: every 2 minutes 06:00-21:00 Pacific, deliver due owner
+  // alerts, then a read-only Gmail probe; a new INBOX message starts the
+  // normal check-only pass (which classifies only new messages). Off unless
+  // SCALELAB_FAST_REPLY_ENABLED=true.
+  // Inboxes that have not been activated yet (warming / ready) only receive
+  // warm-up mail, never a prospect's reply, so the fast probe leaves them to
+  // the :15/:45 check-only passes. Their warm-up traffic would otherwise start
+  // a check-only pass every couple of minutes.
+  const fastReplyInboxes = () => observableSenders(configuredSenders())
+    .filter(item => (item.clientId === 'scalelab' || !item.clientId) && !isArchivedMailbox(item)
+      && !['warming', 'ready'].includes(String(item.status || '').toLowerCase()));
+  const fastReplyProbe = createReplyProbe({
+    listInboxes: fastReplyInboxes,
+    gmailFor: inbox => gmailClientForInbox(inbox.id).gmail, log: line => console.warn(line),
+  });
+  // No-show prompt: 15 minutes after a booked call starts, one owner SMS asking
+  // whether they showed (read-only Calendar, pinned schedule; no prospect data
+  // in the text). Marking No show stays a person's action.
+  let noShowCalendar = null;
+  const noShowPrompter = createNoShowPrompter({
+    listEvents: async ({ timeMin, timeMax }) => {
+      noShowCalendar = noShowCalendar || calendarClient();
+      const response = await noShowCalendar.events.list({ calendarId: BOOKING_CALENDAR_ID, timeMin, timeMax,
+        singleEvents: true, showDeleted: false, maxResults: 50,
+        sharedExtendedProperty: `goo.createdByAvailId=${BOOKING_APPOINTMENT_SCHEDULE_ID}` });
+      return response.data.items || [];
+    },
+    sendSms: text => sendOwnerSms(text), dashboardUrl: fastReplyConfig().dashboardUrl,
+    log: line => console.warn('[no-show-prompt]', line),
+  });
+  let fastReplyInFlight = false;
+  cron.schedule('*/2 6-20 * * *', () => {
+    if (!fastReplyConfig().enabled || fastReplyInFlight || !inActiveHours()) return;
+    fastReplyInFlight = true;
+    (async () => {
+      try {
+        await dispatchDueAlerts({ store: createReplyQueueStore(), sendSms: text => sendOwnerSms(text), notify: notifyOwner,
+          log: line => console.warn('[fast-reply]', line) });
+      } catch (error) { console.warn('[fast-reply] alert dispatch failed:', error.message); }
+      if (fastReplyConfig().smsEnabled && calendarSyncReadiness().configured) {
+        try {
+          const result = await noShowPrompter();
+          if (result.prompted) console.log(`[no-show-prompt] ${result.prompted} owner prompt(s) sent`);
+        } catch (error) { console.warn('[no-show-prompt] check failed:', error.message); }
+      }
+      const probe = await fastReplyProbe();
+      // A pass still running when a send window opens makes the scheduler
+      // skip that window, so none starts in the 5 minutes before one. The
+      // messages stay uncommitted and the next probe after the run retries.
+      const sendTick = probe.newInbound > 0 ? upcomingSendTick(new Date()) : null;
+      if (sendTick) {
+        console.log(`[fast-reply] ${probe.newInbound} new inbound message(s); check-only pass held until after the ${sendTick.label} send run`);
+      } else if (probe.newInbound > 0) {
+        console.log(`[fast-reply] ${probe.newInbound} new inbound message(s); starting check-only pass`);
+        // Only a pass that actually started consumes the new messages; otherwise
+        // the next probe (2 minutes) sees them again and retries. During a live
+        // send run's send phase, a reply lane reads the new replies beside it.
+        if (spawnAgentCheckOnly({ FAST_REPLY_TRIGGER: 'true' })) probe.commit();
+        else {
+          const lane = replyLane.start(fastReplyInboxes().map(inbox => inbox.id));
+          if (lane.start) {
+            console.log('[fast-reply] send run in progress; reply lane started beside it');
+            probe.commit();
+          } else {
+            console.log(`[fast-reply] pass deferred (${lane.reason}): another agent pass is running; will retry on the next probe`);
+          }
+        }
+      } else probe.commit();
+    })().catch(error => console.warn('[fast-reply] probe failed:', error.message))
+      .finally(() => { fastReplyInFlight = false; });
+  }, { timezone: OWNER_TIMEZONE });
+  console.log('[cron] Fast reply probe every 2 minutes 06:00-21:00 Pacific (feature-gated)');
+  // HeyReach (LinkedIn): retry unfinished webhook events and deliver owner
+  // alerts that waited out quiet hours. A no-op unless HEYREACH_ENABLED=true.
+  cron.schedule('3-58/5 * * * *', () => { runHeyReachMaintenance(); }, { timezone: BUSINESS_TIMEZONE });
+  {
+    // Boot status only: switches and whether each secret is set. Never values.
+    const hr = heyreachConfig();
+    console.log(`[heyreach] init enabled=${hr.enabled} apiKey=${hr.apiKeyConfigured ? 'set' : 'unset'}`
+      + ` webhookSecret=${hr.webhookSecretConfigured ? 'set' : 'unset'} requestsPerMinute=${hr.requestsPerMinute}`);
+  }
+  // LinkedIn outreach: the sweep twice an hour 06:00-20:59 Pacific, and the
+  // weekday push at 06:35 Pacific (before the email windows). Both are no-ops
+  // unless HEYREACH_ENABLED=true; the push also needs LINKEDIN_AUTO_PUSH_ENABLED=true.
+  cron.schedule('7,37 6-20 * * *', () => { runLinkedInSweep(); }, { timezone: BUSINESS_TIMEZONE });
+  cron.schedule('35 6 * * 1-5', () => { runLinkedInAutoPush(); }, { timezone: BUSINESS_TIMEZONE });
+  {
+    const li = linkedinConfig();
+    console.log(`[linkedin] init autoPush=${li.autoPushEnabled} notes=${li.notesEnabled} weeklyCap=${li.weeklyCap} dailyCap=${li.dailyCap}`
+      + ` dailyCapWeek1=${li.dailyCapWeek1} inmailMonthlyCredits=${li.inmailMonthlyCredits}`
+      + ` campaignSideBySide=${li.campaignIds.side_by_side ? 'set' : 'unset'} campaignReEngage=${li.campaignIds.re_engage ? 'set' : 'unset'}`
+      + `${li.errors.length ? ` configErrors=${li.errors.length}` : ''}`);
+  }
+  {
+    // Boot status only: flags and which SMS settings are missing. Never values.
+    const fr = fastReplyConfig();
+    const sms = telnyxConfig();
+    console.log(`[fast-reply] init enabled=${fr.enabled} smsEnabled=${fr.smsEnabled} smsConfigured=${sms.ok}`
+      + `${sms.ok ? '' : ` missing=${sms.missing.join(',')}`} profileId=${sms.profileId ? 'set' : 'unset'}`
+      + ` push=${process.env.OWNER_PUSH_URL ? 'set' : 'unset'} dashboardUrl=${fr.dashboardUrl}`);
+  }
+
+  cron.schedule('15,45 * * * *', async () => {
     console.log('[cron] Running check-only pass...');
     const lateReplyDue = isDailyLateReplyWindow();
+    await waitForReplyLane('check-only pass');
     spawnAgentCheckOnly(lateReplyDue ? { LATE_REPLY_CHECK: 'true' } : {});
   }, {
-    timezone: 'America/Vancouver',
+    timezone: BUSINESS_TIMEZONE,
   });
 
   // Calendar incremental sync is independently gated. With the flag OFF the
@@ -7868,8 +9140,59 @@ if (process.env.RAILWAY_ENVIRONMENT) {
         }
       })
       .catch(error => console.error('[Calendar sync] unhandled failure:', error.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Google Calendar booking sync scheduled every 5 minutes (feature-gated)');
+
+  // Managed-client calendars → client ledgers. Each service returns before any
+  // read while its own flag is off. Offset from the ScaleLab sync above.
+  let clientCalendarInFlight = false;
+  cron.schedule('3,8,13,18,23,28,33,38,43,48,53,58 * * * *', () => {
+    if (clientCalendarInFlight) return;
+    clientCalendarInFlight = true;
+    // An offboarded client's calendar is no longer read.
+    Promise.all([...clientCalendarSyncs.entries()].filter(([clientId]) => getManagedClientConfig(clientId).active)
+      .map(([clientId, service]) => service.run({ apply: true })
+      .then(result => {
+        if (!result.skipped && (result.mutations || !result.ok)) {
+          console.log(`[Client calendar:${clientId}] ${result.ok ? 'complete' : 'failed'} — ${result.mutations || 0} mutation(s), `
+            + `${result.events || 0} event(s), ${result.review ?? 0} awaiting review${result.reason ? ` (${result.reason})` : ''}`);
+        }
+      })
+      .catch(error => console.error(`[Client calendar:${clientId}] unhandled failure:`, error.message))))
+      .finally(() => { clientCalendarInFlight = false; });
+  }, { timezone: BUSINESS_TIMEZONE });
+  console.log('[cron] Managed-client calendar sync scheduled every 5 minutes (per-client flag)');
+
+  // Billing: on the 1st and 15th a DRAFT invoice per billing client (never
+  // sent automatically), and every hour a re-read of drafts and open invoices
+  // so a missed Stripe webhook cannot leave the ledger stale. Both return
+  // without any read while billing is not configured.
+  let billingCronInFlight = false;
+  cron.schedule('20 * * * *', () => {
+    if (billingCronInFlight) return;
+    billingCronInFlight = true;
+    billingService.runScheduled()
+      .then(results => { for (const r of results) if (r.drafted) console.log(`[billing:${r.clientId}] drafted ${r.drafted} — ${r.meetings} meeting(s), ${r.amountCents} cents; waiting for Send`); })
+      .then(() => billingService.reconcileOpen())
+      .catch(error => console.error('[billing] scheduled pass failed:', error.message))
+      .finally(() => { billingCronInFlight = false; });
+  }, { timezone: BUSINESS_TIMEZONE });
+  console.log('[cron] Billing drafts (1st/15th) and Stripe reconcile scheduled hourly at :20 (feature-gated)');
+
+  // ScaleLab sample employer list: weekly restock, Sundays 03:17 Pacific, far
+  // from any send window. One GetLeads call at a time; writes only the
+  // sample_employers check fields. Off unless SCALELAB_SAMPLE_LIST_RESTOCK_ENABLED=true.
+  let sampleRestockInFlight = false;
+  cron.schedule('17 3 * * 0', () => {
+    if (process.env.SCALELAB_SAMPLE_LIST_RESTOCK_ENABLED !== 'true' || sampleRestockInFlight) return;
+    sampleRestockInFlight = true;
+    require('./scripts/scalelab-sample-employers-restock').runRestock()
+      .then(summary => console.log(`[sample-list] restock: ${summary.checks} checks, ${summary.nowHiring} hiring, `
+        + `${summary.dropped} dropped, ${summary.failures} failure(s)`))
+      .catch(error => console.error('[sample-list] restock failed:', error.message))
+      .finally(() => { sampleRestockInFlight = false; });
+  }, { timezone: BUSINESS_TIMEZONE });
+  console.log('[cron] Sample employer restock scheduled weekly Sun 03:17 (feature-gated)');
 
   // Staffing landing attribution: backfill issuances from the activity ledger,
   // link early sessions, daily retention. Supabase landing functions only; the
@@ -7887,7 +9210,7 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       })
       .catch(error => console.error('[landing-reconcile] unhandled failure:', error.message))
       .finally(() => { landingReconcileInFlight = false; });
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Landing attribution reconciler scheduled every 15 minutes (feature-gated)');
 
   // Pre-window sender refill, 06:40 Pacific on weekdays, twenty minutes before
@@ -7899,31 +9222,48 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   // inbox's day, and leads routed by hand. It moves unsent unowned step-1 leads
   // only, and does nothing when every inbox already holds its day's target.
   cron.schedule('40,50 6 * * 1-5', () => {
-    runSenderRebalance({ trigger: 'scheduled_pre_window', apply: true })
+    runSenderRebalance({ trigger: 'scheduled_pre_window', apply: true, client: 'scalelab' })
       .then(result => { if (result.status !== 200) console.warn(`[sender-balance] scheduled refill skipped: ${result.error}`); })
       .catch(error => console.error('[sender-balance] scheduled refill failed:', error.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Sender refill scheduled: 06:40 and 06:50 Pacific, Mon–Fri (unsent step-1 leads only; the second run is a no-op once balanced)');
 
-  // Daily digest — 18:00 America/Vancouver. getOrCreateDigest is idempotent, so
+  // Jole starts at 05:00 Pacific (07:00 Chicago), before the legacy refill.
+  cron.schedule('40,50 4 * * 1-5', () => {
+    if (!getManagedClientConfig('jole').active) return;   // offboarded: no refill
+    runSenderRebalance({ trigger: 'scheduled_jole_pre_window', apply: true, client: 'jole' })
+      .then(result => { if (result.status !== 200) console.warn(`[sender-balance] Jole pre-window refill skipped: ${result.error}`); })
+      .catch(error => console.error('[sender-balance] Jole pre-window refill failed:', error.message));
+  }, { timezone: BUSINESS_TIMEZONE });
+  // Reclaim genuinely unsent supply from capped inboxes before subsequent
+  // normal windows. Busy runs/lanes refuse the refill; nothing replays a tick.
+  cron.schedule('24,54 5-9 * * 1-5', () => {
+    if (!getManagedClientConfig('jole').active) return;   // offboarded: no refill
+    runSenderRebalance({ trigger: 'scheduled_jole_between_runs', apply: true, client: 'jole', allowBetweenRuns: true })
+      .then(result => { if (result.status !== 200) console.warn(`[sender-balance] Jole between-run refill skipped: ${result.error}`); })
+      .catch(error => console.error('[sender-balance] Jole between-run refill failed:', error.message));
+  }, { timezone: BUSINESS_TIMEZONE });
+  console.log('[cron] Jole sender refill: 04:40/04:50 and idle-only :24/:54, 05–09 Pacific, Mon–Fri');
+
+  // Daily digest — 18:00 on the owner clock. getOrCreateDigest is idempotent, so
   // a restart, a re-fire, or a dashboard load on the same day all reuse the
   // stored row rather than producing a second one.
   cron.schedule('0 18 * * *', () => {
     console.log('[cron] Generating daily digest...');
-    withAuth(() => getOrCreateDigest(vanDay()))
+    withAuth(() => getOrCreateDigest(vanDay(), { store: true }))
       .then(d => console.log(`[digest] ${d.date} — ${d.emailsSent} sent, ${d.realOpens.rows} real opens, ${d.answers.draftsPending} drafts pending review`))
       .catch(e => console.error('[digest] generation failed:', e.message));
   }, {
-    timezone: 'America/Vancouver',
+    timezone: OWNER_TIMEZONE,
   });
   // Webhooks are primary; this repairs missed/stale Smartlead state hourly.
   cron.schedule('12 * * * *', () => {
     reconcileSmartlead().catch(e => console.error('[Smartlead reconcile]', e.message));
-  }, { timezone: 'America/Vancouver' });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Smartlead reconciliation scheduled: hourly at :12');
   console.log('[cron] Daily digest scheduled: 18:00 Pacific');
   // One line an hour: corpus reads and Calendar checks.
-  cron.schedule('59 * * * *', reportEgressMeter, { timezone: 'America/Vancouver' });
+  cron.schedule('59 * * * *', reportEgressMeter, { timezone: BUSINESS_TIMEZONE });
   console.log('[cron] Check-only pass scheduled: :15 and :45 every hour');
   console.log('[cron] Late-reply terminal watcher hosted by check-only: daily at 12:15 Pacific');
 }

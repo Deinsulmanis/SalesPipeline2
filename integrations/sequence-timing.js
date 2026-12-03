@@ -18,20 +18,23 @@
  * due the moment Touch 2 lands. (Until 2026-10-03 Touch 3 was Touch 2 + 5 days,
  * which could never be earlier than Day 8 and averaged Day 10.4.)
  *
- * Days are Vancouver calendar days at the same wall-clock time, so a cadence
- * that crosses a DST change keeps its time of day and cannot slide out of the
- * morning send windows. The windows themselves (weekdays 07:00–11:30) are
- * unchanged: a follow-up that falls due at a weekend waits for Monday.
+ * Days are calendar days on the business clock (US Pacific, business-clock.js;
+ * "Vancouver" in the names below is that clock) at the same wall-clock time,
+ * so a cadence that crosses a DST change keeps its time of day and cannot
+ * slide out of the morning send windows. The windows themselves (weekdays
+ * 07:00–11:30) are unchanged: a follow-up that falls due at a weekend waits
+ * for Monday.
  *
- * Pure: no I/O, no requires beyond the lead-row matcher and the failed-touch
- * guard (also pure).
+ * Pure: no I/O, no requires beyond the business clock, the lead-row matcher
+ * and the failed-touch guard (all pure).
  */
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { activityLeadKey } = require('./lead-activity');
 const { unrecoveredTouchBlock } = require('./same-touch-recovery');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const TIMEZONE = 'America/Vancouver';
+const TIMEZONE = BUSINESS_TIMEZONE;
 
 const SEQUENCE_TIMING = Object.freeze({
   timezone: TIMEZONE,
@@ -58,8 +61,8 @@ const DUE_BASIS = Object.freeze({
   TOUCH2_PLUS_4D_UNPROVEN_TOUCH1: 'touch2_plus_4d_touch1_unproven',
 });
 
-// Scheduled send windows, weekdays at :00 and :30 from 07:00 to 11:30 Vancouver
-// time. server.js schedules the agent from SEND_WINDOW_CRON, so this is the one
+// Scheduled send windows, weekdays at :00 and :30 from 07:00 to 11:30 on the
+// business clock. server.js schedules the agent from SEND_WINDOW_CRON, so this is the one
 // definition of when a due follow-up can actually go out.
 const SEND_WINDOWS = Object.freeze({
   timezone: TIMEZONE,

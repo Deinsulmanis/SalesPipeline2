@@ -69,6 +69,7 @@ const { resolveLeadClient } = require('./clients/ownership');
 const { resolveClientId, DEFAULT_CLIENT_ID } = require('./clients/registry');
 const { ARCHIVE_MARKER_PREFIX, ARCHIVED_STAGE, archiveReasonFromNotes } = require('./lead-archive');
 const { staffingV2CampaignNotesRefusal } = require('./staffing-campaign');
+const { insuranceQueueRefusal } = require('./insurance-campaign');
 
 const TABLE = 'outreach_leads';
 const REQUEST_TIMEOUT_MS = 5000;
@@ -478,6 +479,47 @@ async function getOutreachLeadByEmail(email, options = {}) {
   const result = await selectLeads(`select=*&email_normalized=${eqFilter(normalized)}${scope}&limit=2`, options);
   if (result.ok && result.leads.length > 1) return { ...result, ok: false, lead: null, ambiguous: true, reason: 'address belongs to more than one client; pass clientId' };
   return { ...result, lead: result.ok ? (result.leads[0] || null) : null };
+}
+
+// This is a canonical, opt-in routing read. An email shared by multiple CRM
+// rows is ambiguous, even when one row has the requested client ID.
+async function readCanonicalOutreachRecipient(email, { env = process.env } = {}) {
+  if (outreachStateMode(env) !== 'primary' || outreachWriteAuthority(env) !== 'supabase') {
+    return { ok: false, lead: null, reason: 'canonical outreach authority required' };
+  }
+  if (!String(email || '').trim()) return { ok: false, lead: null, reason: 'recipient missing' };
+  return getOutreachLeadByEmail(email, { env });
+}
+
+// What a channel beside email needs to know about leads it already works: who
+// they are and whether email has stopped for them. Never the sealed profile
+// (campaign_notes), which is most of a row's bytes.
+const LEAD_STATE_COLUMNS = Object.freeze(['lead_id', 'company', 'contact_name', 'email', 'stage', 'email_status',
+  'last_emailed_at', 'email_step', 'notes', 'campaign', 'client_id']);
+const LEAD_STATE_CHUNK = 100;
+
+/**
+ * Canonical state of a known set of leads, by id: a Map of id -> lead (the
+ * columns above only). The same opt-in rule as readCanonicalOutreachRecipient:
+ * refused unless Supabase is the authority, so it can never decide from a
+ * mirror. One narrow request per hundred ids; a failed request fails the read.
+ * An id with no row is simply absent from the map.
+ */
+async function readCanonicalLeadStates(ids, { env = process.env } = {}) {
+  if (outreachStateMode(env) !== 'primary' || outreachWriteAuthority(env) !== 'supabase') {
+    return { ok: false, byId: new Map(), reason: 'canonical outreach authority required' };
+  }
+  const list = [...new Set((ids || []).map(id => String(id || '').trim()).filter(Boolean))];
+  const byId = new Map();
+  for (let offset = 0; offset < list.length; offset += LEAD_STATE_CHUNK) {
+    const chunk = list.slice(offset, offset + LEAD_STATE_CHUNK);
+    const result = await selectLeads(
+      `select=${LEAD_STATE_COLUMNS.join(',')}&lead_id=in.(${chunk.map(quote).join(',')})&limit=${chunk.length}`,
+      { env, timeoutMs: 15000 });
+    if (!result.ok) return { ok: false, byId: new Map(), reason: result.reason };
+    for (const lead of result.leads) byId.set(lead.id, lead);
+  }
+  return { ok: true, byId, reason: 'ok' };
 }
 
 /** One request for many leads, so a directory page is never N queries. */
@@ -1022,6 +1064,13 @@ async function applyCanonicalChange(id, patch, {
       logger.warn(`[outreach-state] lead ${id}: campaign_notes write REFUSED — ${notesRefusal}. No write was made.`);
       return { ok: false, refused: true, conflicts, reason: notesRefusal };
     }
+    // An Insurance Campaign 1 lead with no assigned copy never enters the queue,
+    // whichever path asks. Null for every other lead and every other change.
+    const queueRefusal = insuranceQueueRefusal(current.lead, patch);
+    if (queueRefusal) {
+      logger.warn(`[outreach-state] lead ${id}: queue move REFUSED — ${queueRefusal}. No write was made.`);
+      return { ok: false, refused: true, conflicts, reason: queueRefusal };
+    }
 
     // Every attempt, not only retries: a notes value built from an older read
     // must not lift a suppression, or move a scheduled resume, that is in
@@ -1490,7 +1539,8 @@ module.exports = {
   mirrorOutreachLeads, mirrorOutreachLeadFields,
   mirrorOutreachLeadsInBackground, mirrorOutreachLeadFieldsInBackground,
   snapshotMirrorAllowed, mirrorCycleSnapshotInBackground,
-  getOutreachLeadById, getOutreachLeadByEmail, batchGetOutreachLeads,
+  getOutreachLeadById, getOutreachLeadByEmail, readCanonicalOutreachRecipient, batchGetOutreachLeads,
+  readCanonicalLeadStates, LEAD_STATE_COLUMNS,
   listOutreachLeads, countOutreachLeads, compareOutreachLead,
   applyLeadChange, applyLeadChanges, columnLetterFor,
   applyCanonicalChange, conflictRefusal, readCanonicalLead, MAX_CAS_ATTEMPTS,

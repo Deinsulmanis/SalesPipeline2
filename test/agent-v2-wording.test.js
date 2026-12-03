@@ -77,9 +77,9 @@ test('approved fact answer stays inside its selected facts', () => {
     reasonCode: 'APPROVED_FACT_MATCH' });
   assert.equal(context.permission.verdict, 'ALLOW');
   const result = renderAgentV2Wording(context);
-  assert.equal(result.wording, 'Sure — the pilot is performance-based.');
+  assert.equal(result.wording, 'Sure — you only pay for qualified meetings that actually take place.');
   assert.equal(renderAgentV2Wording({ ...context,
-    candidate: { wording: 'Sure — the pilot is performance-based. There are no meeting fees.' } }).reasonCode,
+    candidate: { wording: 'Sure — you only pay for qualified meetings that actually take place. There are no meeting fees.' } }).reasonCode,
   'WORDING_OUTSIDE_APPROVED_RENDERING');
 });
 

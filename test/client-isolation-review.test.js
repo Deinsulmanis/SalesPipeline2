@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { clientOutreachView } = require('../integrations/clients/outreach-view');
+const { getClient } = require('../integrations/clients/registry');
 const {
   buildJoleDailyReport, createJoleDailyReportService, reportPeriod, previousWeekday, REPORT_TITLE,
 } = require('../integrations/clients/daily-report');
@@ -166,7 +167,7 @@ test('archive and send charts: archived activity stays out of active charts and 
       send('s9', 's9', 'primary', '2026-10-15T13:00:00Z')],
   });
   const jole = clientOutreachView(data, 'jole', senders, 'America/Chicago');
-  const scale = clientOutreachView(data, 'scalelab', senders, 'America/Vancouver');
+  const scale = clientOutreachView(data, 'scalelab', senders, getClient('scalelab').timezone);
   assert.deepEqual(jole.sendActivity, [{ date: '2026-10-16', count: 1 }], 'active chart: live sends only');
   assert.deepEqual(jole.historicalSendActivity, [{ date: '2026-10-15', count: 1 }, { date: '2026-10-16', count: 1 }]);
   assert.deepEqual(jole.archivedRows.map(row => row.id), ['j9']);
@@ -215,8 +216,8 @@ test('no dashboard function shadows its own current() staleness guard (temporal 
 
 test('the dashboard names no client: report, timezone and controls come from client config', () => {
   assert.equal(/===\s*'jole'|!==\s*'jole'|'jole'\s*[!=]==|"jole"/.test(html), false);
-  assert.match(html, /const chartTimeZone = activeClient\(\)\?\.timezone \|\| 'America\/Vancouver'/);
+  assert.match(html, /const chartTimeZone = activeClient\(\)\?\.timezone \|\| 'America\/Los_Angeles'/);
   assert.match(html, /if \(!activeClient\(\)\?\.dailyReport \|\| activeWorkspace !== 'analytics'\) return;/);
   assert.match(html, /fetch\(`\/api\/clients\/\$\{encodeURIComponent\(clientId\)\}\/daily-report\?date=/);
-  assert.match(serverSource, /getManagedClientConfig\(client\.clientId\)\.timezone \|\| 'America\/Vancouver'/);
+  assert.match(serverSource, /getManagedClientConfig\(client\.clientId\)\.timezone \|\| BUSINESS_TIMEZONE/);
 });

@@ -12,6 +12,8 @@
  * Adding client #3 is a new entry here plus its campaigns in campaigns.js.
  */
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
+
 const SCALELAB = Object.freeze({
   id: 'scalelab',
   displayName: 'ScaleLab AI',
@@ -23,8 +25,8 @@ const SCALELAB = Object.freeze({
   kind: 'operator',
   platformAccess: 'operator',
   // Dashboard workspaces (integrations/clients/navigation.js catalog).
-  workspaces: Object.freeze(['clients', 'pipeline', 'inbox', 'bookings', 'outreach', 'archive', 'campaigns',
-    'analytics', 'staffing', 'sequences', 'health', 'settings']),
+  workspaces: Object.freeze(['clients', 'pipeline', 'inbox', 'replies', 'bookings', 'outreach', 'archive', 'campaigns',
+    'linkedin', 'analytics', 'staffing', 'sequences', 'settings']),
   defaultWorkspace: 'pipeline',
   terminology: Object.freeze({ lead: 'lead', leads: 'leads', prospect: 'prospect' }),
   // The default client owns every record that asserts no other client. Its
@@ -49,7 +51,7 @@ const SCALELAB = Object.freeze({
   // not consume; 0 until a managed client launches (set them together with
   // that client's caps, before its sending is enabled).
   capacity: Object.freeze({ dailyCap: null, windowCap: null, reservedDaily: 0, reservedWindow: 0 }),
-  timezone: 'America/Vancouver',
+  timezone: BUSINESS_TIMEZONE,
   representative: null,
   escalation: Object.freeze({ owner: 'scalelab', channel: 'internal' }),
   conversationOwnership: Object.freeze({ owner: 'scalelab', until: 'closed', clarificationWorkflow: false }),
@@ -160,11 +162,20 @@ const JOLE = Object.freeze({
     handOffOnPositiveReply: false,
   }),
   booking: Object.freeze({
-    // Meetings are recorded by a ScaleLab operator into the ledger. Jole's
-    // calendar is not connected to this system.
+    // Meetings live in the client ledger, never on ScaleLab's board, so the
+    // ScaleLab booking sync (mode google_calendar_sync) never matches Jole leads.
+    // Jorge's own calendar feeds the ledger through client-calendar.js, read-only
+    // and off until JOLE_CALENDAR_SYNC_ENABLED=true; an operator can still record
+    // a meeting by hand.
     mode: 'operator_recorded',
     meetingWith: 'Jorge Guerrero',
-    calendarConnected: false,
+    calendarSync: Object.freeze({
+      provider: 'google_calendar',
+      enabledEnv: 'JOLE_CALENDAR_SYNC_ENABLED',
+      calendarIdEnv: 'JOLE_BOOKING_CALENDAR_ID',
+      scheduleIdEnv: 'JOLE_BOOKING_APPOINTMENT_SCHEDULE_ID',
+      ownerEmailsEnv: 'JOLE_CALENDAR_OWNER_EMAILS',
+    }),
   }),
   qualification: Object.freeze({
     requireIcpFit: true,
@@ -185,6 +196,23 @@ const JOLE = Object.freeze({
     currency: 'USD',
     // The setup fee is billed outside this operational ledger.
     setupFee: 'tracked_outside_ledger',
+    // Stripe invoicing (integrations/clients/billing.js). Off unless
+    // STRIPE_BILLING_ENABLED=true and the customer is configured. Agreement:
+    // Jorge is invoiced on the 1st and 15th (drafts the operator sends), or
+    // per meeting on demand; payment due in 7 days; no tax.
+    // Since 2026-11-17 Jorge saves a card once and ScaleLab charges it on its
+    // own click (1st/15th draft or per meeting); Stripe emails the paid
+    // invoice after. Emailing a pay-by-invoice stays as the fallback.
+    stripe: Object.freeze({
+      customerIdEnv: 'JOLE_STRIPE_CUSTOMER_ID',
+      productIdEnv: 'JOLE_STRIPE_PRODUCT_ID',
+      priceIdEnv: 'JOLE_STRIPE_PRICE_ID',
+      collection: 'charge_card',
+      schedule: 'semi_monthly',          // drafts on the 1st and 15th, business clock
+      draftsRequireSend: true,           // a scheduled draft is never sent automatically
+      daysUntilDue: 7,
+      lineLabel: 'Qualified meeting',
+    }),
   }),
   reporting: Object.freeze({ ledger: true }),
   campaignDefaults: Object.freeze({ leadType: 'jole_employer', sequenceSteps: 3 }),

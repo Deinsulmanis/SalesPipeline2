@@ -1,17 +1,20 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
+const { calendarDay } = require('./day-key');
+
 /**
  * Canonical send / reply / bounce / digest counting.
  *
  * One event type, one source, counted once. Provider confirmation is required
  * for a send to count. Reservations, failures, and unconfirmed send-typed rows
- * count zero. Reporting timezone is America/Vancouver.
+ * count zero. Reporting timezone is the business clock (business-clock.js).
  */
 
 const { parseMetadata, attributionFromActivity, LEGACY_UNKNOWN } = require('./campaign-versions');
 const { retractedBounceEventIds } = require('./delivery-status');
 
-const REPORTING_TIMEZONE = 'America/Vancouver';
+const REPORTING_TIMEZONE = BUSINESS_TIMEZONE;
 
 const CONFIRMED_SEND_TYPES = Object.freeze([
   'initial_email_sent', 'follow_up_sent', 'booking_link_sent', 'sequence_step_sent',
@@ -37,7 +40,7 @@ const DIGEST_REPLY_LABELS = Object.freeze({
 function vancouverDay(value) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
-  return date.toLocaleDateString('en-CA', { timeZone: REPORTING_TIMEZONE });
+  return calendarDay(date, REPORTING_TIMEZONE);
 }
 
 function eventKey(row) {
@@ -287,10 +290,13 @@ function classifyProviderSendAgainstCrm(message, crmProviderIds = new Set()) {
 // apart as archivedReplies. Sends are every confirmed campaign send that day.
 function buildCanonicalDigest({ day, activities = [], leads = [], activeLeadIds = null } = {}) {
   const sends = canonicalSendRows(activities);
-  const onDay = rows => rows.filter(row => vancouverDay(row.occurredAt) === day);
-  const sentToday = onDay(sends.confirmed);
-  const allRepliesToday = onDay(canonicalReplyMessages(activities));
   const inScope = row => !activeLeadIds || activeLeadIds.has(sourceLeadId(row));
+  // With a lead scope, sends are counted for those leads only, like replies:
+  // another client's sends must not appear in this digest.
+  const onDay = rows => rows.filter(row => vancouverDay(row.occurredAt) === day);
+  const onDayInScope = rows => onDay(rows).filter(inScope);
+  const sentToday = onDayInScope(sends.confirmed);
+  const allRepliesToday = onDay(canonicalReplyMessages(activities));
   const repliesToday = allRepliesToday.filter(inScope);
   const byClassification = groupCount(repliesToday, classifyReplyEvent);
   const breakdown = {};
@@ -319,9 +325,9 @@ function buildCanonicalDigest({ day, activities = [], leads = [], activeLeadIds 
     bookings: bookingsToday.length,
     sendClasses: {
       confirmed: sentToday.length,
-      unconfirmed: onDay(sends.unconfirmed).length,
-      reserved: onDay(sends.reserved).length,
-      failed: onDay(sends.failed).length,
+      unconfirmed: onDayInScope(sends.unconfirmed).length,
+      reserved: onDayInScope(sends.reserved).length,
+      failed: onDayInScope(sends.failed).length,
     },
   };
 }
@@ -399,7 +405,7 @@ function recentReportingDays(now = Date.now(), { completeBusinessDays = 3 } = {}
   const days = [];
   const seen = new Set();
   const push = date => {
-    const day = date.toLocaleDateString('en-CA', { timeZone: REPORTING_TIMEZONE });
+    const day = calendarDay(date, REPORTING_TIMEZONE);
     if (seen.has(day)) return;
     seen.add(day);
     const weekday = new Date(`${day}T12:00:00-07:00`).toLocaleDateString('en-US', { weekday: 'short', timeZone: REPORTING_TIMEZONE });
@@ -412,7 +418,7 @@ function recentReportingDays(now = Date.now(), { completeBusinessDays = 3 } = {}
   let complete = 0;
   while (complete < completeBusinessDays) {
     const weekday = cursor.toLocaleDateString('en-US', { weekday: 'short', timeZone: REPORTING_TIMEZONE });
-    const day = cursor.toLocaleDateString('en-CA', { timeZone: REPORTING_TIMEZONE });
+    const day = calendarDay(cursor, REPORTING_TIMEZONE);
     if (weekday !== 'Sat' && weekday !== 'Sun') {
       if (!seen.has(day)) complete++;
       push(cursor);

@@ -322,7 +322,7 @@ test('16. dashboard totals equal canonical fixture totals when every send is con
   assert.equal(report.meetings.canonical, 1);
   assert.equal(report.meetings.dashboard, 1);
   assert.equal(report.meetings.delta, 0);
-  assert.equal(report.timezone, 'America/Vancouver');
+  assert.equal(report.timezone, 'America/Los_Angeles');
   assert.equal(report.status, 'healthy');
 });
 
@@ -365,7 +365,7 @@ test('Last 7/30 funnel windows send Vancouver calendar dates, not UTC rolling ho
   const browser = readSource(path.join(root, 'public', 'index.html'));
   const start = browser.indexOf('function funnelQuery');
   const body = browser.slice(start, browser.indexOf('\n}\n', start));
-  assert.match(body, /America\/Vancouver/);
+  assert.match(body, /timeZone: 'America\/Los_Angeles'/);
   assert.match(body, /params\.set\('from'/);
   assert.match(body, /params\.set\('to'/);
   assert.doesNotMatch(body, /86400000\)\.toISOString\(\)/);

@@ -4,7 +4,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { wrapCreateMessage, FEATURES, TOKEN_BUDGET_EXCEEDED } = require('./anthropic-usage');
 const { stripText } = require('./smartlead-safety');
 const { classifyReplyText, REPLY_STATE, NEEDS_HUMAN_REASON,
-  hasExplicitUnsubscribePhrase, hasExplicitNegativePhrase } = require('./canonical-reply');
+  hasExplicitUnsubscribePhrase, hasExplicitNegativePhrase, bareOptOutCommand } = require('./canonical-reply');
 // Which component produced the category; recorded on the reply decision.
 const { CLASSIFICATION_SOURCE } = require('./reply-decision');
 
@@ -35,6 +35,11 @@ function deterministicReplyCategory(text, options = {}) {
   if (!value) return '';
   const resolved = classifyReplyText(value, options);
   if (resolved.state === REPLY_STATE.UNKNOWN) return '';
+  // stripText puts the message on one line, which hides the one opt-out that is
+  // only recognisable as a first line: a bare "STOP" above a signature. That
+  // shape is read from the text with its lines kept. A machine reply still wins.
+  const machine = resolved.state === REPLY_STATE.AUTOMATED_REPLY || resolved.state === REPLY_STATE.CONTACT_CHANGE_REVIEW;
+  if (!machine && bareOptOutCommand(String(text || '').replace(/<[^>]*>/g, ' ').slice(0, 5000))) return 'UNSUBSCRIBE';
   // "Unclear intent" is the canonical way of saying we did not recognise
   // anything. Returning a category here would be a deterministic guess, so we
   // decline and let the model (or the NEEDS_HUMAN fallback) decide.
@@ -90,7 +95,9 @@ const REPLY_CLASSIFIER_MODEL = 'claude-haiku-4-5';
 async function classifyReplyDetailed({ provider = 'gmail', lead = {}, campaign = {}, subject = '', plainTextReply = '', conversationContext = '', apiKey = process.env.ANTHROPIC_API_KEY, createMessage, messageId = '', threadId = '', alreadyEvaluated = false, priorClassification = '' } = {}) {
   const reply = stripText(plainTextReply, 5000);
   const options = { subject, currentEmail: lead.email };
-  const deterministic = deterministicReplyCategory(reply, options);
+  // The unflattened text: deterministicReplyCategory strips it the same way and
+  // also reads a bare first-line command, which the flattened copy cannot show.
+  const deterministic = deterministicReplyCategory(plainTextReply, options);
   const detail = (classification, source, model = {}) => ({
     classification, source, ruleClassification: deterministic || '',
     modelClassification: model.classification || '', modelStatus: model.status || 'not_called',

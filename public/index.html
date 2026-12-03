@@ -1546,6 +1546,16 @@
   .rd-badge[data-kind="stage"] { background:var(--surface); color:var(--text-muted); border:1px solid var(--border); }
   .rd-badge[data-kind="late"]  { background:var(--warn-bg); color:var(--warn); }
   .rd-meta { font-size:11px; color:var(--text-muted); margin-top:7px; display:flex; gap:8px; flex-wrap:wrap; }
+  .rd-badge[data-kind="corrected"] { background:var(--primary-bg); color:var(--primary); border:1px solid var(--primary); }
+  .rd-fix-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .rd-fix-btn { min-height:36px; padding:6px 12px; border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--text-secondary); font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+  .rd-fix-btn:hover { border-color:var(--primary); color:var(--primary); }
+  .rd-fix-btn[data-primary] { background:var(--primary); border-color:var(--primary); color:#04121f; }
+  .rd-fix-form { margin-top:10px; padding:12px; border:1px solid var(--border); border-radius:9px; background:var(--tint-faint); display:grid; gap:10px; }
+  .rd-fix-form label { display:grid; gap:4px; font-size:12px; font-weight:600; color:var(--text-secondary); }
+  .rd-fix-form select, .rd-fix-form input { min-height:40px; padding:8px 10px; border:1px solid var(--border); border-radius:7px; background:var(--surface); color:var(--text); font:inherit; font-size:13px; }
+  .rd-fix-note { font-size:11px; color:var(--text-muted); }
+  .rd-fix-error { font-size:12px; color:var(--danger); }
   .rd-reply { margin-top:8px; font-size:12px; color:var(--text); line-height:1.55; white-space:pre-wrap; word-break:break-word; }
   .rd-reply[data-clamped="true"] { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
   .rd-missing { margin-top:8px; font-size:12px; color:var(--text-muted); font-style:italic; }
@@ -2017,32 +2027,7 @@
   .funnel-kpis{display:grid;grid-template-columns:repeat(7,minmax(92px,1fr));gap:8px;margin:16px 0}.funnel-kpi{padding:11px;background:var(--tint-faint);border:1px solid var(--border);border-radius:var(--radius-sm)}.funnel-kpi strong{display:block;font-size:20px}.funnel-kpi span{font-size:11px;color:var(--text-muted)}
   .funnel-flow{display:grid;grid-template-columns:repeat(8,minmax(88px,1fr));gap:7px}.funnel-step{appearance:none;text-align:left;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:11px;min-height:82px;cursor:pointer}.funnel-step:hover{border-color:var(--border-hover);transform:translateY(-2px)}.funnel-step b{display:block;font-size:21px}.funnel-step small{display:block;color:var(--text-muted);margin-top:3px}
   .funnel-secondary{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:18px}.funnel-mini-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.funnel-mini{padding:8px;border-radius:var(--radius-sm);background:var(--tint-faint);font-size:12px}.funnel-mini b{display:block;font-size:16px}
-  .sf-toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}.sf-field{display:grid;gap:4px;font-size:11px;color:var(--text-muted)}.sf-field select,.sf-field input[type=date]{width:auto;min-width:130px;padding:7px 9px}.sf-check{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--text-secondary);min-height:44px}
-  .sf-note{font-size:12px;color:var(--text-muted);margin:4px 0 0}.sf-section{margin-top:16px}.sf-section h3{margin:0 0 8px;font-size:15px}.sf-kpis{grid-template-columns:repeat(4,minmax(120px,1fr))}.sf-table-wrap{overflow-x:auto}.sf-table-wrap .funnel-table{min-width:640px}.sf-table-wrap .funnel-table td.num,.sf-table-wrap .funnel-table th.num{text-align:right;font-variant-numeric:tabular-nums}
-  .sf-link{appearance:none;background:none;border:0;padding:0;color:var(--primary);cursor:pointer;font:inherit;text-align:left;min-height:28px}.sf-link:hover{text-decoration:underline}.sf-bar{height:6px;border-radius:3px;background:var(--tint-faint);overflow:hidden;min-width:80px}.sf-bar i{display:block;height:100%;background:var(--primary)}
-  @media(max-width:700px){.sf-kpis{grid-template-columns:repeat(2,1fr)}.sf-field,.sf-field select,.sf-field input[type=date]{width:100%;min-width:100%}}
   .funnel-analytics details{margin-top:16px}.funnel-analytics summary{cursor:pointer;color:var(--primary)}.funnel-table{width:100%;border-collapse:collapse;margin-top:10px;font-size:12px}.funnel-table th,.funnel-table td{padding:7px;border-bottom:1px solid var(--border);text-align:left}
-  .health-panel{margin:18px 28px;padding:16px 20px;background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-lg)}
-  .health-head{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;cursor:pointer}
-  .health-head h3{margin:0;font-size:16px}
-  .health-dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:8px;vertical-align:middle}
-  .health-dot[data-state="healthy"]{background:#10B981}
-  .health-dot[data-state="warning"]{background:#F59E0B}
-  .health-dot[data-state="critical"]{background:#EF4444}
-  .health-dot[data-state="unknown"]{background:var(--text-muted)}
-  .health-counts{display:flex;gap:8px;flex-wrap:wrap}
-  .health-pill{padding:4px 10px;border-radius:999px;font-size:12px;border:1px solid var(--border);background:var(--surface)}
-  .health-pill[data-tone="critical"]{border-color:#EF4444;color:#EF4444}
-  .health-pill[data-tone="warning"]{border-color:#F59E0B;color:#F59E0B}
-  .health-body{margin-top:14px;display:grid;gap:8px}
-  .health-finding{padding:10px 12px;border:1px solid var(--border);border-left-width:3px;border-radius:var(--radius-sm);background:var(--surface)}
-  .health-finding[data-sev="critical"]{border-left-color:#EF4444}
-  .health-finding[data-sev="warning"]{border-left-color:#F59E0B}
-  .health-finding[data-sev="info"]{border-left-color:var(--text-muted)}
-  .health-finding b{font-size:13px;display:block}
-  .health-finding small{color:var(--text-muted);display:block;margin-top:3px;line-height:1.45}
-  .health-meta{margin-top:6px;font-size:11px;color:var(--text-muted)}
-  @media(max-width:600px){.health-panel{margin:14px;padding:14px}}
   .funnel-drill{margin-top:14px;border-top:1px solid var(--border);padding-top:12px}.funnel-drill-row{width:100%;display:flex;justify-content:space-between;gap:10px;padding:10px;background:none;color:var(--text);border:0;border-bottom:1px solid var(--border);text-align:left;cursor:pointer}
   @media(max-width:900px){.funnel-kpis{grid-template-columns:repeat(3,1fr)}.funnel-flow{grid-template-columns:repeat(4,1fr)}}
   @media(max-width:600px){.funnel-analytics{margin:14px;padding:14px}.funnel-filters select{min-width:100%;width:100%}.funnel-kpis{grid-template-columns:repeat(2,1fr)}.funnel-flow{grid-template-columns:repeat(2,1fr)}.funnel-secondary{grid-template-columns:1fr}.funnel-mini-grid{grid-template-columns:repeat(2,1fr)}.funnel-step{min-height:76px}}
@@ -2062,15 +2047,35 @@
   body.workspace-ready>header{flex-wrap:nowrap;gap:12px}body.workspace-ready>header .workspace-heading{flex:1 1 auto;min-width:0}body.workspace-ready>header .workspace-heading h1{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}body.workspace-ready>header .header-right{flex:0 0 auto;flex-wrap:nowrap}
   body.workspace-ready>header .logo{display:none}.workspace-heading{min-width:0}.workspace-heading h1{font-size:18px;line-height:1.2;margin:0;color:var(--text);letter-spacing:-.02em}.workspace-heading p{font-size:11px;color:var(--text-muted);margin:3px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .sidebar-toggle{display:none;width:44px;height:44px;border:0;background:transparent;color:var(--text);border-radius:8px;cursor:pointer}
+  .linkedin-link{color:var(--primary);font-size:12px;text-decoration:underline;align-self:center}#linkedin-status{margin:0 0 14px}#ws-linkedin .replies-actions{align-items:center}
+  .replies-layout{display:grid;grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:16px}.replies-list{display:flex;flex-direction:column;gap:6px}.replies-row{display:flex;flex-direction:column;gap:2px;text-align:left;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface,transparent);color:var(--text);cursor:pointer}.replies-row.active{border-color:var(--primary)}.replies-who{font-weight:650;font-size:13px}.replies-meta{font-size:11px;color:var(--text-muted)}.replies-detail h3{margin:0 0 4px;font-size:16px}.replies-detail p{margin:0 0 12px;font-size:12px;color:var(--text-muted)}.replies-thread{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}.replies-msg{border:1px solid var(--border);border-radius:10px;padding:8px 10px}.replies-msg.inbound{border-color:var(--primary)}.replies-msg header{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--text-muted)}.replies-msg pre{white-space:pre-wrap;font:inherit;font-size:13px;margin:6px 0 0}#replies-draft{width:100%;font:inherit;font-size:13px;padding:10px;border-radius:10px;border:1px solid var(--border);background:transparent;color:var(--text)}.replies-draft-label{font-size:12px;font-weight:650;display:block;margin-bottom:4px}.replies-warn{color:var(--danger,#c0392b);font-size:12px}.replies-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}@media(max-width:700px){.replies-layout{grid-template-columns:1fr}}
   #workspace-stage{grid-column:2;grid-row:2;position:relative;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border-hover) transparent}.crm-workspace{display:none;min-height:100%;padding:22px 24px 40px}.crm-workspace.active{display:block}.workspace-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 16px}.workspace-intro h2{font-size:20px;letter-spacing:-.025em;margin:0;color:var(--text)}.workspace-intro p{font-size:12px;color:var(--text-muted);margin:4px 0 0;max-width:720px}.workspace-eyebrow{font-size:10px;letter-spacing:.11em;text-transform:uppercase;color:var(--primary);font-weight:750}
   body.workspace-ready .motion-nav{display:none!important}body.workspace-ready .stats-bar,body.workspace-ready .filter-bar,body.workspace-ready .main,body.workspace-ready #ce-section{margin-left:0;margin-right:0}
+  /* ScaleLab's board in the managed-client look: summary cards replace the stats strip. */
+  .pipeline-unboarded{margin:0 0 14px;padding:12px 14px;border:1px solid var(--warn);background:var(--warn-bg);border-radius:var(--radius-sm)}
+  .pipeline-unboarded .unboarded-head{display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
+  .pipeline-unboarded .unboarded-head small,.pipeline-unboarded .unboarded-row small{display:block;color:var(--text-secondary);font-size:11px}
+  .pipeline-unboarded .unboarded-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid var(--border)}
+  #ws-pipeline>.stats-bar{display:none!important}#ws-pipeline>.pipeline-metrics{width:100%}#ws-pipeline>.pipeline-unboarded{width:100%;box-sizing:border-box}#ws-pipeline>.main .col{width:240px}
+  .board-scroller{position:sticky;top:0;z-index:6;display:none;align-items:center;gap:10px;margin:0 0 12px;padding:6px 8px;border:1px solid var(--border);border-radius:10px;background:var(--bg)}
+  .board-scroller.visible{display:flex}
+  .board-scroll-btn{flex:0 0 auto;min-height:44px;min-width:44px;display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text-secondary);font:inherit;font-size:12px;font-weight:650;cursor:pointer;transition:border-color 200ms cubic-bezier(.4,0,.2,1),color 200ms cubic-bezier(.4,0,.2,1)}
+  .board-scroll-btn span{font-size:18px;line-height:1}
+  .board-scroll-btn:hover:not(:disabled){border-color:var(--border-hover);color:var(--text)}
+  .board-scroll-btn:disabled{opacity:.45;cursor:default}
+  .board-scroll-btn:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+  .board-scroll-track{flex:1 1 auto;min-width:0;position:relative;height:44px;cursor:pointer;touch-action:none}
+  .board-scroll-track::before{content:"";position:absolute;left:0;right:0;top:16px;height:12px;border-radius:999px;background:var(--tint-faint);border:1px solid var(--border);box-sizing:border-box}
+  .board-scroll-thumb{position:absolute;left:0;top:16px;height:12px;border-radius:999px;background:var(--border-hover);cursor:grab;transition:background 200ms cubic-bezier(.4,0,.2,1)}
+  .board-scroll-track:hover .board-scroll-thumb,.board-scroll-track.dragging .board-scroll-thumb{background:var(--primary)}
+  .board-scroll-track.dragging .board-scroll-thumb{cursor:grabbing}
   #ws-pipeline>.stats-bar,#ws-pipeline>.filter-bar,#ws-pipeline>.main{width:100%}#ws-pipeline>.stats-bar{border:1px solid var(--border);border-radius:10px;background:var(--surface);overflow:hidden}#ws-pipeline>.filter-bar{padding-left:0;padding-right:0;background:transparent;border:0}#ws-pipeline>.main{padding:0}
   #ws-outreach #ce-section{display:block!important}#ws-outreach .ce-filter-bar{border:1px solid var(--border);border-radius:9px;background:var(--surface);margin-bottom:12px}#ws-outreach .stats-bar{margin:14px 0}#ws-outreach .ce-master-filters,#ws-outreach .ce-quick-views,#ws-outreach #ce-current-campaign,#ws-outreach #ce-result-info{padding-left:0!important;padding-right:0!important}
   .workspace-surface{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px}.workspace-empty{padding:42px 20px;text-align:center;color:var(--text-muted);border:1px dashed var(--border);border-radius:9px;background:var(--tint-faint)}.workspace-empty strong{display:block;color:var(--text);font-size:14px;margin-bottom:5px}
   .inbox-toolbar{display:flex;gap:7px;flex-wrap:wrap;margin-bottom:13px}.inbox-filter{min-height:36px;padding:7px 11px;border:1px solid var(--border);background:var(--surface);color:var(--text-secondary);border-radius:7px;font:inherit;font-size:12px;font-weight:650;cursor:pointer}.inbox-filter.active{border-color:var(--primary);color:var(--primary);background:var(--primary-bg)}
   .inbox-list{display:grid;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface)}.inbox-row{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(260px,1.35fr) minmax(210px,.85fr);gap:18px;padding:15px 17px;border:0;border-bottom:1px solid var(--border);background:transparent;color:var(--text);text-align:left;cursor:pointer}.inbox-row:last-child{border-bottom:0}.inbox-row:hover{background:var(--tint-faint)}.inbox-row:focus-visible{outline:3px solid var(--primary);outline-offset:-3px}.inbox-person b,.inbox-action b{display:block;font-size:13px}.inbox-person small,.inbox-message small,.inbox-action small{display:block;color:var(--text-muted);font-size:11px;margin-top:4px}.inbox-message p{margin:6px 0 0;font-size:12px;line-height:1.48;color:var(--text-secondary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.inbox-state{display:inline-flex;padding:3px 7px;border-radius:5px;background:var(--wash-1);font-size:10px;font-weight:750;text-transform:uppercase;letter-spacing:.04em}
   .status-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}.status-card{padding:14px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}.status-card-head{display:flex;justify-content:space-between;gap:10px;align-items:center}.status-card b{font-size:13px}.status-card p{font-size:11px;color:var(--text-muted);line-height:1.5;margin:7px 0 0}.state-pill{font-size:10px;font-weight:750;padding:3px 7px;border:1px solid var(--border);border-radius:999px}.state-pill[data-on="true"]{color:var(--success);background:var(--success-bg)}.state-pill[data-on="false"]{color:var(--text-muted);background:var(--tint-faint)}
-  #ws-analytics .funnel-analytics,#ws-health .health-panel{margin:0}#ws-analytics #ce-chart-wrap{padding:18px!important;margin:14px 0!important;background:var(--surface);border:1px solid var(--border);border-radius:10px}#ws-campaigns #ce-campaigns-panel,#ws-settings #agent-panel,#ws-analytics #ce-opens-panel{display:block!important;margin:0}
+  #ws-analytics .funnel-analytics{margin:0}#ws-analytics #ce-chart-wrap{padding:18px!important;margin:14px 0!important;background:var(--surface);border:1px solid var(--border);border-radius:10px}#ws-campaigns #ce-campaigns-panel,#ws-settings #agent-panel,#ws-analytics #ce-opens-panel{display:block!important;margin:0}
   .archive-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:0 0 16px}.archive-kpi{display:flex;flex-direction:column;gap:4px;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}.archive-kpi strong{font-size:22px;letter-spacing:-.02em;color:var(--text)}.archive-kpi small{font-size:11px;color:var(--text-muted)}.archive-kpi-label{font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}.archive-kpi-warn{border-color:var(--warn)}.archive-kpi-warn strong{color:var(--warn)}
   .archive-toolbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px 12px;align-items:end;padding:14px 16px;border:1px solid var(--border);border-radius:10px;background:var(--surface);margin-bottom:8px}.archive-field{display:flex;flex-direction:column;gap:5px;font-size:11px;font-weight:650;color:var(--text-secondary);min-width:0}.archive-field input,.archive-field select{min-height:40px;padding:8px 10px;border:1px solid var(--border);border-radius:7px;background:var(--bg);color:var(--text);font:inherit;font-size:13px;min-width:0}.archive-field input:focus-visible,.archive-field select:focus-visible{outline:2px solid var(--primary);outline-offset:1px}.archive-field-search{grid-column:span 2}.archive-clear{min-height:40px;justify-self:start}
   .archive-count-note{font-size:12px;color:var(--text-muted);margin:0 0 10px}.archive-table{display:grid;gap:8px}.archive-head,.archive-row{display:grid;grid-template-columns:minmax(200px,1.6fr) minmax(140px,1.1fr) minmax(100px,.8fr) minmax(130px,1fr) minmax(130px,1fr) minmax(100px,.8fr);gap:14px;align-items:start}.archive-head{padding:0 16px;font-size:10px;font-weight:750;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
@@ -2082,6 +2087,12 @@
   @media(prefers-reduced-motion:reduce){.archive-row{transition:none}.archive-row:hover{transform:none}}
   .analytics-scope-note{font-size:12px;color:var(--text-secondary);padding:8px 12px;margin:0 28px 10px;border:1px solid var(--border);border-left:3px solid var(--primary);border-radius:7px;background:var(--tint-faint)}.analytics-scope-note b{color:var(--text);margin-right:6px}.analytics-scope-note[data-scope="historical"]{border-left-color:var(--text-muted);margin:0 0 12px}
   .sender-table{width:100%;border-collapse:collapse;font-size:12px}.sender-table th,.sender-table td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap}.sender-table th:first-child,.sender-table td:first-child{text-align:left}.sender-table th{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted);font-weight:700}.sender-table tfoot td{font-weight:700;color:var(--text)}.sender-table-wrap{overflow-x:auto}.sender-tag{display:inline-block;margin-left:6px;font-size:10px;padding:1px 6px;border-radius:999px;background:var(--primary-bg);color:var(--primary)}
+  .calendar-status{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:0 0 16px;padding:10px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface);font-size:12px;color:var(--text-secondary)}.calendar-status[data-state="error"]{border-color:var(--danger,#b91c1c)}.calendar-status .btn-save-notes{margin-top:0;min-height:44px}
+  .calendar-review{margin:0 0 20px}.calendar-review h4{margin:0 0 4px;font-size:14px}.calendar-review .client-note{margin:0 0 10px}.calendar-review-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}.calendar-review-actions button{min-height:44px}
+  @media(max-width:700px){.calendar-status{flex-direction:column;align-items:flex-start}.calendar-review-actions{justify-content:flex-start}}
+  .meeting-row{flex-wrap:wrap}.meeting-actions{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end;flex-basis:100%}.meeting-actions button,.meeting-actions a{min-height:44px;margin-top:0;display:inline-flex;align-items:center;text-decoration:none}.meeting-invoice-state{font-size:12px;color:var(--text-secondary);align-self:center}
+  .bookings-heading{margin:18px 0 8px;font-size:13px;color:var(--text-secondary)}.meeting-dialog .md-check input{min-height:auto}.billing-panel{margin:0 0 20px}.billing-panel h4{margin:0 0 8px;font-size:14px}.billing-panel h5{margin:16px 0 8px;font-size:13px;color:var(--text-secondary)}.billing-mode{padding:2px 6px;border-radius:4px;border:1px solid var(--border);margin-right:6px;font-size:11px}
+  .meeting-dialog{max-width:520px;width:calc(100% - 32px);border:1px solid var(--border);border-radius:10px;background:var(--surface);color:inherit;padding:20px}.meeting-dialog::backdrop{background:rgba(0,0,0,.5)}.meeting-dialog form,.meeting-dialog .md-form{display:grid;gap:8px}.billing-card{margin-top:-8px}.meeting-dialog h3{margin:0}.meeting-dialog label{font-size:12px;font-weight:600}.meeting-dialog input,.meeting-dialog select,.meeting-dialog textarea{min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:inherit;font:inherit}.meeting-dialog fieldset{border:1px solid var(--border);border-radius:6px;display:flex;flex-wrap:wrap;gap:8px 16px;padding:10px}.meeting-dialog .md-check{font-weight:400;display:flex;gap:6px;align-items:center;min-height:32px}.md-error{color:var(--danger);font-size:12px;margin:0}.md-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
   .booking-list,.sequence-list{display:grid;gap:9px}.operational-row{display:flex;justify-content:space-between;gap:16px;align-items:center;padding:13px 15px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}.operational-row b{font-size:13px}.operational-row small{display:block;color:var(--text-muted);font-size:11px;margin-top:3px}.operational-row-meta{text-align:right;font-size:12px;color:var(--text-secondary)}
   @media(max-width:980px){body.workspace-ready{grid-template-columns:72px minmax(0,1fr)}.crm-sidebar{padding-inline:8px}.crm-brand{padding-inline:8px}.crm-brand-copy,.crm-nav-btn span,.crm-nav-group,.crm-sidebar-foot{display:none}.crm-nav-btn{justify-content:center;padding:9px}.crm-nav-btn svg{width:19px;height:19px}.crm-workspace{padding:18px}.inbox-row{grid-template-columns:minmax(160px,.7fr) minmax(230px,1.3fr)}}
   @media(max-width:700px){html.workspace-ready{height:auto;overflow:visible}body.workspace-ready{display:block;padding-top:64px;height:auto;overflow:visible}#workspace-stage{overflow:visible}.crm-sidebar{position:fixed;left:0;top:0;width:224px;transform:translateX(-100%);transition:transform 180ms;z-index:100}.crm-sidebar.open{transform:translateX(0)}.crm-brand-copy,.crm-nav-btn span,.crm-nav-group,.crm-sidebar-foot{display:block}.crm-nav-btn{justify-content:flex-start}.sidebar-toggle{display:grid;place-items:center}body.workspace-ready>header{position:fixed;left:0;right:0;top:0;height:64px;padding:0 16px}.crm-workspace{padding:14px}.header-right .search-wrap{display:none}.inbox-row{grid-template-columns:1fr;gap:9px}.inbox-action{padding-top:8px;border-top:1px solid var(--border)}.workspace-intro{align-items:flex-start}.operational-row{align-items:flex-start}.operational-row-meta{max-width:45%}}
@@ -2132,9 +2143,10 @@
   body[data-client-mode="managed"] #ce-chart-wrap,
   body[data-client-mode="managed"] #staffing-launch-panel,
   body[data-client-mode="managed"] #ce-digest-card,
-  body[data-client-mode="managed"] #ce-leads-panel #crm-health-panel{display:none!important}
   body[data-client-mode="managed"] #ws-settings #agent-panel{display:none!important}
   body[data-client-mode="managed"] #smartlead-health{display:none!important}
+  body[data-client-mode="managed"] #settings-system-details{display:none!important}
+  .settings-system-details{margin-top:14px}.settings-system-details summary{cursor:pointer;font-weight:650;min-height:44px;display:flex;align-items:center}.settings-system-details .status-grid{margin:10px 0 14px}
   body:not([data-client-mode="managed"]) .ce-extra-col{display:none}
   body[data-client-mode="managed"] .ce-sl-only{display:none}
   .lead-status-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:10px;margin:0 0 14px;padding:0 28px}
@@ -2212,19 +2224,19 @@
     <div class="crm-nav-group">Sales</div>
     <button class="crm-nav-btn active" data-workspace="pipeline" onclick="setWorkspace('pipeline')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h7"/><circle cx="18" cy="12" r="2"/><circle cx="15" cy="19" r="2"/></svg><span>Pipeline</span></button>
     <button class="crm-nav-btn" data-workspace="inbox" onclick="setWorkspace('inbox')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 4h16v14H4z"/><path d="M4 13h4l2 3h4l2-3h4"/></svg><span>Inbox</span></button>
+    <button class="crm-nav-btn" data-workspace="replies" onclick="setWorkspace('replies')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v3"/></svg><span>Replies</span></button>
     <button class="crm-nav-btn" data-workspace="bookings" onclick="setWorkspace('bookings')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg><span>Bookings</span></button>
     <div class="crm-nav-group">Growth</div>
     <button class="crm-nav-btn" data-workspace="outreach" onclick="setWorkspace('outreach')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="m3 11 18-8-7 18-3-7-8-3Z"/><path d="m11 14 4-4"/></svg><span>Outreach</span></button>
     <button class="crm-nav-btn" data-workspace="archive" onclick="setWorkspace('archive')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg><span>Archive</span></button>
     <button class="crm-nav-btn" data-workspace="campaigns" onclick="setWorkspace('campaigns')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 19V9m6 10V5m6 14v-7m4 7V3"/></svg><span>Campaigns</span></button>
+    <button class="crm-nav-btn" data-workspace="linkedin" onclick="setWorkspace('linkedin')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10v7M8 7v.01M12 17v-4a2 2 0 0 1 4 0v4M12 10v7"/></svg><span>LinkedIn</span></button>
     <button class="crm-nav-btn" data-workspace="analytics" onclick="setWorkspace('analytics')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-7"/></svg><span>Analytics</span></button>
-    <button class="crm-nav-btn" data-workspace="staffing" onclick="setWorkspace('staffing')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 4h18l-7 8v6l-4 2v-8L3 4Z"/></svg><span>Staffing Funnel</span></button>
     <button class="crm-nav-btn" data-workspace="sequences" onclick="setWorkspace('sequences')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M5 6h14M5 12h10M5 18h6"/><path d="m17 15 3 3-3 3"/></svg><span>Sequences</span></button>
     <div class="crm-nav-group">System</div>
-    <button class="crm-nav-btn" data-workspace="health" onclick="setWorkspace('health')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-5"/></svg><span>CRM Health</span></button>
     <button class="crm-nav-btn" data-workspace="settings" onclick="setWorkspace('settings')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.1A1.7 1.7 0 0 0 8.6 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.1A1.7 1.7 0 0 0 4.6 8.6a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.1A1.7 1.7 0 0 0 15.4 4a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.37.25.73.6 1 .6h.6v4h-.1a1.7 1.7 0 0 0-1.5 1.4Z"/></svg><span>Settings</span></button>
   </nav>
-  <div class="crm-sidebar-foot">Operational CRM<br><span id="sidebar-health-copy">Health loading…</span></div>
+  <div class="crm-sidebar-foot">Operational CRM</div>
 </aside>
 
 <!-- HEADER -->
@@ -2320,15 +2332,16 @@
   </div>
 </div>
 
+<!-- SUMMARY CARDS (same cards as a client's Pipeline; filled by renderBoard) -->
+<div class="client-metrics pipeline-metrics" id="pipeline-metrics" aria-label="Pipeline summary"></div>
+<!-- Replies a person must act on that have no Pipeline card (ScaleLab only; filled by refreshUnboardedReplies) -->
+<div id="pipeline-unboarded" class="pipeline-unboarded" style="display:none" aria-live="polite"></div>
+
 <!-- FILTER TABS -->
 <div class="filter-bar">
   <span class="filter-label">View:</span>
   <button class="filter-tab active" data-f="all" onclick="setFilter('all')">
     All Leads <span class="tab-count" id="tab-all">0</span>
-  </button>
-  <button class="filter-tab" data-f="trade" onclick="setFilter('trade')">
-    <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
-    Trades <span class="tab-count" id="tab-trade">0</span>
   </button>
   <span class="filter-label" style="margin-left:14px">Work queue:</span>
   <button class="filter-tab" data-a="overdue" onclick="setActionFilter('overdue')">
@@ -2368,7 +2381,7 @@
     <button class="ce-tab"        data-ce="Promoted"     onclick="setCeFilter('Promoted')">Promoted</button>
     <button class="ce-tab"        data-ce="Unsubscribed" onclick="setCeFilter('Unsubscribed')">Unsub</button>
     <div class="ce-actions">
-      <select id="ce-niche-filter" class="ce-sl-only" aria-label="Filter by lead type" onchange="setCeNicheFilter(this.value)" style="width:auto;min-width:118px;padding:7px 10px"><option value="all">All lead types</option><option value="dental">Dental</option><option value="roofing">Roofing</option><option value="industrial_staffing">Staffing Agency</option></select>
+      <select id="ce-niche-filter" class="ce-sl-only" aria-label="Filter by lead type" onchange="setCeNicheFilter(this.value)" style="width:auto;min-width:118px;padding:7px 10px"><option value="all">All lead types</option><option value="industrial_staffing">Staffing Agency</option></select>
       <div class="ce-search-wrap">
         <svg class="ce-search-icon" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
         <input type="text" id="ce-search" placeholder="Search leads…" oninput="onCeSearch(this.value)">
@@ -2397,7 +2410,7 @@
     <div class="ce-master-filters" aria-label="Master prospect filters">
       <select id="ce-reply-filter" aria-label="Reply category" onchange="setCeMasterFilter('reply',this.value)"><option value="">All replies</option><option value="positive">Positive</option><option value="negative">Negative</option><option value="needs_human">Needs Human</option><option value="unclassified">Unclassified</option><option value="none">No Reply</option></select>
       <select id="ce-pipeline-filter" aria-label="Sales Pipeline presence" onchange="setCeMasterFilter('presence',this.value)"><option value="">All pipeline relationships</option><option value="in">In Sales Pipeline</option><option value="out">Not in Sales Pipeline</option><option value="conflict">Mapping conflict</option></select>
-      <select id="ce-pipeline-stage-filter" aria-label="Sales Pipeline stage" onchange="setCeMasterFilter('pipelineStage',this.value)"><option value="">All pipeline stages</option><option value="follow_up">Follow Up</option><option value="hot">Hot</option><option value="call_booked">Call Booked</option><option value="closed_won">Closed / Won</option><option value="closed_lost">Closed / Lost</option></select>
+      <select id="ce-pipeline-stage-filter" aria-label="Sales Pipeline stage" onchange="setCeMasterFilter('pipelineStage',this.value)"><option value="">All pipeline stages</option><option value="follow_up">Follow Up</option><option value="hot">Hot</option><option value="call_booked">Call Booked</option><option value="call_held">Call Held</option><option value="proposal_sent">Proposal / Agreement Sent</option><option value="closed_won">Client Signed + Tech Fee Paid</option><option value="closed_lost">Closed / Lost</option></select>
       <select id="ce-sequence-filter" aria-label="Sequence state" onchange="setCeMasterFilter('sequence',this.value)"><option value="">All sequence states</option><option value="active">Active sequence</option><option value="complete">Sequence complete</option><option value="queued">Queued</option><option value="not_started">Not started</option></select>
       <select id="ce-version-filter" aria-label="Campaign version" onchange="setCeMasterFilter('campaignVersion',this.value)"><option value="">All campaign versions</option></select>
       <select id="ce-sender-filter" aria-label="Sending inbox" onchange="setCeMasterFilter('senderInbox',this.value)"><option value="">All inboxes</option></select>
@@ -2433,17 +2446,6 @@
       <div class="stat" title="Positive replies divided by GENUINE replies — how good the conversations are, not how many there were."><div><div class="stat-val" id="ce-stat-positive-of-replies">—</div><div class="stat-label">Positive of Replies</div></div></div>
       <div class="stat" title="Positive replies divided by delivered leads. A different denominator from Positive of Replies — the two are not interchangeable."><div><div class="stat-val" id="ce-stat-positive-rate">—</div><div class="stat-label">Positive Reply Rate</div></div></div>
     </div>
-    <section class="health-panel" id="crm-health-panel" aria-labelledby="crm-health-title">
-      <div class="health-head" onclick="toggleCrmHealth()" role="button" tabindex="0"
-           onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleCrmHealth();}"
-           aria-expanded="false" aria-controls="crm-health-body" id="crm-health-toggle">
-        <div><div class="eyebrow">System</div>
-          <h3 id="crm-health-title"><span class="health-dot" id="crm-health-dot" data-state="unknown"></span><span id="crm-health-overall">Checking CRM health…</span></h3>
-        </div>
-        <div class="health-counts" id="crm-health-counts"></div>
-      </div>
-      <div class="health-body" id="crm-health-body" hidden></div>
-    </section>
     <section class="funnel-analytics" id="ce-funnel-analytics" aria-labelledby="ce-funnel-title">
       <div class="funnel-head">
         <div><div class="eyebrow">Campaign Performance</div><h3 id="ce-funnel-title">Full Funnel</h3><small id="ce-funnel-sample">Loading measured cohort…</small></div>
@@ -2530,7 +2532,7 @@
   <!-- Opens panel (proposal opens log) -->
   <div id="ce-opens-panel" style="display:none">
     <div style="padding:20px 28px">
-      <div class="analytics-scope-note" data-scope="historical"><b>Retired offers · historical</b> Proposal telemetry from the dental and med spa receptionist offers, kept for history. Nothing here describes the active staffing campaign.</div>
+      <div class="analytics-scope-note" data-scope="historical"><b>Retired offers · historical</b> Proposal telemetry from earlier offers, kept for history. Nothing here describes the active staffing campaign.</div>
       <table class="ce-table">
         <thead>
           <tr>
@@ -2620,11 +2622,7 @@
         <div class="form-group" id="field-trade-type">
           <label>Industry / lead type</label>
           <select id="f-trade-type">
-            <option value="">Select trade…</option>
-            <option>Electrician</option><option>Plumber</option><option>HVAC</option>
-            <option>Roofer</option><option>Landscaper</option><option>General Contractor</option>
-            <option>Painter</option><option>Concrete</option><option>Flooring</option>
-            <option>Carpenter</option><option>Pest Control</option>
+            <option value="">Select lead type…</option>
             <option>Staffing Agency</option><option>Other</option>
           </select>
         </div>
@@ -2654,7 +2652,9 @@
             <option value="follow_up">Follow Up</option>
             <option value="hot">Hot</option>
             <option value="call_booked">Call Booked</option>
-            <option value="closed_won">Closed / Won</option>
+            <option value="call_held">Call Held</option>
+            <option value="proposal_sent">Proposal / Agreement Sent</option>
+            <option value="closed_won">Client Signed + Tech Fee Paid</option>
             <option value="closed_lost">Closed / Lost</option>
           </select>
         </div>
@@ -2769,7 +2769,7 @@
       </div>
       <div class="form-group full">
         <label for="campaign-niche-input">Lead type <span style="color:var(--hot)">*</span></label>
-        <select id="campaign-niche-input"><option value="">Choose lead type…</option><option value="dental">Dental</option><option value="roofing">Roofing</option><option value="industrial_staffing">Staffing Agency</option></select>
+        <select id="campaign-niche-input"><option value="">Choose lead type…</option><option value="industrial_staffing">Staffing Agency</option></select>
         <div style="font-size:11px;color:var(--text-muted)">This keeps imports separated and limits which email copy can be selected later.</div>
       </div>
       <div class="form-group full">
@@ -2816,7 +2816,7 @@
       <div id="smartlead-mapping-fields" class="form-group full">
         <label for="smartlead-campaign-id">Smartlead Campaign ID</label><input id="smartlead-campaign-id" inputmode="numeric" placeholder="e.g. 123456">
         <div style="font-size:11px;color:var(--text-muted);margin-top:6px">Create the campaign and sequence in Smartlead first. Testing never uploads a lead.</div>
-        <label for="smartlead-sending-pool" style="margin-top:14px">Mailbox Pool / Niche</label><input id="smartlead-sending-pool" placeholder="e.g. dental-ca">
+        <label for="smartlead-sending-pool" style="margin-top:14px">Mailbox Pool / Niche</label><input id="smartlead-sending-pool" placeholder="e.g. staffing-us">
         <div style="margin-top:14px;padding:10px 12px;border-left:3px solid var(--accent);background:var(--wash-1);font-size:12px;color:var(--text-secondary)">Variables: contact name, company, city, website, niche, research first line, service reference, and lead score.</div>
       </div>
       <div id="provider-test-result" class="form-group full" role="status" style="min-height:18px;font-size:12px;color:var(--text-secondary)"></div>
@@ -2901,7 +2901,7 @@
     <div style="padding:16px 18px">
       <div id="promotion-context" class="react-facts"></div>
       <label for="promotion-stage" style="display:block;margin-top:14px">Sales Pipeline stage</label>
-      <select id="promotion-stage" onchange="renderManualPromotionFields()" style="width:100%;min-height:44px"><option value="">Choose a stage…</option><option value="follow_up">Follow Up</option><option value="hot">Hot</option><option value="call_booked">Call Booked</option><option value="closed_won">Closed / Won</option><option value="closed_lost">Closed / Lost</option></select>
+      <select id="promotion-stage" onchange="renderManualPromotionFields()" style="width:100%;min-height:44px"><option value="">Choose a stage…</option><option value="follow_up">Follow Up</option><option value="hot">Hot</option><option value="call_booked">Call Booked</option><option value="call_held">Call Held</option><option value="proposal_sent">Proposal / Agreement Sent</option><option value="closed_won">Client Signed + Tech Fee Paid</option><option value="closed_lost">Closed / Lost</option></select>
       <div id="promotion-extra"></div>
       <div class="react-reassure" style="margin-top:14px">Adding this lead to the Sales Pipeline does not resume cold-email automation. Human-owned stages keep the existing manual-hold safeguard.</div>
       <div class="form-actions" style="margin-top:14px"><button type="button" class="btn-cancel" onclick="closeManualPromotion()">Cancel</button><button type="button" class="btn-save" onclick="submitManualPromotion()">Save to Pipeline</button></div>
@@ -3048,11 +3048,13 @@ const COLUMNS = [
 const COL_RANGE = `${GOOGLE_CONFIG.SHEET_NAME}!A:Q`;
 
 const STAGES = [
-  { id: 'follow_up',   label: 'Follow Up',     color: 'var(--primary)', rule: 'Manual, or a dated recontact reply' },
-  { id: 'hot',         label: 'Hot',           color: 'var(--danger)',  rule: 'Auto: positive email reply' },
-  { id: 'call_booked', label: 'Call Booked',   color: 'var(--violet)',  rule: 'Meeting time required' },
-  { id: 'closed_won',  label: 'Closed / Won',  color: 'var(--success)', rule: 'Won — set by hand' },
-  { id: 'closed_lost', label: 'Closed / Lost', color: 'var(--lost)',    rule: 'Final outcome required' },
+  { id: 'follow_up',     label: 'Follow Up',                     color: 'var(--primary)', rule: 'Manual, or a dated recontact reply' },
+  { id: 'hot',           label: 'Hot (replied)',                 color: 'var(--danger)',  rule: 'Auto: positive email reply' },
+  { id: 'call_booked',   label: 'Call Booked',                   color: 'var(--violet)',  rule: 'Meeting time required' },
+  { id: 'call_held',     label: 'Call Held',                     color: 'var(--violet)',  rule: 'Call happened — set by hand' },
+  { id: 'proposal_sent', label: 'Proposal / Agreement Sent',     color: 'var(--warn)',    rule: 'Waiting on signature and tech fee' },
+  { id: 'closed_won',    label: 'Client Signed + Tech Fee Paid', color: 'var(--success)', rule: 'Signed and paid — set by hand' },
+  { id: 'closed_lost',   label: 'Closed / Lost',                 color: 'var(--lost)',    rule: 'Final outcome required' },
 ];
 
 // Deliberately unchanged by the closed_won addition. 'closed' keeps pointing at
@@ -3097,6 +3099,40 @@ let savingTimer;
 // ============================================================
 // SHEET OPERATIONS
 // ============================================================
+// A positive or needs-a-human reply with no Pipeline card is invisible on the
+// board, so the Pipeline shows it as a strip until someone adds it. ScaleLab
+// only (a managed client's Pipeline comes from its own ledger). Read-only: the
+// button opens the existing manual promotion dialog, nothing moves on its own.
+const UNBOARDED_REPLY_CATEGORIES = new Set(['positive', 'needs_human']);
+let unboardedReplies = [];
+async function refreshUnboardedReplies() {
+  const host = document.getElementById('pipeline-unboarded');
+  if (!host) return;
+  if (activeClientIsManaged()) { host.style.display = 'none'; host.innerHTML = ''; return; }
+  try {
+    const resp = await fetch('/api/coldemail/replies?category=all&client=' + encodeURIComponent(activeClientId));
+    if (!resp.ok) return;
+    const data = await resp.json();
+    unboardedReplies = (data.records || []).filter(record => UNBOARDED_REPLY_CATEGORIES.has(record.category)
+      && !record.pipelinePresence && record.mappingStatus !== 'conflict');
+  } catch (_) { return; }
+  if (!unboardedReplies.length) { host.style.display = 'none'; host.innerHTML = ''; return; }
+  host.style.display = 'block';
+  host.innerHTML = `<div class="unboarded-head"><b>${unboardedReplies.length} repl${unboardedReplies.length === 1 ? 'y needs' : 'ies need'} a Pipeline card</b><small>Positive or needs-a-human replies that are not on the board yet.</small></div>`
+    + unboardedReplies.map(record => `<div class="unboarded-row"><span><b>${esc(record.company || record.email)}</b><small>${esc(RD_CATEGORY_LABEL[record.category] || record.category)} · ${esc(record.occurredAt ? new Date(record.occurredAt).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }) : '')}</small></span><button type="button" class="btn-promote" onclick="promoteUnboardedReply('${escAttr(record.leadId)}')">Add to Pipeline…</button></div>`).join('');
+}
+function promoteUnboardedReply(leadId) {
+  const record = unboardedReplies.find(item => item.leadId === leadId);
+  if (!record) return;
+  // The promotion dialog reads Outreach rows; give it this reply's row if the
+  // Outreach table has not loaded it.
+  if (!ceLeads.some(lead => lead.id === leadId)) {
+    ceLeads.push({ id: leadId, company: record.company, email: record.email, stage: record.stage, replyCategory: record.category,
+      pipelinePresence: false, pipelineStage: '', mappingStatus: record.mappingStatus || '' });
+  }
+  openManualPromotion(leadId);
+}
+
 async function loadLeads({ awaitNextActions = true } = {}) {
   // Next Actions travel with the board so cards and the queue reflect the same
   // derivation. Both reads start together: next-actions is a multi-sheet read
@@ -3107,6 +3143,7 @@ async function loadLeads({ awaitNextActions = true } = {}) {
   const resp = await fetch('/api/leads');
   if (!resp.ok) throw new Error('leads fetch failed: ' + resp.status);
   leads = await resp.json();
+  refreshUnboardedReplies();
   rowMap.clear();
   leads.forEach((lead, idx) => { if (lead.id) rowMap.set(lead.id, idx + 2); });
   // Startup does not wait: the board and the workspace render now, and the
@@ -3325,7 +3362,7 @@ function naDueText(action) {
   if (!action.dueAt) return action.status === 'blocked' ? 'Needs a decision' : 'No date set';
   const d = new Date(action.dueAt);
   if (Number.isNaN(d.getTime())) return 'No date set';
-  const tz = { timeZone: 'America/Vancouver' };
+  const tz = { timeZone: 'America/Los_Angeles' };
   const day = d.toLocaleDateString('en-CA', tz);
   const today = new Date().toLocaleDateString('en-CA', tz);
   if (day === today) {
@@ -3357,6 +3394,9 @@ function callWhen(iso) {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
+  // A call's time of day is shown on the owner's own wall clock (British
+  // Columbia). Every other date on this page is a business-clock day
+  // (America/Los_Angeles, integrations/business-clock.js).
   const tz = { timeZone: 'America/Vancouver' };
   return d.toLocaleDateString('en-US', { ...tz, month: 'short', day: 'numeric' })
     + ' · ' + d.toLocaleTimeString('en-US', { ...tz, hour: 'numeric', minute: '2-digit' });
@@ -3387,7 +3427,7 @@ function hotChipHtml(action) {
   // Not-yet-due shows the date itself; naDueText would echo "Waiting on
   // prospect" here and the chip already says who we are waiting on.
   const dueDate = hot.dueAt
-    ? new Date(hot.dueAt).toLocaleDateString('en-US', { timeZone: 'America/Vancouver', month: 'short', day: 'numeric' })
+    ? new Date(hot.dueAt).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' })
     : 'no date';
   const tail = hot.staleness === 'active' ? dueDate
     : hot.staleness === 'follow_up_due' ? 'Due today'
@@ -3493,13 +3533,29 @@ function renderBoard() {
   });
 
   document.getElementById('tab-all').textContent     = leads.length;
-  document.getElementById('tab-trade').textContent   = leads.filter(l => l.type === 'trade').length;
+  const tradeTab = document.getElementById('tab-trade');
+  if (tradeTab) tradeTab.textContent = leads.filter(l => l.type === 'trade').length;
   document.getElementById('stat-total').textContent    = leads.length;
   document.getElementById('stat-trades').textContent   = leads.filter(l => l.type === 'trade').length;
   document.getElementById('stat-hot').textContent         = leads.filter(l => displayStageFor(l.stage) === 'hot').length;
   document.getElementById('stat-booked').textContent      = leads.filter(l => displayStageFor(l.stage) === 'call_booked').length;
   document.getElementById('stat-closed-lost').textContent = leads.filter(l => displayStageFor(l.stage) === 'closed_lost').length;
   document.getElementById('stat-closed-won').textContent  = leads.filter(l => displayStageFor(l.stage) === 'closed_won').length;
+
+  // Summary cards in the managed-client style. Counts are of the whole board,
+  // so a search or filter never makes the totals look smaller than they are.
+  const metricsHost = document.getElementById('pipeline-metrics');
+  if (metricsHost) {
+    const inStage = (...ids) => leads.filter(l => ids.includes(displayStageFor(l.stage))).length;
+    metricsHost.innerHTML = [
+      metricCard('Open opportunities', inStage('follow_up', 'hot', 'call_booked', 'call_held', 'proposal_sent')),
+      metricCard('Hot (replied)', inStage('hot')),
+      metricCard('Calls', inStage('call_booked', 'call_held'), `${inStage('call_booked')} booked · ${inStage('call_held')} held`),
+      metricCard('Proposals out', inStage('proposal_sent'), 'Waiting on signature and tech fee'),
+      metricCard('Signed + tech fee paid', inStage('closed_won')),
+      metricCard('Closed / Lost', inStage('closed_lost')),
+    ].join('');
+  }
 
   // Work-queue counters, derived from the shared engine's output.
   const queueCount = f => [...nextActions.values()].filter(e => naMatchesFilter(e.nextAction, f)).length;
@@ -4434,7 +4490,7 @@ function formatAddedDate(created) {
       : /^\d{4}-\d{2}-\d{2}/.test(text) ? Date.parse(text) : NaN;
   if (!Number.isFinite(ms) || ms < Date.UTC(2000, 0, 1)) return '—';
   return new Date(ms).toLocaleDateString('en-US',
-    { timeZone: 'America/Vancouver', month: 'short', day: 'numeric', year: 'numeric' });
+    { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', year: 'numeric' });
 }
 
 // The meeting time a Call Booked move should commit: the value visibly in the
@@ -5810,7 +5866,6 @@ async function reloadCePage({ append = false, offset = 0 } = {}) {
       renderCeTable();
       if (!activeClientIsManaged()) {
         loadFunnelAnalytics();
-        loadCrmHealth();
       }
     }
   }
@@ -5964,11 +6019,16 @@ async function loadCeLeads() {
       const registry = await versionsResp.json();
       if (!current()) return;
       completedCampaignList = registry.completedCampaigns || [];
-      const liveVersion = registry.active?.dental_ai_receptionist || '—';
+      // ScaleLab only runs the staffing offer now; retired offers' versions
+      // (dental, roofing) are not offered as filters or named as current.
+      const liveId = registry.current?.industrial_staffing || '';
+      const liveVersion = liveId ? (registry.versions?.[liveId]?.label || liveId) : '—';
       document.getElementById('ce-current-campaign').textContent = `Current campaign: ${liveVersion}`;
       const select = document.getElementById('ce-version-filter');
-      select.innerHTML = '<option value="">All campaign versions</option>' + Object.keys(registry.versions || {}).concat(['legacy_unknown'])
-        .map(id => `<option value="${escAttr(id)}">${esc(id)}</option>`).join('');
+      const staffingVersions = Object.entries(registry.versions || {})
+        .filter(([, version]) => version && version.family === 'industrial_staffing').map(([id]) => id);
+      select.innerHTML = '<option value="">All campaign versions</option>' + staffingVersions.concat(['legacy_unknown'])
+        .map(id => `<option value="${escAttr(id)}">${esc(id === 'legacy_unknown' ? 'Not sent yet / unattributed' : (registry.versions?.[id]?.label || id))}</option>`).join('');
       select.value = ceCampaignVersionFilter;
     }
     // Inbox filter options come down with the page, so there is no extra
@@ -6027,7 +6087,7 @@ function funnelQuery(stage = '') {
     scope: document.getElementById('funnel-scope')?.value || 'active', client: activeClientId });
   const days = document.getElementById('funnel-window')?.value || 'all';
   if (days !== 'all') {
-    const vanParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Vancouver', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const vanParts = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
     const y = Number(vanParts.find(part => part.type === 'year').value);
     const m = Number(vanParts.find(part => part.type === 'month').value);
     const d = Number(vanParts.find(part => part.type === 'day').value);
@@ -6045,61 +6105,6 @@ function funnelQuery(stage = '') {
   const sequence = document.getElementById('funnel-sequence')?.value || ''; if (sequence) params.set('sequenceId', sequence);
   if (stage) params.set('stage', stage);
   return params.toString();
-}
-
-let crmHealthData = null;
-let crmHealthOpen = false;
-
-// Read-only. There is no repair action anywhere in this panel by design: Step 14
-// detects problems and hands them to a human.
-async function loadCrmHealth() {
-  try {
-    const response = await fetch('/api/crm/health');
-    if (!response.ok) throw new Error('health request failed');
-    crmHealthData = await response.json();
-    renderCrmHealth(crmHealthData);
-  } catch (_) {
-    document.getElementById('crm-health-overall').textContent = 'CRM health unavailable';
-    document.getElementById('crm-health-dot').dataset.state = 'unknown';
-  }
-}
-
-function renderCrmHealth(data) {
-  const label = { healthy: 'All systems healthy', warning: 'Needs attention', critical: 'Critical issues' };
-  document.getElementById('crm-health-dot').dataset.state = data.overall;
-  document.getElementById('crm-health-overall').textContent = label[data.overall] || data.overall;
-  const sidebarCopy = document.getElementById('sidebar-health-copy');
-  if (sidebarCopy) sidebarCopy.textContent = label[data.overall] || data.overall;
-  const counts = data.bySeverity || {};
-  document.getElementById('crm-health-counts').innerHTML = [
-    counts.critical ? `<span class="health-pill" data-tone="critical">${counts.critical} critical</span>` : '',
-    counts.warning ? `<span class="health-pill" data-tone="warning">${counts.warning} warning</span>` : '',
-    counts.info ? `<span class="health-pill">${counts.info} info</span>` : '',
-    `<span class="health-pill">${data.checksRun} checks</span>`,
-  ].join('');
-
-  document.getElementById('crm-health-body').innerHTML = (data.findings || []).length
-    ? data.findings.map(item => `
-      <div class="health-finding" data-sev="${esc(item.severity)}">
-        <b>${esc(item.id)}</b>
-        <small>${esc(item.summary)}</small>
-        <div class="health-meta">${esc(item.category)}${item.affected ? ' · ' + item.affected + ' affected' : ''}${item.classification ? ' · ' + esc(item.classification) : ''}${item.requiresHumanReview ? ' · needs review' : ''}</div>
-      </div>`).join('')
-    : '<div class="health-finding" data-sev="info"><b>No findings</b><small>Every check passed.</small></div>';
-  document.getElementById('crm-health-body').innerHTML += (data.gmailObserver || []).map(item => `
-    <div class="health-finding" data-sev="${esc(item.severity || 'warning')}">
-      <b>${esc(item.senderInboxId)} Gmail — ${esc(item.health)}</b>
-      <small>Mode: ${esc(item.mode || 'unknown')} · Cursor: ${esc(item.cursorState || 'unknown')} · Checkpoint age: ${esc(item.checkpointAgeMinutes == null ? 'unknown' : item.checkpointAgeMinutes + ' minutes')}</small>
-      <small>Last success: ${esc(item.lastSuccessfulAt || 'never')} · Last attempt: ${esc(item.lastAttemptAt || 'never')}</small>
-      <small>Last error: ${esc(item.lastError || 'none')} · Backoff: ${item.quotaBackoff ? 'yes' : 'none'}</small>
-      <div class="health-meta">Warning after ${esc(item.warningAfterMinutes)} minutes · Critical after ${esc(item.criticalAfterMinutes)} minutes</div>
-    </div>`).join('');
-}
-
-function toggleCrmHealth() {
-  crmHealthOpen = !crmHealthOpen;
-  document.getElementById('crm-health-body').hidden = !crmHealthOpen;
-  document.getElementById('crm-health-toggle').setAttribute('aria-expanded', String(crmHealthOpen));
 }
 
 async function loadFunnelAnalytics() {
@@ -6307,7 +6312,7 @@ function buildSendChart() {
   if (!chartEl || !legendEl) return;
 
   // The client's own clock (client config), the same one the server counts sends in.
-  const chartTimeZone = activeClient()?.timezone || 'America/Vancouver';
+  const chartTimeZone = activeClient()?.timezone || 'America/Los_Angeles';
   const toClientDate = d => new Date(d).toLocaleDateString('en-CA', { timeZone: chartTimeZone });
 
   const CHART_DAYS = 14;
@@ -6425,7 +6430,9 @@ function renderCeTable() {
     const extra = clientLeadExtras.get(String(l.id)) || {};
     const vis = typeof WorkspaceShared !== 'undefined' ? WorkspaceShared.importVisibility(l, extra) : null;
     const chips = [];
-    if (l.stage === 'Import' && vis) {
+    // Insurance Campaign 1 leads show their own state ("Awaiting copy" until a variant is assigned).
+    if (l.insuranceCopyState) chips.push(`<span class="ce-row-chip" data-tone="${l.insuranceCopyState === 'Send ready' ? 'ok' : 'warn'}" title="${escAttr('Insurance Campaign 1' + (l.insuranceFinalHook ? ' · hook: ' + l.insuranceFinalHook : '') + (l.insuranceCatchAll ? ' · catch-all, queued last' : ''))}">${esc(l.insuranceCopyState)}</span>`);
+    if (l.stage === 'Import' && vis && !l.insuranceCopyState) {
       chips.push(`<span class="ce-row-chip" data-tone="${vis.personalized ? 'ok' : 'warn'}">${vis.personalized ? 'Personalized' : 'Needs personalization'}</span>`);
       chips.push(`<span class="ce-row-chip" data-tone="${vis.sent ? 'ok' : 'warn'}">${vis.sent ? 'Sent before' : 'Never sent'}</span>`);
       if (vis.blockers.length) chips.push(`<span class="ce-row-chip" data-tone="warn">${esc(vis.blockers[0])}</span>`);
@@ -6566,6 +6573,9 @@ function renderDigest(d) {
     digestTile('replies', d.replies?.total ?? 0, { sub: replySub || '—' }),
     digestTile('auto-answered', d.answers?.autoSent ?? 0, { sub: `${d.answers?.draftsCreated ?? 0} drafted instead` }),
     digestTile('booking links sent', d.bookingLinksSent?.total ?? 0, { color: 'var(--primary)', sub: bookingSub || '—' }),
+    // LinkedIn outreach: present only while HeyReach is on.
+    ...(d.linkedin ? [digestTile('LinkedIn requests sent', d.linkedin.requests?.sentToday ?? 0, {
+      sub: `7 days ${d.linkedin.requests?.sentLast7 ?? 0} · pushed ${d.linkedin.requests?.pushedLast7 ?? 0}/${d.linkedin.requests?.weeklyCap ?? 0} · accepted ${d.linkedin.acceptance?.rate ?? '—'}% · replies ${d.linkedin.replies?.total ?? 0} · InMail credits ${d.linkedin.inmail?.remaining ?? 0} · candidates ${(d.linkedin.inmail?.candidates || []).length}` })] : []),
   ].join('');
 }
 
@@ -6985,12 +6995,27 @@ let rdRecords  = [];   // every reply record, unfiltered
 let rdCategory = 'all';
 let rdExpanded = new Set();
 let rdLoading  = false;
+let rdFixing   = '';      // lead whose reply type is being corrected
+let rdFixError = '';
+let rdFixSaving = false;
+// What a person may say a reply really was. Each maps to a canonical reply
+// state (and, for an opt-out, its subtype); analytics count the correction.
+const RD_CORRECTION_OPTIONS = Object.freeze([
+  { value: 'positive', state: 'positive', label: 'Positive' },
+  { value: 'negative', state: 'negative', label: 'Negative (not interested)' },
+  { value: 'opt_out', state: 'negative', subtype: 'unsubscribe_request', label: 'Opt-out / unsubscribe' },
+  { value: 'needs_human', state: 'needs_human', label: 'Needs Human' },
+  { value: 'automated_reply', state: 'automated_reply', label: 'Automated (out of office, autoresponder)' },
+  { value: 'contact_change_review', state: 'contact_change_review', label: 'Contact change' },
+  { value: 'unknown', state: 'unknown', label: 'Not a real reply (Unknown)' },
+]);
 
 async function openReplyDrill(category = 'all') {
   const clientId = activeClientId;
   const token = clientViewToken;
   rdCategory = RD_CATEGORY_LABEL[category] ? category : 'all';
   rdExpanded = new Set();
+  rdFixing = ''; rdFixError = ''; rdFixSaving = false;
   document.getElementById('rd-search').value = '';
   document.getElementById('reply-drill-overlay').classList.add('open');
   renderRdTabs();
@@ -7116,7 +7141,8 @@ function renderReplyDrill() {
             ${sub ? `<div class="rd-sub">${esc(sub)}</div>` : ''}
           </div>
           <div class="rd-badges">
-            <span class="rd-badge" data-cat="${escAttr(r.category)}">${esc(RD_CATEGORY_LABEL[r.category] || r.category)}</span>
+            <span class="rd-badge" data-cat="${escAttr(r.category)}">${esc(r.unsubscribe ? 'Opt-out' : (RD_CATEGORY_LABEL[r.category] || r.category))}</span>
+            ${r.override ? `<span class="rd-badge" data-kind="corrected" title="${escAttr(rdCorrectionTitle(r))}">Corrected</span>` : ''}
             ${r.late ? '<span class="rd-badge" data-kind="late" title="Reply arrived after the sequence ended">Late reply</span>' : ''}
             <span class="rd-badge" data-kind="stage">${esc(rdStageLabel(r))}</span>
           </div>
@@ -7127,8 +7153,118 @@ function renderReplyDrill() {
           ${r.replyCount > 1 ? `<span>· ${r.replyCount} replies</span>` : ''}
           ${r.campaign ? `<span>· ${esc(r.campaign)}</span>` : ''}
         </div>
+        ${rdFixControls(r)}
       </div>`;
   }).join('');
+}
+
+// ── Reply type correction ──────────────────────────────────────────────────
+// The agent sometimes reads a reply wrong. A person can set the right type
+// here; it is recorded as an auditable correction (never an edit of the reply
+// itself), every analytics count follows it, and Undo restores the agent's
+// reading. Nothing here sends, suppresses, un-suppresses or moves a stage.
+function rdCorrectionTitle(r) {
+  const was = r.override && r.override.previousState;
+  const label = was ? (RD_CATEGORY_LABEL[was] || String(was).replace(/_/g, ' ')) : 'the agent\'s reading';
+  return `Corrected by a person (was ${label})${r.override && r.override.reason ? ` — ${r.override.reason}` : ''}`;
+}
+
+function rdCurrentCorrectionValue(r) {
+  if (r.category === 'negative' && r.unsubscribe) return 'opt_out';
+  const match = RD_CORRECTION_OPTIONS.find(option => option.state === r.category && !option.subtype);
+  return match ? match.value : '';
+}
+
+function rdFixControls(r) {
+  const id = escAttr(r.leadId);
+  if (rdFixing !== r.leadId) {
+    return `<div class="rd-fix-actions">
+        <button type="button" class="rd-fix-btn" data-lead="${id}" onclick="startReplyCorrection(this.dataset.lead)">Change type</button>
+        ${r.override && r.override.overrideId ? `<button type="button" class="rd-fix-btn" data-lead="${id}" data-override="${escAttr(r.override.overrideId)}" onclick="undoReplyCorrection(this.dataset.lead, this.dataset.override)">Undo correction</button>` : ''}
+      </div>`;
+  }
+  const current = rdCurrentCorrectionValue(r);
+  return `<form class="rd-fix-form" onsubmit="event.preventDefault(); saveReplyCorrection('${id}')">
+      <label for="rd-fix-type">What was this reply really?
+        <select id="rd-fix-type">
+          ${RD_CORRECTION_OPTIONS.map(option => `<option value="${option.value}"${option.value === current ? ' selected' : ''}>${esc(option.label)}</option>`).join('')}
+        </select>
+      </label>
+      <label for="rd-fix-reason">Why (kept in the audit trail)
+        <input id="rd-fix-reason" type="text" maxlength="300" autocomplete="off" required>
+      </label>
+      <div class="rd-fix-note">Changes how this reply is counted in Analytics and labelled in the Inbox. It never sends, suppresses or un-suppresses anyone.</div>
+      ${rdFixError ? `<div class="rd-fix-error" role="alert">${esc(rdFixError)}</div>` : ''}
+      <div class="rd-fix-actions">
+        <button type="submit" class="rd-fix-btn" data-primary${rdFixSaving ? ' disabled' : ''}>${rdFixSaving ? 'Saving…' : 'Save correction'}</button>
+        <button type="button" class="rd-fix-btn" onclick="cancelReplyCorrection()"${rdFixSaving ? ' disabled' : ''}>Cancel</button>
+      </div>
+    </form>`;
+}
+
+function startReplyCorrection(leadId) {
+  rdFixing = String(leadId || '');
+  rdFixError = '';
+  renderReplyDrill();
+  document.getElementById('rd-fix-type')?.focus();
+}
+
+function cancelReplyCorrection() {
+  rdFixing = ''; rdFixError = ''; rdFixSaving = false;
+  renderReplyDrill();
+}
+
+async function reloadReplyRecordsAfterCorrection() {
+  const clientId = activeClientId;
+  const token = clientViewToken;
+  const version = ceCampaignVersionFilter ? `&campaignVersion=${encodeURIComponent(ceCampaignVersionFilter)}` : '';
+  const resp = await fetch('/api/coldemail/replies?category=all&client=' + encodeURIComponent(clientId) + version);
+  const records = resp.ok ? ((await resp.json()).records || []) : null;
+  if (token !== clientViewToken || clientId !== activeClientId) return;
+  if (records) rdRecords = records;
+  renderReplyDrill();
+  // The cards above the list recount from the same records.
+  if (typeof loadCeLeads === 'function') loadCeLeads().catch(() => {});
+}
+
+async function saveReplyCorrection(leadId) {
+  const option = RD_CORRECTION_OPTIONS.find(item => item.value === document.getElementById('rd-fix-type')?.value);
+  const reason = String(document.getElementById('rd-fix-reason')?.value || '').trim();
+  if (!option) { rdFixError = 'Choose what the reply really was.'; renderReplyDrill(); return; }
+  if (!reason) { rdFixError = 'Add a short reason; it is kept with the correction.'; renderReplyDrill(); return; }
+  rdFixSaving = true; rdFixError = ''; renderReplyDrill();
+  try {
+    const response = await fetch(`/api/coldemail/${encodeURIComponent(leadId)}/reply-classification?client=${encodeURIComponent(activeClientId)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ state: option.state, subtype: option.subtype || null, reason }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    rdFixing = ''; rdFixSaving = false;
+    showToast(data.unchanged ? 'That is already how this reply is counted.' : `Reply counted as ${option.label}. The original reply is unchanged.`, 'success');
+    await reloadReplyRecordsAfterCorrection();
+  } catch (error) {
+    rdFixSaving = false;
+    rdFixError = 'Not saved: ' + error.message;
+    renderReplyDrill();
+  }
+}
+
+async function undoReplyCorrection(leadId, overrideId) {
+  if (!overrideId) return;
+  if (!confirm('Undo this correction? The reply will be counted as the agent read it again.')) return;
+  try {
+    const response = await fetch(`/api/coldemail/${encodeURIComponent(leadId)}/reply-classification/reverse?client=${encodeURIComponent(activeClientId)}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventId: overrideId, reason: 'undone from the Analytics reply list' }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    showToast('Correction undone. The reply is counted as the agent read it.', 'success');
+    await reloadReplyRecordsAfterCorrection();
+  } catch (error) {
+    showToast('Correction was not undone: ' + error.message, 'error');
+  }
 }
 
 function closeCeDetail(e) {
@@ -7575,6 +7711,7 @@ async function submitManualPromotion() {
     closeManualPromotion();
     showToast(`${lead?.company || 'Lead'} added to the Pipeline at ${((STAGES.find(item => item.id === stage) || {}).label || stage)}. Automation was not resumed.`, 'success');
     loadCeLeads();
+    if (unboardedReplies.some(item => item.leadId === id)) loadLeads().then(renderBoard).catch(() => {});
   } catch (e) { showToast('Promotion failed: ' + e.message, 'error'); }
 }
 
@@ -7764,13 +7901,13 @@ const WORKSPACES = Object.freeze({
   pipeline:  ['Pipeline', 'Active opportunities and what happens next'],
   outreach:  ['Outreach', 'The complete prospect directory and outreach state'],
   archive:   ['Archive', 'Archived leads with their complete history — nothing here can send'],
-  inbox:     ['Inbox', 'Replies and conversations that need a human decision'],
+  inbox:     ['Inbox', 'Conversations by lead, the latest reply first, and what each needs next'],
+  replies:   ['Replies', 'Prospect replies waiting for an answer: thread, intent and an editable draft'],
   campaigns: ['Campaigns', 'Measured campaign versions and outbound context'],
+  linkedin:  ['LinkedIn', 'LinkedIn outreach through HeyReach: connection events, replies and reply tasks'],
   analytics: ['Analytics', 'Funnel performance, engagement, and sending activity'],
-  staffing:  ['Staffing Funnel', 'Tracked staffing links, landing-page visits and assisted bookings'],
   sequences: ['Sequences', 'Stage follow-up enrollment and delivery state'],
-  bookings:  ['Bookings', 'Scheduled calls and explicit meeting outcomes'],
-  health:    ['CRM Health', 'Automation risk, data quality, and operational backlog'],
+  bookings:  ['Bookings', 'Every meeting, upcoming and past; bill the tech fee and send onboarding documents after the call'],
   settings:  ['Settings', 'Read-only production configuration and provider status'],
   clients:   ['Client Ops', 'Managed-client outreach, conversations, meetings and billing'],
 });
@@ -7816,44 +7953,69 @@ function installWorkspaceShell() {
     <div id="archive-content" class="workspace-empty"><strong>Loading the archive…</strong>Reading archived leads and their history.</div>
     <div class="archive-more-wrap"><button type="button" class="inbox-filter" id="archive-more" hidden onclick="loadArchiveWorkspace({ append: true })">Show more</button></div>`);
   const inbox = make('inbox', workspaceIntro('Human attention', 'Inbox', 'What prospects said, what should happen next, and who owns the move.'));
+  const repliesWs = make('replies', workspaceIntro('Fast reply', 'Replies', 'Interested, pricing, information and meeting replies, newest first. Nothing is sent until you press Send.'));
+  repliesWs.insertAdjacentHTML('beforeend', `<div class="replies-layout"><div id="replies-list" class="workspace-empty"><strong>Loading replies…</strong>Reading the reply queue.</div>
+    <div id="replies-detail" class="replies-detail" aria-live="polite"></div></div>`);
   const campaigns = make('campaigns', workspaceIntro('Attribution', 'Campaigns', 'Measured campaign versions remain separate from legacy activity with unknown attribution.'));
+  const linkedinWs = make('linkedin', workspaceIntro('LinkedIn channel', 'LinkedIn', 'Connection requests, acceptances and replies from HeyReach, per campaign and per lead. A reply puts the lead on hold; answer it in HeyReach or LinkedIn.'));
+  linkedinWs.insertAdjacentHTML('beforeend', `<p class="client-note" id="linkedin-status" aria-live="polite"></p>
+    <div class="archive-kpis" id="linkedin-kpis" aria-live="polite"></div>
+    <section class="client-section"><h3>Caps and results</h3><div id="linkedin-outreach"><p class="client-note">Loading the outreach summary…</p></div></section>
+    <section class="client-section" id="linkedin-manual-stops-section" hidden><h3>Stop in HeyReach by hand</h3><div class="client-table-wrap" id="linkedin-manual-stops"></div></section>
+    <section class="client-section"><h3>InMail candidates</h3><div class="client-table-wrap" id="linkedin-inmail"></div></section>
+    <section class="client-section"><h3>Replies</h3><div id="linkedin-replies" class="workspace-empty"><strong>Loading LinkedIn activity…</strong>Reading HeyReach events.</div></section>
+    <section class="client-section"><h3>Campaigns</h3><div class="client-table-wrap" id="linkedin-campaigns"></div></section>
+    <section class="client-section"><h3>Leads</h3><div class="client-table-wrap" id="linkedin-leads"></div></section>
+    <section class="client-section"><h3>Events with no matching lead</h3><div class="client-table-wrap" id="linkedin-orphans"></div></section>`);
   const analytics = make('analytics', workspaceIntro('Performance', 'Analytics', 'Campaign funnel, replies, engagement signals, and daily sending activity.'));
   analytics.insertAdjacentHTML('beforeend', '<div id="jole-report-launcher" class="jole-report-tools"><button type="button" onclick="showJoleDailyReport()">Open Jole Daily Report</button></div><div id="jole-report-view" aria-live="polite"></div>');
-  const staffing = make('staffing', workspaceIntro('Outreach links', 'Staffing Funnel', 'What happened after a tracked staffing link was sent: visits, engagement tiers, video, booking clicks and assisted bookings.'));
   const sequences = make('sequences', workspaceIntro('Automation', 'Sequences', 'Explicit stage-sequence enrollment, current step, and next scheduled action.'));
   const bookings = make('bookings', workspaceIntro('Call lifecycle', 'Bookings', 'Upcoming calls, outcome-needed meetings, cancellations, and no-shows.'));
-  const health = make('health', workspaceIntro('System status', 'CRM Health', 'Active automation risk is separated from operational backlog and historical debt.'));
   const settings = make('settings', workspaceIntro('Configuration', 'Settings', 'Safe, read-only status. Credentials and secrets are never displayed here.'));
   const clientsWs = make('clients', workspaceIntro('Managed clients', 'Client Ops', 'One client at a time, filtered on the server. Clients have no access to this system; ScaleLab operates every workspace here.'));
   clientsWs.insertAdjacentHTML('beforeend', '<div id="client-ops-content" aria-live="polite"><div class="workspace-empty"><strong>Loading client operations…</strong>Reading the selected client.</div></div>');
 
   const pipelineStats = document.querySelector('body > .stats-bar');
+  const pipelineMetrics = document.querySelector('body > #pipeline-metrics');
+  const pipelineUnboarded = document.querySelector('body > #pipeline-unboarded');
   const pipelineFilters = document.querySelector('body > .filter-bar');
   const boardMain = document.querySelector('body > .main');
   if (pipelineStats) pipeline.appendChild(pipelineStats);
+  // The summary cards sit between the stats strip and the filters in the page;
+  // left behind as a body child they break the shell and the board collapses.
+  if (pipelineMetrics) pipeline.appendChild(pipelineMetrics);
+  if (pipelineUnboarded) pipeline.appendChild(pipelineUnboarded);
   if (pipelineFilters) pipeline.appendChild(pipelineFilters);
   if (boardMain) pipeline.appendChild(boardMain);
 
   const ce = document.getElementById('ce-section');
   outreach.appendChild(ce);
 
-  inbox.insertAdjacentHTML('beforeend', '<div class="inbox-toolbar" id="inbox-toolbar"></div><p id="inbox-note" style="color:var(--text-muted);font-size:12px;margin:0 0 10px">An operational queue over the same canonical reply records Analytics measures — not a second count. Every inbound message appears here, including the automated and unattributable ones that Analytics deliberately keeps out of reply rates, so <b>All replies</b> equals <b>Inbound Messages</b> and is larger than <b>Genuine Replies</b>. Filters overlap: a message can be both Positive and Needs response.</p><div id="inbox-content" class="workspace-empty"><strong>Loading the reply queue…</strong>Canonical reply evidence is being prepared.</div>');
+  inbox.insertAdjacentHTML('beforeend', '<div id="inbox-badges"></div><div class="client-metrics" id="inbox-metrics" aria-label="Inbox summary"></div><div id="inbox-content" class="workspace-empty"><strong>Loading the reply queue…</strong>Canonical reply evidence is being prepared.</div>');
   sequences.insertAdjacentHTML('beforeend', '<div id="sequences-status" class="workspace-surface">Loading sequence status…</div>');
-  staffing.insertAdjacentHTML('beforeend', '<div id="staffing-funnel-content" aria-live="polite"><div class="workspace-empty"><strong>Loading the staffing funnel…</strong>Reading tracked links, landing-page sessions and bookings.</div></div>');
-  bookings.insertAdjacentHTML('beforeend', '<div id="bookings-content" class="workspace-empty"><strong>Loading call lifecycle…</strong>Current meeting state is being prepared.</div>');
+  bookings.insertAdjacentHTML('beforeend', '<div id="bookings-content" class="workspace-empty"><strong>Loading meetings…</strong>Reading meeting times and billing status.</div>');
   settings.insertAdjacentHTML('afterbegin', '<div id="settings-status" class="status-grid" style="margin-bottom:14px"></div><div id="settings-inbox-routing" class="workspace-surface" aria-live="polite"><div class="workspace-empty"><strong>Loading sender routing…</strong>Reading configured Gmail inbox status.</div></div>');
 
   document.body.appendChild(stage);
   // Relocate existing panels only after their workspace targets are connected.
   // This keeps every original id/handler while giving each concept one home.
   const move = (id, targetId) => { const node = document.getElementById(id); const target = document.getElementById(targetId); if (node && target) target.appendChild(node); };
-  move('crm-health-panel', 'ws-health');
   move('ce-funnel-analytics', 'ws-analytics');
   move('ce-sender-analytics', 'ws-analytics');
   move('ce-chart-wrap', 'ws-analytics');
   move('ce-opens-panel', 'ws-analytics');
   move('ce-campaigns-panel', 'ws-campaigns');
   move('agent-panel', 'ws-settings');
+  // The simpler Outreach (as a client's): the lead directory and its status
+  // cards. The sending and reply totals, with their drill-downs, lead the
+  // Analytics page instead; launch readiness sits with Campaigns.
+  const analyticsHost = document.getElementById('ws-analytics');
+  const analyticsFirst = document.getElementById('ce-funnel-analytics');
+  for (const id of ['ce-stat-scope', 'ce-stats-bar', 'ce-reply-metrics', 'ce-digest-card']) {
+    const node = document.getElementById(id);
+    if (node && analyticsHost) analyticsHost.insertBefore(node, analyticsFirst && analyticsFirst.parentNode === analyticsHost ? analyticsFirst : null);
+  }
+  move('staffing-launch-panel', 'ws-campaigns');
   // A managed client's workspaces render into these; ScaleLab's content stays untouched.
   for (const id of ['pipeline', 'inbox', 'bookings', 'campaigns', 'analytics', 'settings']) {
     document.getElementById(`ws-${id}`).insertAdjacentHTML('beforeend', `<div class="client-view" id="client-view-${id}" aria-live="polite"></div>`);
@@ -7863,12 +8025,98 @@ function installWorkspaceShell() {
   document.querySelectorAll('header .search-wrap, header .btn-add').forEach(node => { node.style.display = 'none'; });
   document.documentElement.classList.add('workspace-ready');
   document.body.classList.add('workspace-ready');
+  initBoardScroller();
   document.querySelectorAll('.ce-tab[data-ce="campaigns"],.ce-tab[data-ce="opens"],.ce-tab[data-ce="agent"]').forEach(button => button.remove());
   // Verified obsolete presentation only. Generic lead type data remains in the
   // backend and historical rows remain readable in the drawer.
 }
 
 function toggleSidebar() { document.getElementById('crm-sidebar')?.classList.toggle('open'); }
+
+// ── Board side-scroll ────────────────────────────────────────────────────────
+// The board is wider than the screen, but its own scrollbar sits under the
+// longest column and a mouse wheel only scrolls up and down. This bar stays
+// pinned above the board: Left/Right buttons, a draggable track, and the wheel
+// over it scrolls sideways. It shows only while the board is wider than its box
+// (on phones the stages stack, so it hides itself).
+function initBoardScroller() {
+  const board = document.getElementById('board');
+  const main = board && board.closest('.main');
+  if (!main || document.getElementById('board-scroller')) return;
+  main.insertAdjacentHTML('beforebegin', `<div class="board-scroller" id="board-scroller" role="group" aria-label="Scroll the pipeline sideways">
+    <button type="button" class="board-scroll-btn" data-dir="-1" aria-label="Scroll the pipeline left"><span aria-hidden="true">&#8249;</span> Left</button>
+    <div class="board-scroll-track" id="board-scroll-track" aria-hidden="true"><div class="board-scroll-thumb"></div></div>
+    <button type="button" class="board-scroll-btn" data-dir="1" aria-label="Scroll the pipeline right">Right <span aria-hidden="true">&#8250;</span></button>
+  </div>`);
+  const scroller = document.getElementById('board-scroller');
+  const track = document.getElementById('board-scroll-track');
+  const thumb = track.querySelector('.board-scroll-thumb');
+  const [leftBtn, rightBtn] = scroller.querySelectorAll('.board-scroll-btn');
+  const range = () => Math.max(0, main.scrollWidth - main.clientWidth);
+  // The handle is drawn, not a native scrollbar, so it shows on every system.
+  // Its width is the share of the board on screen.
+  const metrics = () => {
+    const trackWidth = track.clientWidth;
+    const handle = Math.min(trackWidth, Math.max(40, Math.round(trackWidth * main.clientWidth / Math.max(1, main.scrollWidth))));
+    return { handle, travel: Math.max(0, trackWidth - handle) };
+  };
+  const paint = () => {
+    const { handle, travel } = metrics();
+    const max = range();
+    thumb.style.width = `${handle}px`;
+    thumb.style.transform = `translateX(${max ? Math.round((main.scrollLeft / max) * travel) : 0}px)`;
+    leftBtn.disabled = main.scrollLeft <= 1;
+    rightBtn.disabled = main.scrollLeft >= max - 1;
+  };
+  const update = () => {
+    const overflowing = range() > 4;
+    scroller.classList.toggle('visible', overflowing);
+    if (overflowing) paint();
+  };
+  main.addEventListener('scroll', paint, { passive: true });
+  let drag = null;
+  thumb.addEventListener('pointerdown', event => {
+    drag = { x: event.clientX, start: main.scrollLeft };
+    thumb.setPointerCapture(event.pointerId);
+    track.classList.add('dragging');
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  thumb.addEventListener('pointermove', event => {
+    if (!drag) return;
+    const { travel } = metrics();
+    if (travel) main.scrollLeft = drag.start + (event.clientX - drag.x) * (range() / travel);
+  });
+  const endDrag = () => { drag = null; track.classList.remove('dragging'); };
+  thumb.addEventListener('pointerup', endDrag);
+  thumb.addEventListener('pointercancel', endDrag);
+  // A press on the track itself centres the handle there.
+  track.addEventListener('pointerdown', event => {
+    if (event.target === thumb) return;
+    const { handle, travel } = metrics();
+    const x = event.clientX - track.getBoundingClientRect().left - handle / 2;
+    main.scrollLeft = travel ? Math.min(1, Math.max(0, x / travel)) * range() : 0;
+  });
+  scroller.addEventListener('click', event => {
+    const button = event.target.closest('.board-scroll-btn');
+    if (!button) return;
+    const step = Math.max(260, Math.round(main.clientWidth * 0.6));
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    main.scrollBy({ left: Number(button.dataset.dir) * step, behavior: smooth ? 'smooth' : 'auto' });
+  });
+  scroller.addEventListener('wheel', event => {
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || !range()) return;
+    event.preventDefault();
+    main.scrollLeft += event.deltaY;
+  }, { passive: false });
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(update);
+    observer.observe(main);
+    observer.observe(board);
+  }
+  window.addEventListener('resize', update);
+  update();
+}
 
 async function setWorkspace(name, { replace = false } = {}) {
   document.body.classList.remove('daily-report-mode');
@@ -7909,6 +8157,269 @@ async function ensureOutreachReadModel() {
   }
 }
 
+// ── LinkedIn (HeyReach) ─────────────────────────────────────────────────────
+// Reads /api/linkedin/overview. Nothing here sends a message or releases a
+// hold: a reply is answered in HeyReach or LinkedIn, and "Mark handled" only
+// closes the task.
+const LINKEDIN_EVENT_LABEL = { connection_request_sent: 'Connection request sent', connection_request_accepted: 'Connection accepted',
+  message_reply_received: 'Reply', inmail_reply_received: 'InMail reply' };
+let linkedinData = null;
+
+function linkedinProfileLink(url) {
+  return /^https:\/\/www\.linkedin\.com\/in\/[^\s"'<>]+$/.test(String(url || ''))
+    ? `<a class="linkedin-link" href="${escAttr(url)}" target="_blank" rel="noopener noreferrer">LinkedIn profile</a>` : '';
+}
+function linkedinWhen(value) {
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? '' : at.toLocaleString();
+}
+
+async function loadLinkedInWorkspace() {
+  const replies = document.getElementById('linkedin-replies');
+  try {
+    const response = await fetch('/api/linkedin/overview');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'LinkedIn activity unavailable');
+    linkedinData = data;
+  } catch (error) {
+    replies.className = 'workspace-empty';
+    replies.innerHTML = `<strong>LinkedIn activity unavailable.</strong>${esc(error.message)}`;
+    return;
+  }
+  renderLinkedInWorkspace();
+  loadLinkedInOutreach();
+}
+
+// Caps, results by arm and note variant, and today's InMail candidates
+// (/api/linkedin/summary). "Mark InMail sent" records an InMail you sent
+// yourself; nothing here sends one.
+async function loadLinkedInOutreach() {
+  const host = document.getElementById('linkedin-outreach');
+  const inmail = document.getElementById('linkedin-inmail');
+  let data;
+  try {
+    const response = await fetch('/api/linkedin/summary');
+    data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'summary unavailable');
+  } catch (error) {
+    host.innerHTML = `<p class="client-note">${esc(error.message)}</p>`;
+    inmail.innerHTML = '';
+    return;
+  }
+  const r = data.requests || {};
+  const pct = value => (value === null || value === undefined ? '—' : `${esc(value)}%`);
+  const groupTable = (label, groups) => (groups || []).length
+    ? `<table class="client-table"><thead><tr><th>${esc(label)}</th><th>Pushed</th><th>Sent</th><th>Accepted</th><th>Acceptance</th><th>Replied</th><th>Reply rate</th></tr></thead><tbody>${
+      groups.map(g => `<tr><td>${esc(String(g.key).replace(/_/g, ' '))}</td><td>${esc(g.pushed)}</td><td>${esc(g.sent)}</td><td>${esc(g.accepted)}</td><td>${pct(g.acceptanceRate)}</td><td>${esc(g.replied)}</td><td>${pct(g.replyRate)}</td></tr>`).join('')}</tbody></table>`
+    : `<p class="client-note">No results by ${esc(label.toLowerCase())} yet.</p>`;
+  const config = data.config || {};
+  host.innerHTML = `<p class="client-note">${esc([
+    `Pushed today ${r.pushedToday}/${r.dailyCap}${r.week1 ? ' (week 1 cap)' : ''}, last 7 days ${r.pushedLast7}/${r.weeklyCap}.`,
+    r.shares ? `Daily shares: side by side ${r.shares.side_by_side}, re-engage ${r.shares.re_engage}; unused slots go to the other arm.` : '',
+    `Requests sent today ${r.sentToday}, last 7 days ${r.sentLast7}.`,
+    r.block ? `No push today: ${r.block}.` : `${r.remainingToday} more may be pushed today.`,
+    `Acceptance ${data.acceptance.accepted}/${data.acceptance.sent}${data.acceptance.rate === null ? '' : ` (${data.acceptance.rate}%)`}; replies ${data.replies.total}.`,
+    `InMail credits ${data.inmail.remaining} of ${data.inmail.monthly} left this month (used ${data.inmail.used}, refunded ${data.inmail.refunded}).`,
+    `Queue: ${data.queue.queued} queued, ${data.queue.suppressed} suppressed${data.queue.stopsOwed ? `, ${data.queue.stopsOwed} HeyReach stop(s) still owed${data.queue.manualStops ? ` (${data.queue.manualStops} to do by hand)` : ''}` : ''}.`,
+    `Automatic weekday push ${config.autoPush ? 'on' : 'off'}; notes ${config.notes ? (config.notePlaceholder ? 'on but the copy is still placeholder, so nothing with a note is pushed' : 'on') : 'off'}.`,
+    (config.errors || []).length ? `Configuration problem: ${config.errors.join('; ')}.` : '',
+  ].filter(Boolean).join(' '))}</p>
+    <div class="client-table-wrap">${groupTable('Arm', data.byArm)}</div>
+    <div class="client-table-wrap" style="margin-top:12px">${groupTable('Note variant', data.byNoteVariant)}</div>`;
+  const manualStops = data.manualStops || [];
+  document.getElementById('linkedin-manual-stops-section').hidden = !manualStops.length;
+  document.getElementById('linkedin-manual-stops').innerHTML = manualStops.length
+    ? `<p class="client-note">HeyReach could not remove these leads from their campaign. They are suppressed here; stop each one in HeyReach, then mark it.</p>
+      <table class="client-table"><thead><tr><th>Name</th><th>Company</th><th>Why</th><th>Campaign</th><th>Owner alerted</th><th></th><th></th></tr></thead><tbody>${
+      manualStops.map(m => `<tr><td>${esc(m.name || 'Unknown')}</td><td>${esc(m.company)}</td><td>${esc(String(m.reason).replace(/_/g, ' '))}</td><td>${esc(m.campaignId)}</td><td>${m.alertedAt ? 'Yes' : 'Not yet'}</td>
+        <td>${linkedinProfileLink(m.linkedinUrl)}</td><td><button type="button" class="btn-cancel" onclick="markLinkedInStopped('${escAttr(m.leadId)}')">Mark stopped</button></td></tr>`).join('')}</tbody></table>`
+    : '';
+  const candidates = data.inmail.candidates || [];
+  inmail.innerHTML = candidates.length
+    ? `<table class="client-table"><thead><tr><th>Name</th><th>Company</th><th>Title</th><th>Score</th><th>Emails so far</th><th></th><th></th></tr></thead><tbody>${
+      candidates.map(c => `<tr><td>${esc(c.name || 'Unknown')}</td><td>${esc(c.company)}</td><td>${esc(c.title)}</td><td>${esc(c.score)}</td><td>${esc(c.emails)}</td>
+        <td>${linkedinProfileLink(c.linkedinUrl)}</td><td><button type="button" class="btn-cancel" onclick="markLinkedInInmailSent('${escAttr(c.leadId)}')">Mark InMail sent</button></td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">None today. A lead is recommended when its request has gone 7 days without acceptance, its score is in the top quarter, email shows no reply, and credits remain. Nothing is sent from here.</p>';
+}
+
+async function markLinkedInStopped(leadId) {
+  try {
+    const response = await fetch(`/api/linkedin/outreach/${encodeURIComponent(leadId)}/stopped`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'could not record the stop');
+    showToast('Recorded: stopped in HeyReach.', 'success');
+    await loadLinkedInOutreach();
+  } catch (error) { showToast(error.message, 'error'); }
+}
+
+async function markLinkedInInmailSent(leadId) {
+  try {
+    const response = await fetch(`/api/linkedin/outreach/${encodeURIComponent(leadId)}/inmail-sent`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'could not record the InMail');
+    showToast(data.already ? 'That InMail was already recorded.' : 'InMail recorded: one credit used.', 'success');
+    await loadLinkedInOutreach();
+  } catch (error) { showToast(error.message, 'error'); }
+}
+
+function renderLinkedInWorkspace() {
+  const data = linkedinData;
+  if (!data) return;
+  const status = data.status || {};
+  const attention = data.attention || {};
+  document.getElementById('linkedin-status').textContent = [
+    status.enabled ? 'HeyReach integration is on.' : 'HeyReach integration is off (HEYREACH_ENABLED is not "true"): webhooks are refused and nothing is pushed.',
+    status.apiKeyConfigured ? '' : 'API key not set.',
+    status.webhookSecretConfigured ? '' : 'Webhook secret not set: every webhook delivery is refused.',
+    attention.total ? `${attention.total} event(s) not finished yet${attention.exhausted ? `, ${attention.exhausted} need a manual retry` : ''}.` : '',
+    `Showing the last ${data.days} days.`,
+  ].filter(Boolean).join(' ');
+  const totals = data.totals || {};
+  document.getElementById('linkedin-kpis').innerHTML = [
+    ['Pushed to HeyReach', totals.pushed], ['Connection requests sent', totals.sent], ['Accepted', totals.accepted],
+    ['Replied', totals.replied], ['Open reply tasks', data.openTasks],
+  ].map(([label, value]) => `<div class="archive-kpi"><small>${esc(label)}</small><strong>${esc(value ?? 0)}</strong></div>`).join('');
+
+  const replies = document.getElementById('linkedin-replies');
+  const rows = data.replies || [];
+  replies.className = rows.length ? 'replies-thread' : 'workspace-empty';
+  replies.innerHTML = rows.length ? rows.map(row => {
+    const hold = row.optedOut ? 'Opted out: suppressed' : row.onHold === true ? 'On hold' : row.onHold === false ? 'Hold released' : 'Hold state unknown';
+    const task = row.taskStatus === 'open'
+      ? `<button type="button" class="btn-cancel" onclick="markLinkedInTaskDone('${escAttr(row.key)}')">Mark handled</button>`
+      : row.taskStatus === 'done' ? `<span class="replies-meta">Handled${row.taskDoneAt ? ` ${esc(linkedinWhen(row.taskDoneAt))}` : ''}</span>`
+        : `<span class="replies-meta">Processing: ${esc(row.processing || 'pending')}</span>`;
+    return `<article class="replies-msg inbound"><header><b>${esc(row.name || 'Prospect')}${row.company ? ` · ${esc(row.company)}` : ''}</b>
+        <span>${esc(LINKEDIN_EVENT_LABEL[row.type] || row.type)} · ${esc(linkedinWhen(row.at))}</span></header>
+      <pre>${esc(row.text || '(no text in this message)')}</pre>
+      <div class="replies-actions"><span class="replies-meta">${esc(row.campaign)}${row.classification ? ` · read as ${esc(row.classification)}` : ''} · ${esc(hold)}</span>
+        <button type="button" class="btn-cancel" onclick="openLinkedInLead('${escAttr(row.leadId)}')">Open lead</button>
+        ${linkedinProfileLink(row.profileUrl)} ${task}</div></article>`;
+  }).join('') : '<strong>No LinkedIn replies yet.</strong>A reply from a known lead appears here, creates a task and puts the lead on hold.';
+
+  const campaigns = data.campaigns || [];
+  document.getElementById('linkedin-campaigns').innerHTML = campaigns.length
+    ? `<table class="client-table"><thead><tr><th>HeyReach campaign</th><th>Pushed</th><th>Sent</th><th>Accepted</th><th>Replied</th><th>Last event</th></tr></thead><tbody>${
+      campaigns.map(row => `<tr><td>${esc(row.name)}</td><td>${esc(row.pushed)}</td><td>${esc(row.sent)}</td><td>${esc(row.accepted)}</td><td>${esc(row.replied)}</td><td>${esc(linkedinWhen(row.lastEventAt))}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">No campaign activity yet.</p>';
+
+  const leadsRows = data.leads || [];
+  document.getElementById('linkedin-leads').innerHTML = leadsRows.length
+    ? `<table class="client-table"><thead><tr><th>Lead</th><th>Campaign</th><th>Events</th><th>Last event</th><th></th></tr></thead><tbody>${
+      leadsRows.map(lead => `<tr><td><button type="button" class="inbox-filter" onclick="openLinkedInLead('${escAttr(lead.leadId)}')">${esc(lead.name || lead.company || lead.leadId)}</button>${lead.company && lead.name ? `<br><small>${esc(lead.company)}</small>` : ''}</td>
+        <td>${esc((lead.campaigns || []).join(', '))}</td>
+        <td>${(lead.events || []).map(event => `${esc(LINKEDIN_EVENT_LABEL[event.type] || event.type)} <small>${esc(linkedinWhen(event.at))}</small>${event.text ? `<br><small>${esc(event.text.slice(0, 240))}</small>` : ''}`).join('<br>')}</td>
+        <td>${esc(linkedinWhen(lead.lastEventAt))}</td><td>${linkedinProfileLink(lead.profileUrl)}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">No events for known leads yet.</p>';
+
+  const orphans = data.orphans || [];
+  document.getElementById('linkedin-orphans').innerHTML = orphans.length
+    ? `<table class="client-table"><thead><tr><th>Person</th><th>Event</th><th>Campaign</th><th>When</th><th>Why unmatched</th><th></th></tr></thead><tbody>${
+      orphans.map(row => `<tr><td>${esc(row.name || 'Unknown')}${row.company ? `<br><small>${esc(row.company)}</small>` : ''}</td>
+        <td>${esc(LINKEDIN_EVENT_LABEL[row.type] || row.type)}${row.text ? `<br><small>${esc(row.text.slice(0, 240))}</small>` : ''}</td>
+        <td>${esc(row.campaign)}</td><td>${esc(linkedinWhen(row.at))}</td><td>${esc(String(row.reason || '').replace(/_/g, ' '))}</td><td>${linkedinProfileLink(row.profileUrl)}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="client-note">None. An event whose LinkedIn URL and email match no ScaleLab lead is kept here and changes nothing.</p>';
+}
+
+async function openLinkedInLead(id) {
+  if (!id) return;
+  await ensureOutreachReadModel();
+  openCeDetail(id);
+}
+
+async function markLinkedInTaskDone(key) {
+  try {
+    const response = await fetch(`/api/linkedin/tasks/${encodeURIComponent(key)}/done`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'could not update the task');
+    showToast('Task marked handled. The lead stays on hold until you release it.', 'success');
+    await loadLinkedInWorkspace();
+  } catch (error) { showToast(error.message, 'error'); }
+}
+
+// ── Replies (fast reply mode) ───────────────────────────────────────────────
+// Reads /api/scalelab/replies. Send is refused (here and on the server) while
+// any [FILL: ...] remains; nothing is sent without the button.
+const REPLY_INTENT_LABEL = { interest: 'Interested', information_request: 'Wants info', pricing_request: 'Pricing question',
+  meeting_request: 'Wants a meeting', reschedule_request: 'Reschedule', sample_list_request: 'Wants the sample list',
+  needs_review: 'Needs you' };
+const REPLY_PLACEHOLDER = /\[FILL:[^\]]*\]/i;
+let activeReplyId = '';
+
+async function loadRepliesWorkspace() {
+  const list = document.getElementById('replies-list');
+  const requested = new URLSearchParams(String(location.hash || '').split('?')[1] || '').get('id');
+  let data;
+  try {
+    const response = await fetch('/api/scalelab/replies');
+    if (response.status === 404) { list.innerHTML = '<strong>Fast reply mode is off.</strong>Set SCALELAB_FAST_REPLY_ENABLED=true to use this view.'; return; }
+    data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'replies unavailable');
+  } catch (error) { list.innerHTML = `<strong>Replies unavailable.</strong>${esc(error.message)}`; return; }
+  const rows = data.replies || [];
+  list.className = rows.length ? 'replies-list' : 'workspace-empty';
+  list.innerHTML = rows.length ? rows.map(row => `<button type="button" class="replies-row${row.id === activeReplyId ? ' active' : ''}" onclick="openReply('${escAttr(row.id)}')">
+      <span class="replies-who">${esc(row.firstName || 'Prospect')}${row.company ? ` · ${esc(row.company)}` : ''}${row.state ? ` · ${esc(row.state)}` : ''}</span>
+      ${row.campaign ? `<span class="replies-meta">${esc(campaignName(row.campaign))}</span>` : ''}
+      <span class="replies-meta">${esc(REPLY_INTENT_LABEL[row.intent] || row.intent)} · ${esc(new Date(row.receivedAt).toLocaleString())}${row.hasDraft ? ' · draft ready' : ''}</span></button>`).join('')
+    : '<strong>No replies waiting.</strong>New interested, pricing, information and meeting replies appear here, and any reply that needs you to read it.';
+  const target = requested && rows.some(row => row.id === requested) ? requested : (activeReplyId || (rows[0] && rows[0].id));
+  if (target) openReply(target); else document.getElementById('replies-detail').innerHTML = '';
+}
+
+async function openReply(id) {
+  activeReplyId = id;
+  document.querySelectorAll('.replies-row').forEach(node => node.classList.toggle('active', node.getAttribute('onclick') === `openReply('${id}')`));
+  const detail = document.getElementById('replies-detail');
+  detail.innerHTML = '<div class="workspace-empty"><strong>Loading thread…</strong></div>';
+  let reply;
+  try {
+    const response = await fetch(`/api/scalelab/replies/${encodeURIComponent(id)}`);
+    reply = await response.json();
+    if (!response.ok) throw new Error(reply.error || 'reply unavailable');
+  } catch (error) { detail.innerHTML = `<div class="workspace-empty"><strong>Thread unavailable.</strong>${esc(error.message)}</div>`; return; }
+  const thread = reply.messages.map(m => `<article class="replies-msg${m.isInbound ? ' inbound' : ''}"><header><b>${esc(m.from)}</b><span>${esc(m.date)}</span></header><pre>${esc(m.text)}</pre></article>`).join('');
+  detail.innerHTML = `<div class="replies-head"><h3>${esc(reply.firstName || 'Prospect')}${reply.company ? ` at ${esc(reply.company)}` : ''}</h3>
+      <p>${reply.campaign ? `${esc(campaignName(reply.campaign))} · ` : ''}${esc(REPLY_INTENT_LABEL[reply.intent] || reply.intent)} · received ${esc(new Date(reply.receivedAt).toLocaleString())}${reply.state ? ` · ${esc(reply.state)}` : ''} · inbox ${esc(reply.mailboxId)}</p></div>
+    <div class="replies-thread">${thread}</div>
+    ${reply.intent === 'needs_review' ? '<p class="replies-warn">No draft: the classifier could not tell what this reply wants. Read it, then write a reply, save it to Gmail drafts, or dismiss it.</p>' : ''}
+    <label class="replies-draft-label" for="replies-draft">Draft${reply.draftSource ? ` (${esc(reply.draftSource)})` : ''}</label>
+    <textarea id="replies-draft" rows="10" oninput="onReplyDraftInput()">${esc(reply.draft || '')}</textarea>
+    <p class="replies-warn" id="replies-warn" hidden>Replace every [FILL: ...] before sending.</p>
+    <div class="replies-actions">
+      <button type="button" class="btn-save" id="replies-send" onclick="replyAction('send')">Send</button>
+      <button type="button" class="btn-cancel" onclick="replyAction('gmail-draft')">Save to Gmail drafts</button>
+      <button type="button" class="btn-cancel" onclick="replyAction('dismiss')">Dismiss</button>
+    </div>`;
+  onReplyDraftInput();
+}
+
+function onReplyDraftInput() {
+  const text = document.getElementById('replies-draft')?.value || '';
+  const blocked = REPLY_PLACEHOLDER.test(text) || !text.trim();
+  const send = document.getElementById('replies-send');
+  if (send) send.disabled = blocked;
+  const warn = document.getElementById('replies-warn');
+  if (warn) warn.hidden = !REPLY_PLACEHOLDER.test(text);
+}
+
+async function replyAction(action) {
+  const draft = document.getElementById('replies-draft')?.value || '';
+  if (action === 'send' && (REPLY_PLACEHOLDER.test(draft) || !draft.trim())) { showToast('Replace every [FILL: ...] before sending.', 'error'); return; }
+  if (action === 'send' && !confirm('Send this reply now, from the original inbox, in the same thread?')) return;
+  try {
+    if (action !== 'dismiss') await fetch(`/api/scalelab/replies/${encodeURIComponent(activeReplyId)}/draft`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ draft }) });
+    const response = await fetch(`/api/scalelab/replies/${encodeURIComponent(activeReplyId)}/${action}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ draft }) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'action failed');
+    showToast(action === 'send' ? 'Reply sent.' : action === 'gmail-draft' ? 'Saved to Gmail drafts.' : 'Dismissed.', 'success');
+    activeReplyId = '';
+    await loadRepliesWorkspace();
+  } catch (error) { showToast(error.message, 'error'); }
+}
+
 async function loadWorkspace(name) {
   // Shared Growth/System workspaces use the same ScaleLab surfaces for every
   // client. Sales views that have a managed read model stay client-specific.
@@ -7924,14 +8435,14 @@ async function loadWorkspace(name) {
   }
   if (['outreach','campaigns','analytics','inbox'].includes(name)) await ensureOutreachReadModel();
   if (name === 'inbox') return loadInboxWorkspace();
+  if (name === 'replies') return loadRepliesWorkspace();
+  if (name === 'linkedin') return loadLinkedInWorkspace();
   if (name === 'campaigns') { document.getElementById('ce-campaigns-panel').style.display = 'block'; return renderCampaignsPanel(); }
   if (name === 'analytics') {
     document.getElementById('ce-opens-panel').style.display = 'block';
     renderOpensPanel(); buildSendChart(); return loadFunnelAnalytics();
   }
-  if (name === 'health') { await loadCrmHealth(); document.getElementById('crm-health-body').hidden = false; document.getElementById('crm-health-toggle').setAttribute('aria-expanded','true'); return; }
   if (name === 'sequences') return loadSequencesWorkspace();
-  if (name === 'staffing') return loadStaffingFunnel();
   if (name === 'bookings') return loadBookingsWorkspace();
   if (name === 'archive') return loadArchiveWorkspace();
   if (name === 'settings') {
@@ -8544,6 +9055,13 @@ async function renderManagedBookings(client) {
     if (error.code === 'ledger_unavailable') return badges + emptyState('Meeting ledger unavailable', error.message, 'calendar');
     throw error;
   }
+  // The calendar panel is optional: a client without calendar sync, or a
+  // failing read, still shows its ledger.
+  const calendar = await clientApi('/calendar').catch(error => (error.status === 404 ? null : { error: error.message }));
+  const calendarPanel = renderManagedCalendarPanel(client, calendar);
+  // Billing is optional the same way: no Stripe setup, no panel, ledger intact.
+  const billingStatus = await clientApi('/billing').catch(error => (error.status === 404 ? null : { error: error.message }));
+  const billingPanel = renderManagedBillingPanel(client, billingStatus);
   const employerByLead = new Map(opportunities.map(row => [row.lead_id, row.employer]));
   const status = value => meetings.filter(row => row.meeting_status === value).length;
   const summary = `<div class="client-metrics">
@@ -8556,15 +9074,321 @@ async function renderManagedBookings(client) {
     ${metricCard('Accrued', clientMoney(billing.accruedCents, billing.currency))}
   </div>`;
   if (!meetings.length) {
-    return badges + summary + renderRevenuePanel(client, meetings, billing) + emptyState(`No ${client.displayName} meetings yet`, onboardingPending(client)
+    return badges + summary + calendarPanel + billingPanel + renderRevenuePanel(client, meetings, billing) + emptyState(`No ${client.displayName} meetings yet`, onboardingPending(client)
       ? `Meetings are recorded here after ${client.displayName} is activated and employers book. A meeting bills only when it is held and qualified.`
       : 'Meetings appear here when they are booked. A meeting bills only when it is held and qualified.', 'calendar');
   }
   const revenue = renderRevenuePanel(client, meetings, billing);
-  return badges + summary + revenue + `<div class="booking-list">${meetings.map(meeting => `<div class="operational-row">
+  return badges + summary + calendarPanel + billingPanel + revenue + `<div class="booking-list">${meetings.map(meeting => `<div class="operational-row meeting-row">
       <span><b>${esc(employerByLead.get(meeting.lead_id) || meeting.lead_id)}</b><small>${esc([meeting.attendee_name, meeting.attendee_title].filter(Boolean).join(' · ') || 'Attendee not recorded')} · ${esc(meeting.campaign_id ? campaignName(meeting.campaign_id) : '')}</small></span>
       <span class="operational-row-meta"><b>${esc(meeting.meeting_status.replace(/_/g, ' '))}</b><small>${esc(meeting.scheduled_for ? new Date(meeting.scheduled_for).toLocaleString() : 'Not scheduled')} · ${meeting.billable ? esc('Billable ' + clientMoney(meeting.performance_fee_cents, meeting.currency)) : esc('Not billable')}</small></span>
+      ${meetingActionsHtml(meeting, billingStatus)}
     </div>`).join('')}</div>`;
+}
+
+// ── Meeting outcomes and billing (managed clients) ──────────────────────────
+const MEETING_ACTION_LABELS = { HELD: 'Mark held', NO_SHOW: 'No-show', CANCELLED: 'Cancelled' };
+
+/** What an operator can do next with this meeting, as buttons. */
+function meetingActionsHtml(meeting, billingStatus) {
+  const id = escAttr(meeting.meeting_id);
+  const btn = (label, action, cls = 'btn-save-notes') => `<button type="button" class="${cls}" data-meeting="${id}" data-action="${action}" onclick="managedMeetingAction(this.dataset.meeting, this.dataset.action)">${esc(label)}</button>`;
+  const state = label => `<span class="meeting-invoice-state">${esc(label)}</span>`;
+  let html = '';
+  if (['BOOKED', 'RESCHEDULED'].includes(meeting.meeting_status)) html = ['HELD', 'NO_SHOW', 'CANCELLED'].map(to => btn(MEETING_ACTION_LABELS[to], to)).join('');
+  else if (meeting.meeting_status === 'HELD') html = btn('Qualify…', 'qualify', 'btn-save') + btn('Not qualified…', 'disqualify');
+  else if (meeting.meeting_status === 'QUALIFIED_HELD') {
+    if (meeting.invoice_status === 'paid') html = state('Paid');
+    else if (meeting.invoice_status === 'invoiced') html = state('Invoiced');
+    else if (meeting.stripe_invoice_id) html = state('On a draft invoice');
+    else if (billingStatus && billingStatus.ready && meeting.billable) {
+      // With a card on file the primary action charges it; emailing an invoice stays available.
+      html = billingStatus.card
+        ? btn('Charge now', 'charge-now', 'btn-save') + btn('Email invoice', 'invoice-now')
+        : btn('Invoice now', 'invoice-now', 'btn-save');
+    } else if (meeting.billable) html = state('Billable, not invoiced');
+  }
+  return html ? `<span class="meeting-actions">${html}</span>` : '';
+}
+
+function managedMeetingAction(meetingId, action) {
+  if (action === 'qualify' || action === 'disqualify') return openMeetingDialog(meetingId, action);
+  if (action === 'invoice-now') {
+    const client = activeClient();
+    if (!window.confirm(`Email an invoice for this meeting now? Stripe will email it to ${client.displayName}'s billing contact to pay.`)) return null;
+    return managedPost(`/meetings/${encodeURIComponent(meetingId)}/invoice-now`, {}, 'Invoice emailed');
+  }
+  if (action === 'charge-now') {
+    const client = activeClient();
+    const card = managedBillingCard;
+    const cardText = card ? `${card.brand.toUpperCase()} ending ${card.last4}` : 'the card on file';
+    if (!window.confirm(`Charge ${client.displayName}'s ${cardText} for this meeting now?\n\nThe card is charged immediately and Stripe emails the paid invoice.`)) return null;
+    return managedPost(`/meetings/${encodeURIComponent(meetingId)}/charge-now`, {}, 'Card charged; paid invoice emailed');
+  }
+  const patch = action === 'HELD' ? { held_at: new Date().toISOString() } : {};
+  return managedPost(`/meetings/${encodeURIComponent(meetingId)}/transition`, { toStatus: action, patch }, `Meeting marked ${MEETING_ACTION_LABELS[action].toLowerCase()}`);
+}
+
+async function managedPost(path, body, okMessage) {
+  try {
+    const response = await fetch(`/api/clients/${encodeURIComponent(activeClientId)}${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    showToast(okMessage, 'success');
+    loadManagedWorkspace('bookings');
+    return data;
+  } catch (error) {
+    showToast(error.message, 'error');
+    return null;
+  }
+}
+
+/** Qualify / disqualify a held meeting. Labels sit outside the fields; errors show in the dialog. */
+function openMeetingDialog(meetingId, mode) {
+  const client = activeClient();
+  const q = client.qualification || {};
+  const nice = value => String(value).replace(/_/g, ' ');
+  document.getElementById('meeting-dialog')?.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'meeting-dialog';
+  dialog.className = 'meeting-dialog';
+  const qualifyFields = `
+    <label for="md-title">Attendee title</label>
+    <input id="md-title" name="attendee_title" type="text" autocomplete="off">
+    <label for="md-status">Decision-maker?</label>
+    <select id="md-status" name="attendee_status">
+      <option value="decision_maker">Yes, a decision-maker</option><option value="not_decision_maker">No</option><option value="unknown" selected>Unknown</option>
+    </select>
+    <label for="md-fit">Employer inside the target market?</label>
+    <select id="md-fit" name="employer_fit">
+      <option value="fit">Yes</option><option value="out_of_icp">No</option><option value="unknown" selected>Unknown</option>
+    </select>
+    <fieldset><legend>Attendee is responsible for</legend>
+      ${(q.decisionMakerAreas || []).map(area => `<label class="md-check"><input type="checkbox" name="decision_areas" value="${escAttr(area)}"> ${esc(nice(area))}</label>`).join('')}
+    </fieldset>
+    <label for="md-use">Staffing use case</label>
+    <select id="md-use" name="use_case">
+      <option value="">Choose…</option>${(q.acceptedUseCases || []).map(u => `<option value="${escAttr(u)}">${esc(nice(u))}</option>`).join('')}
+    </select>`;
+  dialog.innerHTML = `<form novalidate>
+      <h3>${mode === 'qualify' ? 'Qualify this held meeting' : 'Meeting did not qualify'}</h3>
+      <p class="client-note">${mode === 'qualify' ? 'Billing starts only when every criterion is met. Anything missing is listed below.' : 'Record why. A not-qualified meeting is never billed.'}</p>
+      ${mode === 'qualify' ? qualifyFields : ''}
+      <label for="md-basis">${mode === 'qualify' ? 'Why it qualifies' : 'Why it did not qualify'}</label>
+      <textarea id="md-basis" name="qualification_basis" rows="3"></textarea>
+      <p class="md-error" role="alert" hidden></p>
+      <div class="md-actions">
+        <button type="button" class="btn-cancel md-cancel">Cancel</button>
+        <button type="submit" class="btn-save">${mode === 'qualify' ? 'Qualify meeting' : 'Save'}</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dialog);
+  const form = dialog.querySelector('form');
+  const error = dialog.querySelector('.md-error');
+  dialog.querySelector('.md-cancel').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const data = new FormData(form);
+    const patch = { qualification_basis: String(data.get('qualification_basis') || '').trim() };
+    if (!patch.qualification_basis) { error.textContent = 'Write down the reason first.'; error.hidden = false; return; }
+    if (mode === 'qualify') {
+      Object.assign(patch, {
+        attendee_title: String(data.get('attendee_title') || '').trim(),
+        attendee_status: data.get('attendee_status'), employer_fit: data.get('employer_fit'),
+        decision_areas: data.getAll('decision_areas'), use_case: data.get('use_case') || '',
+      });
+    }
+    const toStatus = mode === 'qualify' ? 'QUALIFIED_HELD' : 'DISQUALIFIED_HELD';
+    const response = await fetch(`/api/clients/${encodeURIComponent(activeClientId)}/meetings/${encodeURIComponent(meetingId)}/transition`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ toStatus, patch }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) { error.textContent = body.error || `HTTP ${response.status}`; error.hidden = false; return; }
+    dialog.close();
+    showToast(mode === 'qualify' ? 'Meeting qualified' : 'Meeting recorded as not qualified', 'success');
+    loadManagedWorkspace('bookings');
+  });
+  dialog.showModal();
+}
+
+/** Stripe billing: what is ready to bill, drafts waiting for Send, and invoices. */
+function renderManagedBillingPanel(client, b) {
+  if (!b) return '';
+  if (b.error) return `<p class="client-note calendar-status" data-state="error">Billing status unavailable: ${esc(b.error)}</p>`;
+  if (!b.configured) return `<div class="calendar-status" data-state="off"><span>Stripe billing is not set up: ${esc(b.reason)}.</span></div>`;
+  const cur = (b.currency || 'usd').toUpperCase();
+  const money = cents => clientMoney(cents, cur);
+  const day = iso => (iso ? new Date(iso).toLocaleDateString() : '—');
+  const mode = b.mode === 'live' ? 'LIVE' : b.mode === 'test' ? 'TEST MODE' : String(b.mode || '').toUpperCase();
+  managedBillingCard = b.card || null;
+  const charging = b.collection === 'charge_card';
+  const header = `<div class="calendar-status" data-state="${b.ready ? (b.webhookConfigured ? 'ok' : 'error') : 'off'}">
+      <span><b class="billing-mode" data-mode="${escAttr(b.mode)}">${esc(mode)}</b> Stripe billing ${b.ready ? 'on' : `off (${esc(b.reason)})`} · drafts on the 1st and 15th · ${charging ? 'charged to the card on file, invoice emailed after' : `due in ${esc(b.daysUntilDue)} days`}${b.webhookConfigured ? '' : ' · <b>payment updates are not connected (webhook secret missing)</b>'}</span>
+    </div>`;
+  const cardLine = b.card
+    ? `Card on file: <b>${esc(b.card.brand.toUpperCase())} ending ${esc(b.card.last4)}</b> (expires ${esc(String(b.card.expMonth).padStart(2, '0'))}/${esc(String(b.card.expYear).slice(-2))})`
+    : `<b>No card on file.</b> Send ${esc(client.displayName)} a card setup link; charges are possible once the card is saved.`;
+  const cardPanel = `<div class="calendar-status billing-card" data-state="${b.card ? 'ok' : 'off'}">
+      <span>${cardLine}${b.cardError ? ` · card status unavailable: ${esc(b.cardError)}` : ''}</span>
+      ${b.ready ? `<button type="button" class="btn-save-notes" data-action="card-link" onclick="managedBillingAction(this.dataset.action)">${b.card ? 'New card setup link' : 'Create card setup link'}</button>` : ''}
+    </div>`;
+  const t = b.totals || {};
+  const unbilled = b.unbilled || [];
+  const metrics = `<div class="client-metrics">
+      ${metricCard('Ready to bill', money(t.unbilledCents), `${unbilled.length} meeting(s)`)}
+      ${metricCard('Drafts', money(t.draftCents), charging ? 'Waiting for Charge' : 'Waiting for Send')}
+      ${metricCard('Outstanding', money(t.outstandingCents))}
+      ${metricCard('Overdue', money(t.overdueCents))}
+      ${metricCard('Paid', money(t.paidCents))}
+    </div>`;
+  const ready = unbilled.length ? `<div class="booking-list">${unbilled.map(item => `<div class="operational-row">
+      <span><b>${esc(item.employer || item.leadId)}</b><small>${esc(item.description)}</small></span>
+      <span class="operational-row-meta"><b>${esc(money(item.amountCents))}</b></span>
+    </div>`).join('')}</div>
+    ${b.ready ? `<div class="md-actions"><button type="button" class="btn-save" data-action="draft" onclick="managedBillingAction(this.dataset.action)">Create draft invoice now (${unbilled.length}, ${esc(money(t.unbilledCents))})</button></div>` : ''}`
+    : '<p class="client-note">No qualified meetings are waiting to be invoiced.</p>';
+  const kindLabel = row => (row.kind === 'period' ? `Period from ${row.period_key}` : row.kind === 'single' ? 'Single meeting' : 'Drafted by hand');
+  const invoices = (b.invoices || []).map(row => {
+    const id = escAttr(row.invoice_id);
+    const failedCharge = row.status === 'open' && row.collection_method === 'charge_automatically';
+    const status = failedCharge ? 'charge failed' : row.overdue ? 'overdue' : row.status;
+    const act = (label, action, cls = 'btn-save-notes') => `<button type="button" class="${cls}" data-invoice="${id}" data-action="${action}" data-amount="${escAttr(money(row.amount_cents))}" onclick="managedBillingAction(this.dataset.action, this.dataset.invoice, this.dataset.amount)">${esc(label)}</button>`;
+    const view = row.hosted_invoice_url ? `<a class="btn-save-notes" href="${escAttr(row.hosted_invoice_url)}" target="_blank" rel="noopener noreferrer">View invoice</a>` : '';
+    let actions;
+    if (row.status === 'draft') {
+      actions = (charging && b.card ? act(`Charge card (${money(row.amount_cents)})`, 'charge', 'btn-save') + act('Email invoice instead', 'send') : act('Send invoice', 'send', 'btn-save'))
+        + act('Discard', 'discard', 'btn-cancel');
+    } else if (failedCharge) {
+      actions = view + (b.card ? act('Retry charge', 'charge', 'btn-save') : '') + act('Email invoice instead', 'email-instead') + act('Void', 'void', 'btn-cancel');
+    } else {
+      actions = view + (['open', 'uncollectible'].includes(row.status) ? act('Refresh', 'refresh') : '');
+    }
+    return `<div class="operational-row meeting-row">
+      <span><b>${esc(row.invoice_number || 'Draft')} · ${esc(kindLabel(row))}</b><small>${esc((row.meeting_ids || []).length)} meeting(s) · created ${esc(day(row.created_at))}${row.due_at ? ` · due ${esc(day(row.due_at))}` : ''}${row.paid_at ? ` · paid ${esc(day(row.paid_at))}` : ''}${row.last_error ? ` · ${esc(row.last_error)}` : ''}</small></span>
+      <span class="operational-row-meta"><b>${esc(money(row.amount_cents))}</b><small><span class="status-pill" data-status="${escAttr(status)}">${esc(status)}</span></small></span>
+      <span class="meeting-actions">${actions}</span>
+    </div>`;
+  }).join('');
+  return `<section class="billing-panel" aria-label="Invoices and payments">
+      <h4>Invoices and payments</h4>
+      ${header}${cardPanel}${metrics}
+      <h5>Ready to bill</h5>${ready}
+      ${invoices ? `<h5>Invoices</h5><div class="booking-list">${invoices}</div>` : ''}
+    </section>`;
+}
+
+/** Create a Stripe card setup link and show it to copy into an email to the client. */
+async function openCardSetupLink() {
+  const client = activeClient();
+  const data = await managedPost('/billing/card-setup-link', {}, 'Card setup link created');
+  if (!data || !data.url) return;
+  document.getElementById('card-link-dialog')?.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = 'card-link-dialog';
+  dialog.className = 'meeting-dialog';
+  const expires = data.expiresAt ? new Date(data.expiresAt).toLocaleString() : 'in 24 hours';
+  dialog.innerHTML = `<div class="md-form">
+      <h3>Card setup link for ${esc(client.displayName)}</h3>
+      <p class="client-note">Send this link to ${esc(client.displayName)}. It opens a secure Stripe page where they save a card and agree to future charges. Nothing is charged now. The link works until ${esc(expires)}.</p>
+      <label for="card-link-url">Link</label>
+      <input id="card-link-url" type="text" readonly value="${escAttr(data.url)}">
+      <p class="client-note" id="card-link-copied" role="status" hidden>Copied.</p>
+      <div class="md-actions">
+        <button type="button" class="btn-cancel" id="card-link-close">Close</button>
+        <button type="button" class="btn-save" id="card-link-copy">Copy link</button>
+      </div>
+    </div>`;
+  document.body.appendChild(dialog);
+  dialog.querySelector('#card-link-close').addEventListener('click', () => dialog.close());
+  dialog.querySelector('#card-link-copy').addEventListener('click', async () => {
+    const input = dialog.querySelector('#card-link-url');
+    try { await navigator.clipboard.writeText(input.value); } catch (_) { input.select(); document.execCommand('copy'); }
+    dialog.querySelector('#card-link-copied').hidden = false;
+  });
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.showModal();
+}
+
+// The card on file from the last billing status read, for confirmation prompts.
+let managedBillingCard = null;
+
+async function managedBillingAction(action, invoiceId = '', amount = '') {
+  const client = activeClient();
+  const cardText = managedBillingCard ? `${managedBillingCard.brand.toUpperCase()} ending ${managedBillingCard.last4}` : 'the card on file';
+  if (action === 'draft') return managedPost('/billing/drafts', {}, 'Draft invoice created; review it, then charge or send it');
+  if (action === 'card-link') return openCardSetupLink();
+  if (action === 'charge') {
+    if (!window.confirm(`Charge ${client.displayName}'s ${cardText} ${amount} now?\n\nThe card is charged immediately and Stripe emails the paid invoice.`)) return null;
+    return managedPost(`/billing/invoices/${encodeURIComponent(invoiceId)}/charge`, {}, 'Card charged; paid invoice emailed');
+  }
+  if (action === 'email-instead') {
+    if (!window.confirm(`Void this failed charge and email ${client.displayName} a ${amount} invoice to pay instead?`)) return null;
+    return managedPost(`/billing/invoices/${encodeURIComponent(invoiceId)}/email-instead`, {}, 'Invoice emailed');
+  }
+  if (action === 'void') {
+    if (!window.confirm('Void this unpaid invoice? Its meetings go back to "ready to bill".')) return null;
+    return managedPost(`/billing/invoices/${encodeURIComponent(invoiceId)}/void`, {}, 'Invoice voided');
+  }
+  if (action === 'send') {
+    if (!window.confirm(`Email this ${amount} invoice now? Stripe will email it to ${client.displayName}'s billing contact, due in the agreed terms.`)) return null;
+    return managedPost(`/billing/invoices/${encodeURIComponent(invoiceId)}/send`, {}, 'Invoice sent');
+  }
+  if (action === 'discard') {
+    if (!window.confirm('Discard this draft? Its meetings go back to "ready to bill".')) return null;
+    return managedPost(`/billing/invoices/${encodeURIComponent(invoiceId)}/discard`, {}, 'Draft discarded');
+  }
+  if (action === 'refresh') return managedPost(`/billing/invoices/${encodeURIComponent(invoiceId)}/refresh`, {}, 'Invoice refreshed from Stripe');
+  return null;
+}
+
+/** The client's calendar connection and the calendar events waiting for a decision. */
+function renderManagedCalendarPanel(client, calendar) {
+  if (!calendar) return '';
+  if (calendar.error) return `<p class="client-note calendar-status" data-state="error">Calendar status unavailable: ${esc(calendar.error)}</p>`;
+  const owner = calendar.meetingWith || client.displayName;
+  const synced = calendar.lastSyncAt ? `last checked ${new Date(calendar.lastSyncAt).toLocaleString()}` : 'not checked yet';
+  const line = calendar.ready
+    ? `${esc(owner)}'s Google Calendar is connected (read-only) · ${esc(synced)}${calendar.lastError ? ` · <b>last error: ${esc(calendar.lastError)}</b>` : ''}`
+    : `${esc(owner)}'s Google Calendar is not connected: ${esc(calendar.reason || 'sync is off')}. Meetings can still be recorded by hand.`;
+  const status = `<div class="calendar-status" data-state="${calendar.ready ? (calendar.lastError ? 'error' : 'ok') : 'off'}">
+      <span>${line}</span>
+      ${calendar.ready ? '<button type="button" class="btn-save-notes" data-action="sync" onclick="managedCalendarAction(this.dataset.action)">Check now</button>' : ''}
+    </div>`;
+  const review = calendar.review || [];
+  if (!review.length) return status;
+  const rows = review.map(item => {
+    const when = item.startAt ? new Date(item.startAt).toLocaleString() : 'No start time';
+    const people = item.candidates.map(c => [c.name || c.email, c.company].filter(Boolean).join(' · ')).join(' / ');
+    const confirms = item.candidates.length > 1
+      ? item.candidates.map(c => `<button type="button" class="btn-save" data-event="${escAttr(item.eventId)}" data-lead="${escAttr(c.leadId)}" onclick="managedCalendarAction('confirm', this.dataset.event, this.dataset.lead)">Meeting with ${esc(c.name || c.email)}</button>`).join('')
+      : `<button type="button" class="btn-save" data-event="${escAttr(item.eventId)}" onclick="managedCalendarAction('confirm', this.dataset.event)">Confirm meeting</button>`;
+    return `<div class="operational-row calendar-review-row">
+      <span><b>${esc(people)}</b><small>${esc(item.summary || 'Untitled event')} · ${esc(when)}</small><small>${esc(item.reason)}</small></span>
+      <span class="calendar-review-actions">${confirms}<button type="button" class="btn-cancel" data-event="${escAttr(item.eventId)}" onclick="managedCalendarAction('dismiss', this.dataset.event)">Not a lead meeting</button></span>
+    </div>`;
+  }).join('');
+  return status + `<section class="calendar-review" aria-label="Calendar meetings to confirm">
+      <h4>Calendar meetings to confirm (${review.length})</h4>
+      <p class="client-note">These events on ${esc(owner)}'s calendar include one of this client's leads but were not booked through the booking page, so they are not counted until you confirm them.</p>
+      <div class="booking-list">${rows}</div>
+    </section>`;
+}
+
+async function managedCalendarAction(action, eventId = '', leadId = '') {
+  const base = `/api/clients/${encodeURIComponent(activeClientId)}/calendar`;
+  const url = action === 'sync' ? `${base}/sync` : `${base}/review/${encodeURIComponent(eventId)}/${action}`;
+  try {
+    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(leadId ? { leadId } : {}) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok === false) throw new Error(data.error || data.reason || `HTTP ${response.status}`);
+    showToast(action === 'confirm' ? 'Meeting recorded from the calendar' : action === 'dismiss' ? 'Event dismissed' : `Calendar checked: ${data.mutations || 0} change(s)`, 'success');
+  } catch (error) {
+    showToast(`Calendar: ${error.message}`, 'error');
+  }
+  loadManagedWorkspace('bookings');
 }
 
 async function renderManagedCampaigns(client) {
@@ -8602,9 +9426,9 @@ async function renderManagedAnalytics(client) {
       const width = Math.round(((Number(value) || 0) / max) * 100);
       return `<div class="funnel-row" role="listitem" title="${escAttr(`${label}: ${value}`)}"><span>${esc(label)}</span><span class="funnel-track"><span class="funnel-bar" style="width:${width}%"></span></span><b class="funnel-value">${esc(value)}</b></div>`;
     }).join('')}</div></div>`;
-  const campaignRows = (o.campaigns || []).map(campaign => `<tr><td><b>${esc(campaign.label)}</b><div class="client-note">${esc(campaign.status)}</div></td><td>${esc(campaign.sent)}</td><td>${esc(pct(campaign.replies, campaign.sent))}</td><td>${esc(pct(campaign.meetings, campaign.sent))}</td></tr>`).join('');
+  const campaignRows = (o.campaigns || []).map(campaign => `<tr><td><b>${esc(campaign.label)}</b><div class="client-note">${esc(campaign.status)}</div></td><td>${esc(campaign.sent)}</td><td>${esc(pct(campaign.replies, campaign.deliveredLeads ?? campaign.sent))}</td><td>${esc(pct(campaign.meetings, campaign.deliveredLeads ?? campaign.sent))}</td></tr>`).join('');
   const campaignHtml = `<div class="client-card"><h3>Campaign performance</h3><div class="client-table-wrap"><table class="client-table"><thead><tr><th>Campaign</th><th>Sends</th><th>Reply rate</th><th>Meeting rate</th></tr></thead><tbody>${campaignRows || '<tr><td colspan="4">No campaigns.</td></tr>'}</tbody></table></div>
-    <p class="client-note">Client-wide: ${esc(o.deliverability.sends)} sends · reply rate ${esc(pct(o.replies.total, o.deliverability.sends))} · positive reply rate ${esc(pct(o.replies.positive, o.deliverability.sends))}. Rates show — until there are sends.</p></div>`;
+    <p class="client-note">Client-wide: ${esc(o.deliverability.sends)} sends to ${esc(o.deliverability.deliveredLeads ?? '—')} delivered leads · reply rate ${esc(pct(o.replies.total, o.deliverability.deliveredLeads ?? o.deliverability.sends))} · positive reply rate ${esc(pct(o.replies.positive, o.deliverability.deliveredLeads ?? o.deliverability.sends))}. Rates are per delivered lead and show — until there are sends.</p></div>`;
   const meetingHtml = clientCard('Meeting performance', [
     clientKv('Booked', pipeline.meetingsBooked || 0), clientKv('Held', pipeline.meetingsHeld || 0), clientKv('No-show', pipeline.noShow || 0),
     clientKv('Qualified held', pipeline.qualifiedHeld || 0), clientKv('Show rate', pct(pipeline.meetingsHeld || 0, (pipeline.meetingsHeld || 0) + (pipeline.noShow || 0))),
@@ -8874,145 +9698,6 @@ async function answerClientClarification(event) {
 }
 
 
-// ============================================================
-// STAFFING LANDING FUNNEL — first-party attribution for tracked staffing links.
-// Read-only. Tiers and booking labels come from SQL; this only renders them.
-// Internal, debug and test traffic are excluded unless asked for.
-// ============================================================
-let staffingFunnelFilters = { range: '30d', from: '', to: '', source: '', campaign: '', sender: '', template: '', includeTest: false, includeInternal: false };
-
-async function loadStaffingFunnel() {
-  const host = document.getElementById('staffing-funnel-content');
-  if (!host) return;
-  host.innerHTML = '<div class="workspace-empty"><strong>Loading the staffing funnel…</strong>Reading tracked links, landing-page sessions and bookings.</div>';
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(staffingFunnelFilters)) {
-    if (value === true) params.set(key, '1');
-    else if (value) params.set(key, value);
-  }
-  try {
-    const response = await fetch('/api/landing/funnel?' + params.toString());
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    host.innerHTML = renderStaffingFunnel(await response.json());
-  } catch (_) {
-    host.innerHTML = '<div class="workspace-empty"><strong>Staffing funnel unavailable</strong>The landing attribution data could not be loaded. Nothing was changed; try again shortly.</div>';
-  }
-}
-
-function setStaffingFunnelFilter(key, value) {
-  staffingFunnelFilters = { ...staffingFunnelFilters, [key]: value };
-  if (key === 'range' && value === 'custom' && !(staffingFunnelFilters.from && staffingFunnelFilters.to)) {
-    const day = offset => new Date(Date.now() - offset * 86400000).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
-    staffingFunnelFilters = { ...staffingFunnelFilters, from: day(29), to: day(0) };
-  }
-  loadStaffingFunnel();
-}
-
-function renderStaffingFunnel(data) {
-  const f = data.filters || {};
-  const o = data.options || {};
-  const s = data.summary || {};
-  const n = value => (Number.isFinite(value) ? value.toLocaleString('en-CA') : '0');
-  const pct = value => (value === null || value === undefined ? '—' : `${(value * 100).toFixed(1)}%`);
-  const when = iso => (iso ? new Date(iso).toLocaleString('en-CA', { timeZone: 'America/Vancouver', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
-  const SOURCE = { followup_2: 'Follow-up #2', positive_reply: 'Positive reply' };
-  const GRAIN = { links: 'links sent', sessions: 'sessions', leads: 'leads' };
-  const TIER = { none: 'Link sent, no visit', raw: 'Raw', visible: 'Visible', engaged: 'Engaged', interacted: 'Interacted', intent: 'Intent' };
-  const LABEL = { page_assisted: 'Page-assisted', visited_before_booking: 'Visited before booking', link_sent_no_visit: 'Link sent, no visit', no_link_issued: 'No link issued' };
-  const LABEL_HELP = {
-    page_assisted: 'A booking click or dialog on their link within 2 hours before booking.',
-    visited_before_booking: 'An engaged visit on their link within 30 days before booking.',
-    link_sent_no_visit: 'A link was sent before the booking, with no engaged visit.',
-    no_link_issued: 'No tracked link was sent before the booking.',
-  };
-  const VIDEO = { playing: 'Played', 25: '25%', 50: '50%', 75: '75%', complete: 'Completed' };
-  const choice = (key, label, values, render = value => value) => `<label class="sf-field"><span>${esc(label)}</span><select onchange="setStaffingFunnelFilter('${key}', this.value)"><option value="">All</option>${(values || []).map(value => `<option value="${escAttr(value)}"${f[key] === value ? ' selected' : ''}>${esc(render(value))}</option>`).join('')}</select></label>`;
-  const table = (head, rows, empty) => rows.length
-    ? `<div class="sf-table-wrap"><table class="funnel-table"><thead><tr>${head.map(([text, cls]) => `<th${cls ? ` class="${cls}"` : ''}>${esc(text)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
-    : `<div class="workspace-empty">${empty}</div>`;
-
-  const toolbar = `<div class="sf-toolbar" role="group" aria-label="Staffing funnel filters">
-    <label class="sf-field"><span>Links sent in</span><select onchange="setStaffingFunnelFilter('range', this.value)">${[['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['90d', 'Last 90 days'], ['custom', 'Custom dates']].map(([value, label]) => `<option value="${value}"${f.range === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>
-    ${f.range === 'custom' ? `<label class="sf-field"><span>From</span><input type="date" value="${escAttr(f.fromDay || '')}" onchange="setStaffingFunnelFilter('from', this.value)"></label><label class="sf-field"><span>To</span><input type="date" value="${escAttr(f.toDay || '')}" onchange="setStaffingFunnelFilter('to', this.value)"></label>` : ''}
-    ${choice('source', 'Source', o.sources, value => SOURCE[value] || value)}
-    ${choice('campaign', 'Campaign', o.campaigns)}
-    ${choice('sender', 'Sender inbox', o.senders)}
-    ${choice('template', 'Template version', o.templates)}
-    <label class="sf-check"><input type="checkbox"${f.includeTest ? ' checked' : ''} onchange="setStaffingFunnelFilter('includeTest', this.checked)"> Include test links</label>
-    <label class="sf-check"><input type="checkbox"${f.includeInternal ? ' checked' : ''} onchange="setStaffingFunnelFilter('includeInternal', this.checked)"> Show internal/debug counts</label>
-  </div>
-  <p class="sf-note">Links sent ${esc(when(f.from))} – ${esc(when(f.to))} (Pacific). ${f.includeTest ? '<b>Test links are included.</b> ' : 'Test links are excluded. '}Internal and debug browsers are always left out of these numbers.
-  ${data.status && data.status.trackingEnabled === false ? ' <span class="state-pill" data-on="false">Link tracking off</span> New emails carry the plain URL, so only links already sent can change.' : ''}</p>
-  ${data.truncated ? '<p class="sf-note"><b>Showing the first 5,000 rows of a table.</b> Narrow the dates for exact totals.</p>' : ''}`;
-
-  const kpis = [
-    ['Tracked links sent', s.linksSent, 'Tracked staffing links sent in the period.'],
-    ['Leads sent a link', s.leadsReached, 'Distinct leads who received at least one tracked link.'],
-    ['Raw sessions', s.rawSessions, 'The page reported with the link. Not proof of a person.'],
-    ['Visible sessions', s.visibleSessions, 'The page was visible on screen.'],
-    ['Engaged sessions', s.engagedSessions, 'Visible and (10 s visible, real input, video, or booking click/dialog).'],
-    ['Interacted sessions', s.interactedSessions, 'Real pointer, touch, key or wheel input, or real scrolling.'],
-    ['Intent sessions', s.intentSessions, 'Video playing, a real booking click, or the booking dialog opened.'],
-    ['Video plays', s.videoPlays, 'Sessions where the explainer actually played.'],
-    ['Video 25%', s.video25, 'Sessions that watched a quarter of the video.'],
-    ['Video 50%', s.video50, 'Sessions that watched half of the video.'],
-    ['Video 75%', s.video75, 'Sessions that watched three quarters.'],
-    ['Video completes', s.videoCompletes, 'Sessions that watched to the end.'],
-    ['Meeting section views', s.meetingSectionViews, 'Half the qualified-meeting card in view for a second.'],
-    ['Booking clicks', s.bookingCtaClicks, 'Sessions with a real click on a booking button.'],
-    ['Booking dialogs', s.bookingDialogsOpened, 'Sessions where the scheduler dialog opened.'],
-    ['Assisted bookings', s.assistedBookings, 'Bookings labelled page-assisted or visited-before-booking. Assisted, not caused.'],
-  ];
-  const kpiHtml = `<div class="funnel-kpis sf-kpis">${kpis.map(([label, value, help]) => `<div class="funnel-kpi" title="${escAttr(help)}"><strong>${esc(n(value))}</strong><span>${esc(label)}</span></div>`).join('')}</div>`;
-
-  const rates = table([['Step'], ['Rate', 'num'], ['Count', 'num'], ['Denominator']],
-    (data.rates || []).map(r => `<tr><td>${esc(r.label)}</td><td class="num"><b>${esc(pct(r.value))}</b></td><td class="num">${esc(n(r.numerator))} / ${esc(n(r.denominator))}</td><td>per ${esc(GRAIN[r.grain] || r.grain)}</td></tr>`),
-    '<strong>No conversion data yet</strong>');
-
-  const sources = table([['Source'], ['Links', 'num'], ['Leads', 'num'], ['Raw', 'num'], ['Engaged', 'num'], ['Interacted', 'num'], ['Intent', 'num'], ['Video plays', 'num'], ['Booking clicks', 'num'], ['Assisted bookings', 'num'], ['Links engaged', 'num']],
-    (data.bySource || []).map(entry => { const c = entry.counts || {}; const engaged = (entry.rates || []).find(r => r.key === 'link_to_engaged'); return `<tr><td>${esc(SOURCE[entry.source] || entry.source)}</td><td class="num">${esc(n(c.linksSent))}</td><td class="num">${esc(n(c.leadsReached))}</td><td class="num">${esc(n(c.rawSessions))}</td><td class="num">${esc(n(c.engagedSessions))}</td><td class="num">${esc(n(c.interactedSessions))}</td><td class="num">${esc(n(c.intentSessions))}</td><td class="num">${esc(n(c.videoPlays))}</td><td class="num">${esc(n(c.bookingCtaClicks))}</td><td class="num">${esc(n(c.assistedBookings))}</td><td class="num">${esc(pct(engaged && engaged.value))}</td></tr>`; }),
-    '<strong>No sources yet</strong>');
-
-  const b = data.bookings || { byLabel: {}, rows: [], total: 0 };
-  const bookingCards = `<div class="funnel-kpis sf-kpis">${Object.keys(LABEL).map(key => `<div class="funnel-kpi" title="${escAttr(LABEL_HELP[key])}"><strong>${esc(n((b.byLabel || {})[key] || 0))}</strong><span>${esc(LABEL[key])}</span></div>`).join('')}</div>`;
-  const bookingRows = table([['Lead'], ['Booked'], ['Meeting'], ['Assist label'], ['Link source']],
-    (b.rows || []).map(row => `<tr><td><button type="button" class="sf-link" onclick="openCeDetail('${escAttr(row.leadId)}')">${esc(row.company || row.leadId)}</button></td><td>${esc(when(row.bookedAt))}</td><td>${esc(when(row.meetingAt))}</td><td title="${escAttr(LABEL_HELP[row.assistLabel] || '')}">${esc(LABEL[row.assistLabel] || row.assistLabel)}</td><td>${esc(SOURCE[row.source] || '—')}</td></tr>`),
-    '<strong>No bookings in this period</strong>Bookings recorded by the Calendar sync appear here with their assist label.');
-
-  const q = data.quality || { tiers: {}, signals: {} };
-  const sessionsTotal = Object.values(q.tiers || {}).reduce((sum, value) => sum + (value || 0), 0);
-  const tierRows = ['intent', 'interacted', 'engaged', 'visible', 'raw'].map(key => { const count = (q.tiers || {})[key] || 0; const share = sessionsTotal ? count / sessionsTotal : 0; return `<tr><td>${esc(TIER[key])}${key === 'raw' ? ' only' : ''}</td><td class="num">${esc(n(count))}</td><td class="num">${esc(pct(sessionsTotal ? share : null))}</td><td><div class="sf-bar" aria-hidden="true"><i style="width:${(share * 100).toFixed(1)}%"></i></div></td></tr>`; });
-  const signals = q.signals || {};
-  const signalRows = [['Browser automation flag (webdriver)', signals.webdriver], ['Headless browser user agent', signals.headless], ['Self-declared bot user agent', signals.declaredBot], ['Opened within a minute of sending', signals.openedWithinMinuteOfSend], ['Instant scroll jump', signals.instantScrollJump], ['Never visible', signals.neverVisible]]
-    .map(([label, value]) => `<tr><td>${esc(label)}</td><td class="num">${esc(n(value || 0))}</td></tr>`);
-  const quality = `<p class="sf-note">Each session is counted once, at the highest tier it reached. The signals are shown only to help explain patterns: none of them proves a visitor is or isn't a person.</p>
-    ${table([['Highest tier reached'], ['Sessions', 'num'], ['Share', 'num'], ['']], sessionsTotal ? tierRows : [], '<strong>No sessions yet</strong>')}
-    ${sessionsTotal ? table([['Supporting signal'], ['Sessions', 'num']], signalRows, '') : ''}`;
-
-  const leads = data.leads || { rows: [], total: 0 };
-  const leadRows = table([['Company'], ['Contact'], ['Source'], ['Link sent'], ['Latest visit'], ['Highest tier'], ['Video'], ['Booking button'], ['Meeting']],
-    (leads.rows || []).map(row => `<tr><td><button type="button" class="sf-link" onclick="openCeDetail('${escAttr(row.leadId)}')">${esc(row.company || row.email || row.leadId)}</button>${row.isTest ? ' <span class="state-pill">Test</span>' : ''}</td><td>${esc(row.contact || '')}<br><small style="color:var(--text-muted)">${esc(row.email || '')}</small></td><td>${esc(SOURCE[row.source] || row.source)}</td><td>${esc(when(row.linkSentAt))}</td><td>${esc(when(row.latestVisitAt))}</td><td>${esc(TIER[row.highestTier] || row.highestTier)}</td><td>${esc(row.videoFurthest ? VIDEO[row.videoFurthest] : '—')}</td><td>${row.bookingCtaClicked ? (row.bookingDialogOpened ? 'Clicked · dialog' : 'Clicked') : (row.bookingDialogOpened ? 'Dialog' : '—')}</td><td>${row.booking ? `${esc(when(row.booking.meetingAt || row.booking.bookedAt))}<br><small style="color:var(--text-muted)">${esc(LABEL[row.booking.assistLabel] || row.booking.assistLabel)}</small>` : '—'}</td></tr>`),
-    `<strong>No tracked links were sent in this period</strong>${data.status && data.status.trackingEnabled === false ? 'Link tracking is off, so this stays empty until it is switched on.' : 'Widen the dates or clear a filter.'}`);
-
-  const monitor = data.monitor ? `<div class="sf-section"><h3>Internal and debug traffic</h3><p class="sf-note">Kept out of every number above. Unresolved sessions carried a link code that matched no sent link.</p><div class="funnel-kpis sf-kpis"><div class="funnel-kpi"><strong>${esc(n(data.monitor.internalSessions))}</strong><span>Internal sessions</span></div><div class="funnel-kpi"><strong>${esc(n(data.monitor.debugSessions))}</strong><span>Debug sessions</span></div><div class="funnel-kpi"><strong>${esc(n(data.monitor.unresolvedSessions))}</strong><span>Unresolved sessions</span></div></div></div>` : '';
-
-  return `<div class="workspace-surface">${toolbar}${kpiHtml}
-    <div class="sf-section"><h3>Conversion</h3><p class="sf-note">Each rate names its denominator. Links, leads and sessions are different counts and are never mixed.</p>${rates}</div>
-    <div class="sf-section"><h3>By source</h3>${sources}</div>
-    <div class="sf-section"><h3>Bookings</h3><p class="sf-note">From the Google Calendar sync, matched to a lead by exact attendee email. Labels describe assistance, not causation.</p>${bookingCards}${bookingRows}</div>
-    <div class="sf-section"><h3>Visit quality</h3>${quality}</div>
-    <div class="sf-section"><h3>Lead activity${leads.total > (leads.rows || []).length ? ` <small style="color:var(--text-muted);font-weight:400">(showing ${esc(n((leads.rows || []).length))} of ${esc(n(leads.total))})</small>` : ''}</h3>${leadRows}</div>
-    ${monitor}</div>`;
-}
-
-const INBOX_FILTERS = Object.freeze([
-  ['attention','Needs response'],['positive','Positive / evaluation'],['needs_human','Needs Human'],
-  ['revisit','Revisit later'],['decision_maker','Decision maker'],['contact_change_review','Contact review'],
-  ['automated_reply','Automated / OOO'],['unknown','Unknown / investigate'],['all','All replies'],
-]);
-
-function setInboxFilter(value) { inboxFilter = value; renderInboxWorkspace(); }
-
 // An automated reply's OOO state (server: integrations/ooo-pause.js). A lead
 // with no reliable return date waits for a person; nothing invents a date.
 const OOO_PAUSE_LABEL = Object.freeze({
@@ -9056,31 +9741,201 @@ function inboxMatches(record, action) {
   return Boolean(action?.needsAttention && action.owner === 'human');
 }
 
+/**
+ * The reply records as conversations, the way a client's Inbox shows them:
+ * one per lead, represented by its latest reply, with every reply counted.
+ */
+function inboxConversations() {
+  const byLead = new Map();
+  for (const record of rdRecords) {
+    const key = record.leadId || record.email || record.eventId;
+    const entry = byLead.get(key);
+    const time = Date.parse(record.occurredAt || 0) || 0;
+    if (!entry) byLead.set(key, { latest: record, latestAt: time, count: 1 });
+    else {
+      entry.count += 1;
+      if (time >= entry.latestAt) { entry.latest = record; entry.latestAt = time; }
+    }
+  }
+  return [...byLead.values()].sort((a, b) => b.latestAt - a.latestAt);
+}
+
+// The ScaleLab Inbox in the same layout as a managed client's Inbox
+// (renderManagedInbox): status badges, summary cards, then one row per
+// conversation, newest first. A row opens the conversation drawer; replying,
+// correcting a classification and setting the next action stay on the full
+// lead panel, one click away from the drawer.
 function renderInboxWorkspace() {
-  // Each filter shows the count it would actually render, computed with the
-  // same predicate the list uses, so a tab can never promise rows it cannot show.
-  document.getElementById('inbox-toolbar').innerHTML = INBOX_FILTERS.map(([id,label]) => {
-    const count = rdRecords.filter(record => { const previous = inboxFilter; inboxFilter = id; const match = inboxMatches(record, inboxActionFor(record)); inboxFilter = previous; return match; }).length;
-    return `<button class="inbox-filter${inboxFilter === id ? ' active' : ''}" type="button" onclick="setInboxFilter('${id}')">${esc(label)} <b>${count}</b></button>`;
-  }).join('');
-  const rows = rdRecords.filter(record => inboxMatches(record, inboxActionFor(record)));
+  const conversations = inboxConversations();
+  const matching = id => conversations.filter(c => { const previous = inboxFilter; inboxFilter = id; const match = inboxMatches(c.latest, inboxActionFor(c.latest)); inboxFilter = previous; return match; });
+  const client = activeClient();
+  const badgesHost = document.getElementById('inbox-badges');
+  if (badgesHost) badgesHost.innerHTML = client ? clientStatusBadges(client, client.sending) : '';
+  const metricsHost = document.getElementById('inbox-metrics');
+  if (metricsHost) {
+    const review = conversations.filter(c => ['needs_human', 'unknown', 'contact_change_review'].includes(c.latest.category));
+    metricsHost.innerHTML = [
+      metricCard('Conversations', conversations.length),
+      metricCard('Needs response', matching('attention').length, 'A person owes the next move'),
+      metricCard('Positive', matching('positive').length),
+      metricCard('Needs review', review.length),
+    ].join('');
+  }
   const host = document.getElementById('inbox-content');
-  if (!rows.length) { host.className = 'workspace-empty'; host.innerHTML = '<strong>Nothing in this view</strong>No replies currently match this operational filter.'; return; }
+  if (!conversations.length) {
+    host.className = '';
+    host.innerHTML = emptyState('No conversations yet', 'Replies to your staffing outreach appear here as they arrive.', 'inbox');
+    return;
+  }
   host.className = 'inbox-list';
-  host.innerHTML = rows.map(record => {
+  host.innerHTML = conversations.map(({ latest: record }) => {
     const action = inboxActionFor(record);
-    const body = record.hasText ? record.replyText : 'Reply text unavailable — historical body was not stored.';
-    const category = RD_CATEGORY_LABEL[record.category] || record.category;
+    const body = record.hasText ? record.replyText : (record.replySubject || 'Reply text unavailable — historical body was not stored.');
+    const excerpt = body.length > 260 ? `${body.slice(0, 257)}…` : body;
+    const category = RD_CATEGORY_LABEL[record.category] || record.category || 'unclassified';
     const ooo = !action && record.oooPause ? OOO_PAUSE_LABEL[record.oooPause.status] : null;
-    const actionLabel = action?.label || (ooo ? ooo[0] : record.category === 'automated_reply' ? 'No human response required' : record.pipelinePresence ? 'Review reply' : 'Review before promotion');
-    const owner = action?.owner ? (NA_OWNER_LABEL[action.owner] || action.owner) : (ooo ? ooo[1] : record.category === 'automated_reply' ? 'Waiting' : 'Human');
-    const dueAt = action?.dueAt || (ooo && record.oooPause.resumeAt ? record.oooPause.resumeAt : '');
-    return `<button type="button" class="inbox-row" onclick="openCeDetail('${escAttr(record.leadId)}')">
-      <span class="inbox-person"><b>${esc(record.company || 'Unknown company')}</b><small>${esc([record.contactName,record.email].filter(Boolean).join(' · '))}</small><small>${esc(rdFormatTime(record.occurredAt))}</small></span>
-      <span class="inbox-message"><span class="inbox-state">${esc(category)}</span><p>${esc(body)}</p><small>What they said · ${esc(record.reason || record.subtype || 'No additional reason stored')}</small></span>
-      <span class="inbox-action"><b>${esc(actionLabel)}</b><small>${esc(owner)}${action?.waitingOn ? ` · ${HOT_WAITING_LABEL[action.waitingOn] || action.waitingOn}` : ''}</small><small>${dueAt ? `${ooo ? 'Resume' : 'Due'} ${esc(rdFormatTime(dueAt))}` : 'No invented due date'}</small></span>
+    const status = action?.label || (ooo ? ooo[0] : record.category === 'automated_reply' ? 'No human response required' : record.pipelinePresence ? 'Review reply' : 'Review before promotion');
+    const received = record.occurredAt ? new Date(record.occurredAt).toLocaleString() : '';
+    return `<button type="button" class="inbox-row" data-lead-id="${escAttr(record.leadId)}" onclick="openScaleLabConversation(this.dataset.leadId)" aria-haspopup="dialog">
+      <span class="inbox-person"><b>${esc(record.company || record.email || 'Unknown company')}</b><small>${esc([record.contactName, record.email].filter(Boolean).join(' · '))}</small></span>
+      <span class="inbox-message"><span class="client-badge">${esc(category)}</span><p class="client-note">${esc(excerpt)}</p></span>
+      <span class="inbox-action"><b>${esc(status)}</b><small>${esc(record.campaign ? campaignName(record.campaign) : '')}${received ? ' · ' + esc(received) : ''}</small></span>
     </button>`;
   }).join('');
+}
+
+// ── SCALELAB CONVERSATION DRAWER ────────────────────────────────────────────
+// The managed-client conversation drawer's frame and sections, filled from
+// ScaleLab's own read-only lead activity (/api/coldemail/:id/activity). It
+// reads only; every change happens on the full lead panel.
+const SL_REPLY_SENTIMENT = { positive: 'positive', negative: 'negative', unsubscribe: 'unsubscribe' };
+const SL_SEND_TYPES = new Set(['initial_email_sent', 'follow_up_sent', 'sequence_step_sent']);
+const SL_SEQUENCE_TEXT = { active: 'Sequence active', complete: 'Sequence complete', replied: 'Stopped by reply', queued: 'Queued — nothing sent yet', not_started: 'Not started' };
+
+function openScaleLabConversation(leadId) {
+  const overlay = document.getElementById('client-detail-overlay');
+  if (!overlay || !leadId) return;
+  clientDetailLeadId = String(leadId);
+  clientDetailReturnFocus = document.activeElement;
+  document.getElementById('cd-name').textContent = 'Loading conversation…';
+  document.getElementById('cd-sub').textContent = '';
+  document.getElementById('cd-body').innerHTML = '<div class="activity-empty">Reading this conversation from the server…</div>';
+  overlay.classList.add('open');
+  document.getElementById('cd-close').focus();
+  loadScaleLabConversation(clientDetailLeadId);
+}
+
+async function loadScaleLabConversation(leadId) {
+  const clientId = activeClientId;
+  const token = clientViewToken;
+  const current = () => leadId === clientDetailLeadId && token === clientViewToken && clientId === activeClientId;
+  try {
+    const response = await fetch(`/api/coldemail/${encodeURIComponent(leadId)}/activity?client=${encodeURIComponent(clientId)}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    if (!current()) return;
+    if (!data.lead || String(data.lead.id) !== String(leadId)) throw new Error('the server answered for a different lead');
+    renderScaleLabConversation(data, rdRecords.find(record => String(record.leadId) === String(leadId)) || null);
+  } catch (error) {
+    if (!current()) return;
+    document.getElementById('cd-name').textContent = 'Conversation unavailable';
+    document.getElementById('cd-body').innerHTML = `<div class="activity-empty">This conversation could not be loaded (${esc(error.message)}). Nothing was changed.</div>`;
+  }
+}
+
+function openFullLeadFromConversation(leadId) {
+  const overlay = document.getElementById('client-detail-overlay');
+  if (overlay) overlay.classList.remove('open');
+  clientDetailLeadId = '';
+  clientDetailReturnFocus = null;
+  openCeDetail(leadId);
+}
+
+function renderScaleLabConversation(data, record) {
+  const lead = data.lead || {};
+  const pipeline = data.pipeline || {};
+  const events = data.activities || [];
+  document.getElementById('cd-name').textContent = lead.company || lead.email || 'Conversation';
+  document.getElementById('cd-sub').textContent = [lead.contactName, lead.city].filter(Boolean).join(' · ');
+
+  const actionsHtml = `<div class="cd-next"><b>Reply, correct the classification or set the next action</b>
+      <span class="cd-meta">Those controls are on the full lead.</span>
+      <button type="button" class="btn-save" style="margin-top:8px;align-self:flex-start" data-lead="${escAttr(lead.id)}" onclick="openFullLeadFromConversation(this.dataset.lead)">Open full lead</button></div>`;
+
+  const contactHtml = [
+    cdField('Name', esc(lead.contactName)),
+    cdField('Email', lead.email ? `<a href="mailto:${escAttr(lead.email)}">${esc(lead.email)}</a>` : ''),
+    cdField('Company', esc(lead.company)),
+    cdField('Location', esc(lead.city)),
+    cdField('Website', cdLink(lead.website)),
+  ].join('');
+
+  // Replies are the timeline's classified inbound events, newest first.
+  let replies = events.filter(event => event.classification).map(event => ({
+    workflowState: event.classification, sentiment: SL_REPLY_SENTIMENT[event.classification] || '',
+    receivedAt: event.occurredAt, subject: event.subject, body: event.content, late: event.late,
+  }));
+  if (!replies.length && record) {
+    replies = [{ workflowState: record.category, sentiment: SL_REPLY_SENTIMENT[record.category] || '', receivedAt: record.occurredAt,
+      subject: record.replySubject, body: record.hasText ? record.replyText : '', late: record.late }];
+  }
+  const replyHtml = replies.map(reply => `<article class="cd-reply">
+      <div class="cd-badges"><span class="cd-badge" data-tone="${escAttr(cdTone(reply))}">${esc(RD_CATEGORY_LABEL[reply.workflowState] || cdWords(reply.workflowState) || 'unclassified')}</span>${reply.late ? '<span class="cd-badge">late reply</span>' : ''}</div>
+      <span class="cd-meta">${esc(cdTime(reply.receivedAt) || 'Date unknown')}${reply.subject ? ' · ' + esc(reply.subject) : ''}</span>
+      <div class="cd-reply-body">${reply.body ? esc(reply.body) : '<span style="color:var(--text-muted)">Reply text was not stored.</span>'}</div>
+    </article>`).join('');
+
+  const sends = events.filter(event => SL_SEND_TYPES.has(event.type)).slice().reverse();
+  const firstSend = sends[0] || null;
+  const lastSend = sends[sends.length - 1] || null;
+  const proofSend = sends.find(event => event.sender && event.sender.senderId && event.sender.senderId === lead.senderInboxId) || null;
+  const sender = lead.senderState ? {
+    state: lead.senderState, label: lead.senderLabel, email: lead.senderEmail, senderId: lead.senderInboxId,
+    stateLabel: lead.senderStateLabel, detail: lead.senderDetail,
+    proof: proofSend ? { step: proofSend.metadata?.step || proofSend.metadata?.sequenceStep || (proofSend.type === 'initial_email_sent' ? 1 : ''),
+      sentAt: proofSend.occurredAt, providerMessageId: proofSend.metadata?.gmailMessageId || '' } : null,
+  } : null;
+
+  const stepsHtml = sends.length ? `<div class="cd-steps">${sends.map((event, index) => {
+      const step = event.metadata?.step || event.metadata?.sequenceStep || index + 1;
+      return `<div class="cd-step" data-state="sent"><span class="cd-step-dot" aria-hidden="true">●</span>
+        <span><span class="cd-step-label">Step ${esc(step)} — ${esc(event.type === 'initial_email_sent' ? 'Initial email' : 'Follow-up')}</span>
+          <small class="cd-meta">Sent · ${esc(cdTime(event.occurredAt))}${event.subject ? ' · ' + esc(event.subject) : ''}</small></span></div>`;
+    }).join('')}</div>${lead.sequenceState ? `<div class="cd-badges"><span class="cd-badge">${esc(SL_SEQUENCE_TEXT[lead.sequenceState] || cdWords(lead.sequenceState))}</span></div>` : ''}` : '';
+
+  const campaignHtml = [
+    cdField('Campaign', lead.campaign ? esc(campaignName(lead.campaign)) : ''),
+    cdField('Campaign version', lead.campaignVersion && lead.campaignVersion !== 'legacy_unknown' ? `<span class="cd-mono">${esc(lead.campaignVersion)}</span>` : ''),
+  ].join('');
+
+  const next = pipeline.nextAction;
+  const nextHtml = next ? `<div class="cd-next"><b>${esc(next.label)}</b>
+      <span class="cd-meta">${esc(NA_OWNER_LABEL[next.owner] || next.owner || '')}${next.dueAt ? ' · ' + esc(cdTime(next.dueAt)) : ''}</span>
+      ${next.detail || next.reason ? `<span class="cd-meta">${esc(next.detail || next.reason)}</span>` : ''}</div>` : '';
+  const pipelineHtml = nextHtml + `<div class="detail-fields">
+      ${cdField('Stage', esc(pipeline.presence ? stageLabel(pipeline.stage) : 'Not in the Sales Pipeline'))}
+      ${cdField('Reply classification', esc(RD_CATEGORY_LABEL[lead.replyCategory] || cdWords(lead.replyCategory)))}
+      ${cdField('Automation', esc(cdWords(pipeline.automation?.state)))}
+      ${cdField('Suppression', lead.suppressed ? 'Suppressed — nothing more is sent' : 'Not suppressed')}
+    </div>`;
+
+  const latestReply = replies[0] || null;
+  const activityHtml = [
+    cdField('First outreach sent', esc(cdTime(firstSend?.occurredAt))),
+    cdField('Most recent outreach', esc(cdTime(lastSend?.occurredAt || lead.lastEmailedAt))),
+    cdField('Reply received', esc(cdTime(latestReply?.receivedAt))),
+  ].join('');
+
+  document.getElementById('cd-body').innerHTML = [
+    actionsHtml,
+    cdSection('Contact', contactHtml ? `<div class="detail-fields">${contactHtml}</div>` : ''),
+    cdSection(replies.length > 1 ? `Replies (${replies.length})` : 'Reply', replyHtml),
+    cdSection('Sending inbox', cdSenderHtml(sender, 'ScaleLab')),
+    cdSection('Email sequence', stepsHtml),
+    cdSection('Campaign context', campaignHtml ? `<div class="detail-fields">${campaignHtml}</div>` : ''),
+    cdSection('Pipeline & next action', pipelineHtml),
+    cdSection('Activity', activityHtml ? `<div class="detail-fields">${activityHtml}</div>` : ''),
+  ].join('');
 }
 
 async function loadSequencesWorkspace() {
@@ -9359,13 +10214,223 @@ async function confirmArchiveRestore() {
   }
 }
 
+// ── BOOKINGS: ScaleLab's meeting tracker ────────────────────────────────────
+// Every Pipeline lead with a meeting time, upcoming and past. Once a meeting
+// is over, the client can be billed the tech fee (Stripe: email an invoice, or
+// save a card and charge it) and sent their onboarding documents from the main
+// mailbox. Each of those is an operator click with a confirmation; nothing
+// here moves a stage, places a hold or touches outreach sending.
+let scalelabBillingOverview = null;
+
 async function loadBookingsWorkspace() {
-  await ensureNextActions();
-  const rows = [...nextActions.values()].filter(entry => entry.nextAction?.callState || entry.stage === 'call_booked');
   const host = document.getElementById('bookings-content');
-  if (!rows.length) { host.className = 'workspace-empty'; host.innerHTML = '<strong>No current calls</strong>There are no Call Booked opportunities or unresolved meeting outcomes.'; return; }
-  host.className = 'booking-list';
-  host.innerHTML = rows.map(entry => { const call = entry.nextAction.callState || {}; return `<button type="button" class="operational-row" onclick="openDetail('${escAttr(entry.id)}')"><span><b>${esc(entry.company || entry.name)}</b><small>${esc(call.status || 'Outcome needed')}</small></span><span class="operational-row-meta">${esc(entry.nextAction.label)}<small>${esc(call.meetingAt ? rdFormatTime(call.meetingAt) : naDueText(entry.nextAction))}</small></span></button>`; }).join('');
+  if (!leads.length) await loadLeads({ awaitNextActions: false });
+  await ensureNextActions();
+  scalelabBillingOverview = await fetch('/api/scalelab-billing/overview').then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const now = Date.now();
+  // Closed / Lost leads are finished; their old meetings are not tracked here.
+  const meetings = leads
+    .filter(lead => displayStageFor(lead.stage) !== 'closed_lost')
+    .map(lead => ({ lead, at: Date.parse(lead.meetingAt || '') }))
+    .filter(item => Number.isFinite(item.at));
+  const upcoming = meetings.filter(item => item.at > now).sort((a, b) => a.at - b.at);
+  const past = meetings.filter(item => item.at <= now).sort((a, b) => b.at - a.at);
+  const billingLeads = (scalelabBillingOverview && scalelabBillingOverview.leads) || {};
+  const paid = Object.values(billingLeads).flatMap(entry => entry.invoices || []).filter(inv => inv.status === 'paid');
+  const paidByCurrency = paid.reduce((acc, inv) => ({ ...acc, [inv.currency]: (acc[inv.currency] || 0) + inv.amountCents }), {});
+  const paidText = Object.entries(paidByCurrency).map(([cur, cents]) => clientMoney(cents, cur.toUpperCase())).join(' · ') || '—';
+  const metrics = `<div class="client-metrics">
+      ${metricCard('Upcoming meetings', upcoming.length)}
+      ${metricCard('Past meetings', past.length)}
+      ${metricCard('Meetings this month', meetings.filter(item => new Date(item.at).toISOString().slice(0, 7) === new Date().toISOString().slice(0, 7)).length)}
+      ${metricCard('Tech fees paid', paid.length, paidText)}
+      ${metricCard('Cards on file', Object.values(billingLeads).filter(entry => entry.card).length)}
+    </div>`;
+  const billingNote = !scalelabBillingOverview
+    ? '<p class="client-note">Billing status unavailable right now; meetings are still listed.</p>'
+    : (scalelabBillingOverview.ready ? '' : `<p class="client-note">Stripe billing is off (${esc(scalelabBillingOverview.reason || '')}); billing buttons appear once it is on.</p>`);
+  if (!meetings.length) {
+    host.className = '';
+    host.innerHTML = metrics + billingNote + '<div class="workspace-empty"><strong>No meetings yet</strong>Meetings appear here as soon as a Pipeline lead has a meeting time (booked through your calendar or set on the lead).</div>';
+    return;
+  }
+  const section = (title, items, isPast) => items.length ? `<h4 class="bookings-heading">${esc(title)} (${items.length})</h4>
+    <div class="booking-list">${items.map(item => bookingRowHtml(item.lead, item.at, isPast, billingLeads[item.lead.id])).join('')}</div>` : '';
+  host.className = '';
+  host.innerHTML = metrics + billingNote + section('Upcoming', upcoming, false) + section('Past', past, true);
+}
+
+function bookingRowHtml(lead, at, isPast, billing) {
+  const id = escAttr(lead.id);
+  const call = nextActions.get(lead.id)?.nextAction?.callState || null;
+  const callStatus = call && call.status ? (CALL_STATUS_LABEL[call.status] || call.status.replace(/_/g, ' ')) : '';
+  const name = [lead.first, lead.last].filter(Boolean).join(' ');
+  const invoices = (billing && billing.invoices) || [];
+  const lastInvoice = invoices[0];
+  const billingText = [
+    billing && billing.card ? `Card on file: ${billing.card.brand.toUpperCase()} ••${billing.card.last4}` : '',
+    lastInvoice ? `${lastInvoice.description || 'Invoice'} ${clientMoney(lastInvoice.amountCents, lastInvoice.currency.toUpperCase())} · ${lastInvoice.status}` : '',
+  ].filter(Boolean).join(' · ');
+  const billingReady = scalelabBillingOverview && scalelabBillingOverview.ready;
+  // A signed client has already paid the tech fee, so there is nothing to bill.
+  const signedClient = displayStageFor(lead.stage) === 'closed_won';
+  const action = (label, fn, cls = 'btn-save-notes') => `<button type="button" class="${cls}" data-lead="${id}" onclick="${fn}(this.dataset.lead)">${esc(label)}</button>`;
+  return `<div class="operational-row meeting-row">
+      <span><b>${esc(lead.company || name || lead.email || lead.id)}</b><small>${esc([name, lead.email].filter(Boolean).join(' · ') || 'No contact recorded')}</small><small>${esc(stageLabel(displayStageFor(lead.stage)))}${callStatus ? ` · ${esc(callStatus)}` : ''}</small></span>
+      <span class="operational-row-meta"><b>${esc(callWhen(new Date(at).toISOString()))}</b><small>${esc(billingText || (signedClient ? 'Client · tech fee paid' : (isPast ? 'Not billed yet' : '')))}</small></span>
+      <span class="meeting-actions">
+        ${action('Open lead', 'openDetail')}
+        ${isPast && billingReady && !signedClient ? action('Bill tech fee', 'openTechFeeDialog', 'btn-save') : ''}
+        ${isPast ? action('Send onboarding docs', 'openOnboardingDialog') : ''}
+        ${lastInvoice && lastInvoice.hostedUrl ? `<a class="btn-save-notes" href="${escAttr(lastInvoice.hostedUrl)}" target="_blank" rel="noopener noreferrer">View invoice</a>` : ''}
+      </span>
+    </div>`;
+}
+
+function bookingLead(leadId) { return leads.find(item => String(item.id) === String(leadId)) || null; }
+
+function openOperatorDialog(id, html) {
+  document.getElementById(id)?.remove();
+  const dialog = document.createElement('dialog');
+  dialog.id = id;
+  dialog.className = 'meeting-dialog';
+  dialog.innerHTML = html;
+  document.body.appendChild(dialog);
+  dialog.addEventListener('close', () => dialog.remove());
+  dialog.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', () => dialog.close()));
+  dialog.showModal();
+  return dialog;
+}
+
+function showCopyLinkDialog(title, note, url) {
+  const dialog = openOperatorDialog('copy-link-dialog', `<div class="md-form">
+      <h3>${esc(title)}</h3><p class="client-note">${esc(note)}</p>
+      <label for="copy-link-url">Link</label><input id="copy-link-url" type="text" readonly value="${escAttr(url)}">
+      <p class="client-note" id="copy-link-done" role="status" hidden>Copied.</p>
+      <div class="md-actions"><button type="button" class="btn-cancel" data-close>Close</button><button type="button" class="btn-save" id="copy-link-btn">Copy link</button></div>
+    </div>`);
+  dialog.querySelector('#copy-link-btn').addEventListener('click', async () => {
+    const input = dialog.querySelector('#copy-link-url');
+    try { await navigator.clipboard.writeText(input.value); } catch (_) { input.select(); document.execCommand('copy'); }
+    dialog.querySelector('#copy-link-done').hidden = false;
+  });
+}
+
+/** Bill a client the tech fee: email an invoice, save a card, or charge the saved card. */
+async function openTechFeeDialog(leadId) {
+  const lead = bookingLead(leadId);
+  if (!lead) return showToast('Lead not found; reload the page', 'error');
+  const billing = (scalelabBillingOverview && scalelabBillingOverview.leads || {})[leadId] || null;
+  let prices = [];
+  try {
+    const response = await fetch('/api/scalelab-billing/prices');
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    prices = data.prices || [];
+  } catch (error) { return showToast(`Could not load Stripe prices: ${error.message}`, 'error'); }
+  if (!prices.length) return showToast('No active one-time prices in Stripe. Add the tech fee product there first.', 'error');
+  const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const card = billing && billing.card;
+  const money = price => clientMoney(price.amountCents, price.currency.toUpperCase());
+  const dialog = openOperatorDialog('tech-fee-dialog', `<form class="md-form" novalidate>
+      <h3>Bill ${esc(lead.company || 'this client')}</h3>
+      <p class="client-note">${card ? `Card on file: ${esc(card.brand.toUpperCase())} ending ${esc(card.last4)}.` : 'No card on file yet.'} Nothing is charged or sent until you confirm.</p>
+      <label for="tf-price">What to bill</label>
+      <select id="tf-price" name="price">${prices.map(p => `<option value="${escAttr(p.priceId)}">${esc(p.productName)} — ${esc(money(p))}</option>`).join('')}</select>
+      <label for="tf-email">Client billing email</label>
+      <input id="tf-email" name="email" type="email" value="${escAttr(billing?.email || lead.email || '')}" ${billing ? 'readonly' : ''}>
+      <fieldset><legend>How to collect</legend>
+        <label class="md-check"><input type="radio" name="method" value="invoice" checked> Email an invoice to pay</label>
+        <label class="md-check"><input type="radio" name="method" value="charge" ${card ? '' : 'disabled'}> Charge the saved card now${card ? '' : ' (no card yet)'}</label>
+      </fieldset>
+      <label for="tf-days">Days to pay (emailed invoice)</label>
+      <input id="tf-days" name="days" type="number" min="1" max="60" value="7">
+      <p class="md-error" role="alert" hidden></p>
+      <div class="md-actions">
+        <button type="button" class="btn-save-notes" id="tf-card-link">Create card setup link</button>
+        <button type="button" class="btn-cancel" data-close>Cancel</button>
+        <button type="submit" class="btn-save">Continue</button>
+      </div>
+    </form>`);
+  const form = dialog.querySelector('form');
+  const error = dialog.querySelector('.md-error');
+  const post = async (path, body) => {
+    const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+  };
+  dialog.querySelector('#tf-card-link').addEventListener('click', async () => {
+    try {
+      const data = await post(`/api/scalelab-billing/${encodeURIComponent(leadId)}/card-link`, { email: form.email.value });
+      dialog.close();
+      showCopyLinkDialog(`Card setup link for ${lead.company || 'this client'}`,
+        `Send this to the client. They save a card on a secure Stripe page and agree to future charges; nothing is charged now. The link works until ${data.expiresAt ? new Date(data.expiresAt).toLocaleString() : '24 hours from now'}.`, data.url);
+    } catch (e) { error.textContent = e.message; error.hidden = false; }
+  });
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const price = prices.find(p => p.priceId === form.price.value);
+    const method = form.method.value;
+    const prompt = method === 'charge'
+      ? `Charge ${lead.company || 'this client'}'s ${card.brand.toUpperCase()} ending ${card.last4} ${money(price)} for "${price.productName}" now?\n\nThe card is charged immediately and Stripe emails the paid invoice.`
+      : `Email ${form.email.value} an invoice for ${money(price)} ("${price.productName}"), due in ${form.days.value} days?`;
+    if (!window.confirm(prompt)) return;
+    try {
+      const path = `/api/scalelab-billing/${encodeURIComponent(leadId)}/${method === 'charge' ? 'charge' : 'invoice'}`;
+      await post(path, { priceId: price.priceId, email: form.email.value, daysUntilDue: Number(form.days.value), nonce });
+      dialog.close();
+      showToast(method === 'charge' ? 'Card charged; paid invoice emailed' : 'Invoice emailed', 'success');
+      loadBookingsWorkspace();
+    } catch (e) { error.textContent = e.message; error.hidden = false; }
+  });
+}
+
+/**
+ * A Gmail compose URL for the main mailbox, prefilled. Pure. Nothing is sent
+ * or saved by the app: Gmail opens in the browser and the operator attaches the
+ * client's documents and presses Send there.
+ */
+function gmailComposeUrl({ mailbox = '', to = '', cc = '', subject = '', body = '' }) {
+  const params = new URLSearchParams({ view: 'cm', fs: '1', to, su: subject, body });
+  if (cc) params.set('cc', cc);
+  if (mailbox) params.set('authuser', mailbox);
+  return `https://mail.google.com/mail/?${params.toString()}`;
+}
+
+/** Onboarding documents: open a prefilled Gmail compose window in the main mailbox. */
+function openOnboardingDialog(leadId) {
+  const lead = bookingLead(leadId);
+  if (!lead) return showToast('Lead not found; reload the page', 'error');
+  const first = String(lead.first || '').trim();
+  const mailbox = (scalelabBillingOverview && scalelabBillingOverview.mainMailbox) || '';
+  const dialog = openOperatorDialog('onboarding-dialog', `<form class="md-form" novalidate>
+      <h3>Send onboarding documents</h3>
+      <p class="client-note">Opens Gmail${mailbox ? ` as ${esc(mailbox)}` : ''} with this email filled in. Attach this client's documents there and press Send. Nothing is sent from here.</p>
+      <label for="ob-to">To</label><input id="ob-to" name="to" type="email" value="${escAttr(lead.email || '')}">
+      <label for="ob-cc">Cc (optional)</label><input id="ob-cc" name="cc" type="text" placeholder="name@company.com, other@company.com">
+      <label for="ob-subject">Subject</label><input id="ob-subject" name="subject" type="text" value="Welcome to ScaleLab AI — your onboarding documents">
+      <label for="ob-body">Message</label>
+      <textarea id="ob-body" name="body" rows="7">Hi ${esc(first || 'there')},
+
+Great speaking with you. Attached are your onboarding documents. Please review them and send them back when you're ready, and let me know if you have any questions.
+
+Thanks,
+Deins</textarea>
+      <p class="md-error" role="alert" hidden></p>
+      <div class="md-actions"><button type="button" class="btn-cancel" data-close>Cancel</button><button type="submit" class="btn-save">Open in Gmail</button></div>
+    </form>`);
+  const form = dialog.querySelector('form');
+  const error = dialog.querySelector('.md-error');
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.to.value.trim())) { error.textContent = 'Add the client\'s email address.'; error.hidden = false; return; }
+    const url = gmailComposeUrl({ mailbox, to: form.to.value.trim(), cc: form.cc.value.trim(), subject: form.subject.value, body: form.body.value });
+    const tab = window.open(url, '_blank', 'noopener');
+    if (!tab) { error.textContent = 'Your browser blocked the new tab; allow pop-ups for this site and try again.'; error.hidden = false; return; }
+    dialog.close();
+    showToast('Gmail opened: attach the documents and press Send', 'success');
+  });
 }
 
 async function loadSettingsWorkspace() {
@@ -9381,18 +10446,51 @@ async function loadSettingsWorkspace() {
   const host = document.getElementById('settings-status');
   if (!data) host.innerHTML = '<div class="workspace-empty"><strong>Configuration unavailable</strong>The read-only status endpoint could not be loaded.</div>';
   else {
+    // The cap shown is this workspace's client cap (from the client-scoped inbox
+    // status), not the platform total across every client.
+    const clientDailyCap = inboxData?.capacity?.globalDailyLimit ?? data.sending.dailyLimit;
     const cards = [
-      ['Cold outreach sending', data.sending.enabled, data.sending.enabled ? `Enabled · daily cap ${data.sending.dailyLimit || 'configured elsewhere'}` : 'Disabled'],
+      ['Cold outreach sending', data.sending.enabled, data.sending.enabled ? `Enabled · daily cap ${clientDailyCap || 'configured elsewhere'}` : 'Disabled'],
       ['Stage sequences', data.stageSequences.enabled, data.stageSequences.enabled ? 'Enabled with canonical sender gates' : 'Disabled; no recovery sequence can send'],
       ['Google Calendar sync', data.calendarSync.enabled, data.calendarSync.enabled ? 'Enabled' : 'Disabled; booking lifecycle remains available manually'],
       ['Smartlead integration', data.smartlead.enabled, data.smartlead.liveMutations ? 'Enabled with live mutations' : 'Read-only or disabled'],
-      ['Roofing reply flow', data.roofingReplyFlow.enabled, data.roofingReplyFlow.enabled ? 'Enabled' : 'Disabled'],
     ];
+    settingsSystemCards = cards;
     host.innerHTML = cards.map(([label,on,copy]) => `<div class="status-card"><div class="status-card-head"><b>${esc(label)}</b><span class="state-pill" data-on="${on}">${on ? 'Enabled' : 'Off'}</span></div><p>${esc(copy)}</p></div>`).join('');
   }
   renderSettingsInboxRouting(inboxData || null);
   renderLandingInternalMark();
   document.getElementById('agent-panel').style.display = 'block';
+  if (!activeClientIsManaged()) simplifyScaleLabSettings();
+}
+
+// ScaleLab's Settings in the client layout: sending and connected inboxes up
+// front; every other system card, the agent panel and "mark this browser
+// internal" stay one click away under System details. Display only.
+let settingsSystemCards = [];
+function simplifyScaleLabSettings() {
+  const host = document.getElementById('settings-status');
+  const inboxHost = document.getElementById('settings-inbox-routing');
+  if (!host || !inboxHost) return;
+  const inboxCount = inboxHost.querySelectorAll('.inbox-sender-card').length;
+  const activeCount = inboxHost.querySelectorAll('.inbox-sender-card:not(.warming)').length;
+  const card = ([label, on, copy]) => `<div class="status-card"><div class="status-card-head"><b>${esc(label)}</b><span class="state-pill" data-on="${on}">${on ? 'On' : 'Off'}</span></div><p>${esc(copy)}</p></div>`;
+  const [sending, ...rest] = settingsSystemCards;
+  if (sending) host.innerHTML = card(sending) + card(['Connected inboxes', inboxCount > 0, `${inboxCount} connected · ${activeCount} active`]);
+  let details = document.getElementById('settings-system-details');
+  if (!details) {
+    details = document.createElement('details');
+    details.id = 'settings-system-details';
+    details.className = 'workspace-surface settings-system-details';
+    details.innerHTML = '<summary>System details</summary><div class="status-grid" id="settings-system-cards"></div><div id="settings-system-extra"></div>';
+    inboxHost.parentNode.insertBefore(details, inboxHost.nextSibling);
+  }
+  document.getElementById('settings-system-cards').innerHTML = rest.map(card).join('');
+  const extra = document.getElementById('settings-system-extra');
+  for (const id of ['settings-landing-internal', 'agent-panel']) {
+    const node = document.getElementById(id);
+    if (node && node.parentNode !== extra) extra.appendChild(node);
+  }
 }
 
 function decorateManagedSettings() {
@@ -9507,7 +10605,7 @@ function renderSettingsInboxRouting(payload) {
   const current = inboxes.find(inbox => inbox.sendEligible);
   host.innerHTML = `<div class="status-card-head"><div><div class="workspace-eyebrow">Sender routing</div><h3 style="margin:4px 0">Configured Gmail senders</h3></div><span class="state-pill" data-on="${Boolean(current)}">${capacity ? `${capacity.activeSenders} active · ${capacity.globalDailyLimit}/day` : (current ? 'Configured' : 'Unavailable')}</span></div>
     <p style="color:var(--text-muted);font-size:12px;margin:6px 0 14px">Cold sending membership is explicit. Marking warmup ready does not activate a sender. Activation does not send mail or change the schedule.</p>
-    <div class="form-group" style="margin-bottom:12px"><label for="settings-inbox-select">Configured sending accounts</label><select id="settings-inbox-select" disabled>${inboxes.length ? inboxes.map(inbox => `<option value="${escAttr(inbox.id)}">${esc(inbox.email)} — ${inbox.sendEligible && inbox.deliveryImplemented ? 'Delivery enabled' : inbox.status}</option>`).join('') : '<option>No configured inboxes</option>'}</select><div style="font-size:11px;color:var(--text-muted);margin-top:6px">Dental sender eligibility is configured server-side. Follow-ups remain pinned to the inbox and Gmail thread that sent Email 1. Global live cap follows active inboxes only.</div></div>
+    <div class="form-group" style="margin-bottom:12px"><label for="settings-inbox-select">Configured sending accounts</label><select id="settings-inbox-select" disabled>${inboxes.length ? inboxes.map(inbox => `<option value="${escAttr(inbox.id)}">${esc(inbox.email)} — ${inbox.coldHold ? (inbox.coldHoldLabel || 'Held') : inbox.sendEligible && inbox.deliveryImplemented ? 'Delivery enabled' : inbox.status}</option>`).join('') : '<option>No configured inboxes</option>'}</select><div style="font-size:11px;color:var(--text-muted);margin-top:6px">Sender eligibility is configured server-side. Follow-ups remain pinned to the inbox and Gmail thread that sent Email 1. Global live cap follows active inboxes only.</div></div>
     <div class="inbox-route-shell"><div class="inbox-route-head"><span class="inbox-route-kicker">Available accounts</span><span class="inbox-route-readonly">Operator controls</span></div></div>
     ${inboxes.length ? inboxes.map(inbox => {
       const controls = inbox.controls || {};
@@ -9516,7 +10614,7 @@ function renderSettingsInboxRouting(payload) {
         <div class="inbox-sender-grid">
           <div>Provider: <b>Gmail</b></div>
           <div>Warmup: <b>${esc(warmupLabel(inbox.warmupStatus || inbox.status))}</b></div>
-          <div>Cold sending: <b>${inbox.sendingActive || inbox.sendEligible ? 'Active' : 'Inactive'}</b></div>
+          <div>Cold sending: <b>${inbox.coldHold ? `${esc(inbox.coldHoldLabel || 'Held')} (${esc(String(inbox.coldHold).replace(/_/g, ' '))})` : (inbox.sendingActive || inbox.sendEligible ? 'Active' : 'Inactive')}</b></div>
           ${inbox.clientAuthorized === undefined ? '' : `<div>Client send authorization: <b>${inbox.clientAuthorized ? 'Authorized' : 'Off (launch hold)'}</b> · Prepared: <b>${inbox.preparationReady ? 'Yes' : 'No'}</b></div>`}
           <div>Observer: <b>${esc(observerLabel(inbox))}</b></div>
           <div>Daily cap: <b>${esc(String(inbox.dailyLimit))}</b></div>

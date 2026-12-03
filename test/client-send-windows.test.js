@@ -40,10 +40,10 @@ test('early Jole runs cannot send ScaleLab mail; Pacific ScaleLab windows stay e
   assert.equal(allowed('scalelab', '2026-10-19T12:00:00Z', 'jole'), false);
   assert.equal(allowed('jole', '2026-10-19T12:00:00Z', 'jole'), true);
   assert.equal(allowed('scalelab', '2026-10-19T20:00:00Z'), true);
-  assert.deepEqual(SEND_WINDOWS, { timezone: 'America/Vancouver', weekdays: [1, 2, 3, 4, 5], firstHour: 7, lastHour: 11, minutes: [0, 30] });
+  assert.deepEqual(SEND_WINDOWS, { timezone: 'America/Los_Angeles', weekdays: [1, 2, 3, 4, 5], firstHour: 7, lastHour: 11, minutes: [0, 30] });
   assert.equal(SEND_WINDOW_CRON, '0,30 7-11 * * 1-5');
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  assert.match(server, /cron\.schedule\('0,30 7-11 \* \* 1-5',[\s\S]*?timezone: 'America\/Vancouver'/);
+  assert.match(server, /cron\.schedule\('0,30 7-11 \* \* 1-5',[\s\S]*?timezone: BUSINESS_TIMEZONE,/);
   assert.match(server, /cron\.schedule\(JOLE_EARLY_CRON,[\s\S]*?SCHEDULED_CLIENT_SCOPE: 'jole'[\s\S]*?timezone: 'America\/Chicago'/);
 });
 

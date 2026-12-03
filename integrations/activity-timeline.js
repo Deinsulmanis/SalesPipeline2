@@ -29,6 +29,11 @@ const SOURCE_BY_TYPE = Object.freeze({
   conversation_note: 'Human', call_booked: 'Meeting', meeting_rescheduled: 'Meeting',
   meeting_cancelled: 'Meeting', meeting_completed: 'Meeting', meeting_outcome: 'Meeting', closed_won: 'CRM', closed_lost: 'CRM',
   sales_outcome_recorded: 'CRM',
+  // LinkedIn channel (HeyReach). Not reply types above: they are a different
+  // channel and never count toward email reply analytics.
+  linkedin_connection_request_sent: 'LinkedIn', linkedin_connection_request_accepted: 'LinkedIn',
+  linkedin_message_reply: 'LinkedIn', linkedin_inmail_reply: 'LinkedIn', linkedin_reply_task: 'LinkedIn',
+  linkedin_message_sent: 'LinkedIn', linkedin_inmail_sent: 'LinkedIn',
 });
 
 const OUTCOME_LABELS = Object.freeze({
@@ -214,6 +219,24 @@ function eventPresentation(row, metadata, context = {}) {
       return { title: metadata.outcome ? `Closed Lost — ${outcome}` : 'Closed Lost',
         summary: fromCloseAction ? 'Stage moved to Closed Lost' : '' };
     }
+    case 'linkedin_connection_request_sent':
+    case 'linkedin_connection_request_accepted':
+      return { title: type === 'linkedin_connection_request_sent' ? 'LinkedIn connection request sent' : 'LinkedIn connection request accepted',
+        summary: metadata.heyreachCampaignName ? `HeyReach campaign: ${metadata.heyreachCampaignName}` : '' };
+    case 'linkedin_message_reply':
+    case 'linkedin_inmail_reply':
+      return { title: type === 'linkedin_inmail_reply' ? 'LinkedIn InMail reply received' : 'LinkedIn reply received',
+        summary: [metadata.classification ? `Read as ${String(metadata.classification).toLowerCase().replace(/_/g, ' ')}` : '',
+          metadata.optOutApplied ? 'opt-out recorded' : '', metadata.heldOnReply ? 'lead put on hold' : '',
+          metadata.heyreachCampaignName ? `HeyReach campaign: ${metadata.heyreachCampaignName}` : ''].filter(Boolean).join(' · '),
+        needsHuman: true };
+    case 'linkedin_message_sent':
+    case 'linkedin_inmail_sent':
+      return { title: type === 'linkedin_inmail_sent' ? 'LinkedIn InMail sent' : 'LinkedIn message sent',
+        summary: metadata.heyreachCampaignName ? `HeyReach campaign: ${metadata.heyreachCampaignName}` : '' };
+    case 'linkedin_reply_task': return { title: 'LinkedIn reply task', summary: 'Answer in HeyReach or LinkedIn; the lead stays on hold until released' };
+    case 'email_delivery_deferred': return { title: 'Delivery delayed', summary: [metadata.enhancedCode, metadata.diagnostic].filter(Boolean).join(' — ') };
+    case 'email_delivery_failed': return { title: 'Delivery failed', summary: [metadata.enhancedCode, metadata.diagnostic].filter(Boolean).join(' — ') };
     default: return { title: row.subject || prettyStage(type) };
   }
 }

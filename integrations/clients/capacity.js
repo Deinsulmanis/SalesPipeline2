@@ -22,11 +22,14 @@
  * capacity whatever the numbers say, and its reservation holds nothing back.
  */
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
 const { getClient, listClients, resolveClientId } = require('./registry');
 const { clientSendBlock } = require('./send-policy');
 const { tenantOf } = require('./email-scope');
+const { effectiveClientCapacity } = require('./sender-delegation');
 
-const SUCCESSFUL_SEND_EVENTS = Object.freeze(['initial_email_sent', 'follow_up_sent', 'sequence_step_sent', 'booking_link_sent']);
+const SUCCESSFUL_SEND_EVENTS = Object.freeze(['initial_email_sent', 'follow_up_sent', 'sequence_step_sent', 'booking_link_sent', 'placement_test_sent']);
+const metadataClient = row => { try { return String(JSON.parse(row.metadata || '{}').clientId || ''); } catch (_) { return ''; } };
 
 const nonNegative = value => Math.max(0, value);
 
@@ -36,7 +39,7 @@ const nonNegative = value => Math.max(0, value);
  * before managed clients existed was ScaleLab's, and uncertainty must never
  * turn a real send into free capacity.
  */
-function clientSendCountsToday(activities = [], { dayKey, leadsById = new Map(), timeZone = 'America/Vancouver', defaultClientId } = {}) {
+function clientSendCountsToday(activities = [], { dayKey, leadsById = new Map(), timeZone = BUSINESS_TIMEZONE, defaultClientId } = {}) {
   const fallback = defaultClientId || listClients().find(client => client.isDefault).id;
   const counts = new Map();
   const seen = new Set();
@@ -49,7 +52,8 @@ function clientSendCountsToday(activities = [], { dayKey, leadsById = new Map(),
     seen.add(key);
     const leadId = String(row.sourceLeadId || '').trim() || String(row.leadId || '').replace(/^CE-/, '');
     const lead = leadsById.get(leadId);
-    const client = (lead && tenantOf(lead)) || fallback;
+    // A placement test has no lead: its row names its client.
+    const client = (lead && tenantOf(lead)) || metadataClient(row) || fallback;
     counts.set(client, (counts.get(client) || 0) + 1);
   }
   return counts;
@@ -67,7 +71,7 @@ function createClientCapacityState({
   globalDailyLimit, globalWindowLimit, sentTodayByClient = new Map(), configs = null, env = process.env,
   sendBlock = clientSendBlock,
 } = {}) {
-  const capacities = new Map(listClients().map(client => [client.id, { ...client.capacity }]));
+  const capacities = new Map(listClients().map(client => [client.id, { ...effectiveClientCapacity(client, env) }]));
   if (configs) for (const [id, cfg] of configs) capacities.set(id, { ...capacities.get(id), ...cfg });
   const dailyUsed = new Map([...sentTodayByClient].map(([id, n]) => [id, Number(n) || 0]));
   return {

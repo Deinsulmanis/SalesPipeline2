@@ -15,9 +15,9 @@ const FACT_PHRASES = Object.freeze({
   F_HANDLES_QUALIFICATION: 'qualification',
   F_CALENDAR_PLACEMENT: 'Interested employers are placed on your calendar.',
   F_30_DAY_PILOT: 'The employer acquisition pilot lasts 30 days.',
-  F_PERFORMANCE_BASED: 'The pilot is performance-based.',
+  F_PERFORMANCE_BASED: 'You only pay for qualified meetings that actually take place.',
   F_PAYMENT_TIED_MEETINGS: 'Payment is tied to qualified employer meetings.',
-  F_NO_MEETINGS_NO_FEES: 'If there are no qualified meetings, there are no meeting fees.',
+  F_NO_MEETINGS_NO_FEES: "No-shows are free, and there's no retainer or minimum.",
 });
 const FACT_ORDER = Object.freeze([
   'F_30_DAY_PILOT', 'F_TARGET_AGENCIES', 'F_QUALIFIED_EMPLOYER_MEETINGS',

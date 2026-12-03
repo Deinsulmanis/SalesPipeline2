@@ -244,7 +244,7 @@ Major operator-facing actions include:
 | Automated first send / follow-up | Ordinary cold automation owns a valid due action |
 | No next action / Won / Lost | Nothing executable is currently appropriate |
 
-Due status uses Vancouver business dates: Upcoming, Due today, Overdue, Waiting, Blocked, or None.
+Due status uses business dates on the US Pacific clock: Upcoming, Due today, Overdue, Waiting, Blocked, or None.
 
 > **No invented dates**
 >
@@ -470,7 +470,7 @@ Use Campaigns to compare known cohorts. Use Lifetime when you want the complete 
 | Genuine Reply Rate | Genuine Replies ÷ Delivered |
 | Positive Reply Rate | Positive Replies ÷ Delivered |
 | Positive of Replies | Positive Replies ÷ Genuine Replies |
-| All Outbound Sends | Outbound message events, deduplicated by event identity and bucketed in Vancouver time |
+| All Outbound Sends | Outbound message events, deduplicated by event identity and bucketed in US Pacific time |
 | Reply Rate / Sent | Replied leads in the selected funnel cohort ÷ sent leads in that cohort |
 | Show Rate | Held calls ÷ (Held calls + No Show calls) |
 | Win Rate | Won ÷ (Won + Lost) |
@@ -491,7 +491,7 @@ The funnel uses evidence-backed historical progression. It does not fabricate mi
 
 All Outbound Sends is message/event-based, while Unique Contacted is lead-based. One lead can receive an initial message and later follow-ups, producing multiple outbound events but remaining one uniquely contacted lead.
 
-Daily send counts use the full cached activity snapshot, deduplicate event IDs, and use Vancouver calendar days. Counts change as outreach continues; examples in audits are not permanent targets.
+Daily send counts use the full cached activity snapshot, deduplicate event IDs, and use US Pacific calendar days. Counts change as outreach continues; examples in audits are not permanent targets.
 
 ### Inbox versus Analytics
 

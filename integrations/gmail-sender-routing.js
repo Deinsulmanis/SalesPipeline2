@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const {
   parseRegistry, withDefaultInboxes, parseRuntimeOverlay, applySenderRuntime, isStaffingOnlySender,
 } = require('./gmail-inbox-registry');
@@ -11,6 +12,9 @@ const { checkClientConsistency } = require('./clients/ownership');
 const { senderServesCampaign } = require('./clients/sender-policy');
 const { activityBelongsToLead } = require('./lead-activity');
 const { applyColdInboxCap } = require('./cold-delivery-policy');
+const { applyExclusiveAssignment } = require('./clients/sender-delegation');
+const { clientSendBlock } = require('./clients/send-policy');
+const { senderPolicyBlockers, senderPreparationBlockers, cappedDailyLimit } = require('./clients/sender-policy');
 
 function parseMetadata(value) {
   try { return value && typeof value === 'object' ? value : JSON.parse(String(value || '{}')); }
@@ -36,17 +40,26 @@ function configuredSenders(env = process.env) {
     observerEnabled: entry.observerEnabled !== false,
     credentialConfigured: Boolean(env[entry.tokenEnv]),
   }));
-  const senders = [primary, ...secondary].map(sender => ({
-    ...sender,
-    sendEligible: sender.status === 'active' && sender.dailyLimit > 0 && sender.credentialConfigured && !sender.policyBlockers?.length,
-    // Managed inboxes only: operationally ready (may be assigned and queued
-    // leads) without implying send authority. ScaleLab rows carry no new field.
-    ...(sender.preparationBlockers ? {
-      preparationReady: sender.status === 'active' && sender.dailyLimit > 0 && sender.credentialConfigured && !sender.preparationBlockers.length,
-    } : {}),
-  }));
+  const senders = applyExclusiveAssignment([primary, ...secondary], env).map(sender => {
+    if (sender.delegatedFromClientId) {
+      const policyBlockers = senderPolicyBlockers(sender, env);
+      sender = { ...sender, dailyLimit: cappedDailyLimit(sender, sender.dailyLimit), policyBlockers,
+        preparationBlockers: senderPreparationBlockers(sender),
+        clientAuthorized: !policyBlockers.some(reason => reason.startsWith('client sending is not authorized')) };
+    }
+    return {
+      ...sender,
+      sendEligible: sender.status === 'active' && sender.dailyLimit > 0 && sender.credentialConfigured && !sender.policyBlockers?.length,
+      ...(sender.preparationBlockers ? {
+        preparationReady: sender.status === 'active' && sender.dailyLimit > 0 && sender.credentialConfigured && !sender.preparationBlockers.length,
+      } : {}),
+    };
+  });
   // Temporary per-inbox ceiling (cold-delivery-policy.js): lowers, never raises.
-  return applyColdInboxCap(applySenderRuntime(senders, parseRuntimeOverlay(env.GMAIL_SENDER_RUNTIME_JSON || '[]')), env);
+  const runtime = applyColdInboxCap(applySenderRuntime(senders, parseRuntimeOverlay(env.GMAIL_SENDER_RUNTIME_JSON || '[]')), env);
+  // A runtime status edit cannot bypass a client pause or restore its capacity.
+  return runtime.map(sender => clientSendBlock(sender.clientId || 'scalelab', env)
+    ? { ...sender, sendEligible: false } : sender);
 }
 
 function observableSenders(senders = []) {
@@ -176,7 +189,7 @@ function chooseSender({
 }
 
 const SUCCESSFUL_SEND_EVENTS = Object.freeze([
-  'initial_email_sent', 'follow_up_sent', 'sequence_step_sent', 'booking_link_sent',
+  'initial_email_sent', 'follow_up_sent', 'sequence_step_sent', 'booking_link_sent', 'placement_test_sent',
 ]);
 
 function senderCountsToday(activities = [], dayKey) {
@@ -184,7 +197,7 @@ function senderCountsToday(activities = [], dayKey) {
   const seen = new Set();
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
-    const occurredDay = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+    const occurredDay = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
     if (dayKey && occurredDay !== dayKey) continue;
     const eventKey = String(row.eventId || `${row.leadId}:${row.eventType}:${row.occurredAt}:${row.metadata || ''}`);
     if (seen.has(eventKey)) continue;
@@ -204,7 +217,7 @@ function successfulSendCountToday(activities = [], dayKey) {
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
     const occurredDay = row.occurredAt
-      ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+      ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
     if (dayKey && occurredDay !== dayKey) continue;
     const eventKey = String(row.eventId || `${row.leadId}:${row.eventType}:${row.occurredAt}:${row.metadata || ''}`);
     if (seen.has(eventKey)) continue;

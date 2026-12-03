@@ -212,7 +212,7 @@ test('a hold on an exhausted sequence is not reported as blocked', () => {
 // ── Status derivation / timezone ────────────────────────────────────────────
 
 test('16. Due Today is computed on the business calendar, not on UTC', () => {
-  assert.equal(BUSINESS_TIMEZONE, 'America/Vancouver');
+  assert.equal(BUSINESS_TIMEZONE, 'America/Los_Angeles');
   // 2026-08-27T05:00Z is 22:00 on Aug 26 in Vancouver — still "today" there,
   // even though UTC has already rolled over to the 27th.
   assert.equal(businessDay('2026-08-27T05:00:00.000Z'), '2026-08-26');

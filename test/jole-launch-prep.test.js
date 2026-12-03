@@ -398,7 +398,15 @@ test('source: one Gmail send call in production code, behind sendEmail → withG
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     return (source.match(/\.messages\.send\(|\.drafts\.send\(/g) || []).map(() => file);
   });
-  assert.deepEqual(sendSites, ['outreach-agent.js']);
+  // Two sanctioned Gmail send sites: sendEmail (automation) and the owner's
+  // reply-screen Send (integrations/scalelab-reply-send.js), which is gated by
+  // the human_reply final gate, the placeholder refusal and withGmailProviderSend.
+  assert.deepEqual(sendSites, ['outreach-agent.js', path.join('integrations', 'scalelab-reply-send.js')]);
+  const replySend = fs.readFileSync(path.join(ROOT, 'integrations', 'scalelab-reply-send.js'), 'utf8');
+  const screenSend = replySend.slice(replySend.indexOf('async function sendFromReplyScreen('), replySend.indexOf('async function saveToGmailDrafts('));
+  const order = ['hasPlaceholder(text)', "purpose: 'human_reply'", 'deps.withGmailProviderSend(', '.messages.send('].map(token => screenSend.indexOf(token));
+  assert.ok(order.every(index => index > 0), 'placeholder check, human_reply gate, reservation and send are all present');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'in that order');
   const agent = fs.readFileSync(path.join(ROOT, 'outreach-agent.js'), 'utf8');
   const sendEmail = agent.slice(agent.indexOf('async function sendEmail('), agent.indexOf('async function loadOutreachProviderState('));
   assert.match(sendEmail, /if \(!senderMayStillSend\(sender\)\) throw preDeliveryRefusal/);
@@ -483,7 +491,8 @@ test('capacity at launch: ScaleLab 170/22 + Jole 120/12 = physical 290/34, each 
 // ── Requirement 7: ScaleLab unchanged ────────────────────────────────────────
 
 test('ScaleLab roster is byte-identical with Jole prepared or launched', () => {
-  const view = env => configuredSenders(env).filter(isScaleLab);
+  // (the outreachplateau.co inboxes added 2026-11-19 are covered by outreachplateau-inboxes.test.js)
+  const view = env => configuredSenders(env).filter(s => isScaleLab(s) && !/^(?:outreachplateau|scalelabaigroup|meetscaleawaylabai|scalelabaidigital|scalelabaipartners)_/.test(s.id));
   const before = JSON.stringify(view(SCALELAB_ENV));
   assert.equal(JSON.stringify(view(HELD_ENV)), before);
   assert.equal(JSON.stringify(view(LAUNCH_ENV)), before);
@@ -570,6 +579,8 @@ async function schedulerRun(leads, env, { stopAtProvider = false } = {}) {
       const sandbox = {
         QUEUE_STAGE: 'Queued', routedLeadReady, tenantOf, DEFAULT_CLIENT_ID, SUPPRESSED_EMAILS: new Set(),
         isClientTemplateId: clientEmail.isClientTemplateId, clientSelectionHold: clientEmail.clientSelectionHold,
+        // No ledger meetings loaded for this pass: the meeting hold is covered in client-meeting-hold.test.js.
+        clientMeetingHoldReason: require('../integrations/clients/meeting-hold').clientMeetingHoldReason, CLIENT_MEETING_HOLDS: null,
         normEmail: e => (e || '').toLowerCase().trim(), classifyLeadEmail: classify,
         console: { log: capture, warn: capture, error: capture },
       };

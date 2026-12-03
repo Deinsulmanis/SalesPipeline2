@@ -1,0 +1,14 @@
+{
+  "_comment": "Connection request notes for LinkedIn outreach: two variants per arm. Variables: {first_name}, {company}. They are filled in here, per lead, before anything reaches HeyReach. A rendered note over 280 characters, or one with a variable left unfilled, is never sent: that lead is not pushed. No pricing.",
+  "customField": "linkedin_note",
+  "variants": {
+    "side_by_side": [
+      { "id": "A1", "text": "Hi {first_name}, I emailed you about getting {company} in front of employers who need workers. Figured I'd connect here too in case LinkedIn is easier." },
+      { "id": "A2", "text": "Hi {first_name}, I help industrial staffing agencies land meetings with employers who are hiring, and we only get paid for meetings that actually happen. Would be great to connect." }
+    ],
+    "re_engage": [
+      { "id": "B1", "text": "Hi {first_name}, I reached out by email a while back about winning more employer accounts for {company}. Not sure it landed, so connecting here instead." },
+      { "id": "B2", "text": "Hi {first_name}, I work with staffing agencies on landing new employer accounts. Always good to connect with agency owners." }
+    ]
+  }
+}

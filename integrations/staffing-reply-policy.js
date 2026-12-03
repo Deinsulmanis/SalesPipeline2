@@ -4,6 +4,7 @@ const { CAMPAIGN_FAMILY, familyForLead, resolveLeadFamily } = require('./campaig
 const { ACTION } = require('./reply-response-policy');
 const { STAFFING_LANDING_PAGE_URL, withStaffingLandingUrl } = require('./staffing-campaign');
 const { latestHumanOutboundAt } = require('./human-outbound');
+const { OFFER_STATEMENT } = require('../guarantee');
 
 const CANDIDATE_SIDE_MARKERS = Object.freeze([
   ['looking_for_work', /\b(?:looking for (?:a )?job|i am (?:a )?(?:candidate|job seeker)|hire me|my resume|resume attached|i need (?:a )?job)\b/i],
@@ -59,7 +60,8 @@ const STAFFING_NOTE = Object.freeze({
   INFO_SENT: '[STAFFING INFO SENT]',
 });
 
-const STAFFING_CLARIFICATION = 'Just to clarify — we are not talking about candidate sourcing. We run a 30-day employer acquisition pilot: ScaleLab handles prospecting, outreach and qualification, then puts interested employers on the agency calendar. If we do not generate qualified employer meetings, there are no meeting fees.';
+// The offer is the owner's wording, verbatim (guarantee.js OFFER_STATEMENT).
+const STAFFING_CLARIFICATION = `Just to clarify — we are not talking about candidate sourcing. ScaleLab handles employer prospecting, outreach and qualification, then puts interested employers on the agency calendar. ${OFFER_STATEMENT}`;
 
 const STAFFING_QUALIFY_QUESTION = [
   'Absolutely — happy to explain.',

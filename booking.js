@@ -20,6 +20,9 @@
  * the call rather than name a number.
  */
 
+// The owner's offer wording (guarantee.js); no amounts.
+const { PRICING_ANSWER } = require('./guarantee');
+
 // The scheduling provider is Google Calendar's appointment schedule. Configurable
 // so the link can be rotated without a code change, but with the real link as the
 // default so a missing env var can't silently ship a broken CTA.
@@ -74,7 +77,9 @@ function bookingSnippet(cleanedCompany, opts = {}) {
 function pricingDeflection(cleanedCompany, opts = {}) {
   const who = (cleanedCompany || '').trim() || opts.companyFallback || 'your clinic';
   if (opts.family === 'industrial_staffing') {
-    return `Pricing depends on the market ${who} already serves, so quoting a number cold would just be a guess. That belongs on a short call.\n\n${bookingSnippet(who, opts)}`;
+    // The owner's offer wording, verbatim, and the setup fee named only as the
+    // approved phrase. No amount; the numbers belong on the call.
+    return `${PRICING_ANSWER}\n\n${bookingSnippet(who, opts)}`;
   }
   return `That's exactly what we cover on a quick call — it depends on how ${who} handles calls now, so quoting a number cold would just be a guess.\n\n${bookingSnippet(who, opts)}`;
 }

@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const fs = require('node:fs');
 const path = require('node:path');
 const Anthropic = require('@anthropic-ai/sdk');
@@ -28,7 +29,7 @@ const CRITICAL_FEATURES = new Set([
 ]);
 
 const TRACKED = Symbol('anthropic-tracked');
-const USAGE_TZ = 'America/Vancouver';
+const USAGE_TZ = BUSINESS_TIMEZONE;
 const RETENTION_DAYS = 14;
 const DEFAULT_WARN = 2_000_000;
 const DEFAULT_HARD = 0;

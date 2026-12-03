@@ -47,7 +47,7 @@ const SEQUENCE_TIMING = Object.freeze({
   DEMO_STEP_2_BUSINESS_DAYS: 5,
   HOT_STEP_1_BUSINESS_DAYS: 0,    // enrollment is itself the human's decision to go
   HOT_STEP_2_BUSINESS_DAYS: 4,
-  NO_SHOW_STEP_1_BUSINESS_DAYS: 1,
+  NO_SHOW_STEP_1_BUSINESS_DAYS: 0,   // same day: the rebook email goes once a person records the no-show and enrolls
   NO_SHOW_STEP_2_BUSINESS_DAYS: 4,
   CANCELLED_STEP_1_BUSINESS_DAYS: 1,
   CANCELLED_STEP_2_BUSINESS_DAYS: 5,
@@ -615,6 +615,12 @@ function automaticEnrollmentEventId(leadId, sequenceId, anchorAt) {
   return `seq-enroll:${leadId}:${sequenceId}:${String(anchorAt || '').replace(/[^0-9TZ]/g, '')}`;
 }
 
+// The booking link for the lead's offer (STAFFING_BOOKING_URL / BOOKING_URL / booking.js).
+function rebookLink(lead) {
+  const { bookingUrlForFamily } = require('./offer-config');
+  return bookingUrlForFamily(resolveLeadFamily(lead).family);
+}
+
 // One builder per journey and step. Returns { subject, body, replyToThread }.
 const SEQUENCE_COPY = Object.freeze({
   demo_follow_up_v1: [
@@ -662,14 +668,18 @@ const SEQUENCE_COPY = Object.freeze({
     }),
   ],
   no_show_recovery_v1: [
+    // Same-day rebook (booking flow 2026-11-30): the booking link, so a new time
+    // takes one click. Deterministic, so the dry-run preview equals the send.
     (lead) => ({
       subjectThread: `Re: our call — ${companyOf(lead) || 'rescheduling'}`,
       subjectFresh: `Rescheduling our call — ${companyOf(lead) || ''}`.trim(),
       body: [salutation(lead),
         '',
-        'Sorry we missed each other — things come up.',
+        'Sorry we missed each other, things come up.',
         '',
-        'Want me to send over a couple of new times?',
+        `If you still want to talk, you can pick a new time that suits you here: ${rebookLink(lead)}`,
+        '',
+        'Or reply with a time that works and I will send an invite.',
         '', SIGN_OFF].join('\n'),
     }),
     (lead) => ({

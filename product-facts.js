@@ -18,6 +18,7 @@
  */
 
 const { CAMPAIGN_FAMILY, familyForLead, resolveLeadFamily } = require('./integrations/campaign-versions');
+const { OFFER_STATEMENT, SETUP_FEE_SENTENCE } = require('./guarantee');
 
 const DENTAL_PRODUCT_FACTS = [
   '# What it is',
@@ -48,15 +49,15 @@ const STAFFING_PRODUCT_FACTS = [
   'ScaleLab handles prospecting, outreach and qualification.',
   'Interested employers are placed on the agency\'s calendar.',
   '',
-  '# The pilot',
-  'It is a 30-day employer acquisition pilot built around the roles and geographies the staffing agency already serves.',
-  'The model is performance-based around qualified employer meetings.',
-  'If no qualified employer meetings are generated, there are no meeting fees.',
+  '# The pilot and the offer (owner wording 2026-11-30: quote it word for word, never paraphrase it)',
+  'It is built around the roles and geographies the staffing agency already serves.',
+  OFFER_STATEMENT,
+  SETUP_FEE_SENTENCE,
   '',
   '# What it does NOT do',
   'It does not source, place, or recruit candidates.',
   'It does not answer phones or sell call-answering software.',
-  'It does not quote a price, guarantee a volume of meetings, or name clients.',
+  'It does not quote a price or any amount, promise a volume of meetings, or name clients.',
 ].join('\n');
 
 const ROOFING_PRODUCT_FACTS = [

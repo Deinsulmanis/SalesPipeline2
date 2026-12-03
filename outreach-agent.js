@@ -64,7 +64,7 @@ const {
   ROUTE: REPLY_ROUTE, EXECUTION_STATUS: REPLY_EXECUTION_STATUS, EFFECT: REPLY_EFFECT,
   POLICY_SOURCE: REPLY_POLICY_SOURCE,
 } = require('./integrations/reply-decision');
-const { orphanedHumanReplies, watchdogAlertEvent } = require('./integrations/reply-watchdog');
+const { orphanedHumanReplies, watchdogAlertEvent, resolvedWatchdogAlerts, watchdogResolutionEvent } = require('./integrations/reply-watchdog');
 const { classifyReplyText, isUsableReplyIdentity, REPLY_STATE,
   NEEDS_HUMAN_REASON } = require('./integrations/canonical-reply');
 // ONE ownership model, shared with the CRM. The sender asks it rather than
@@ -82,7 +82,7 @@ const { buildSendRunPlan } = require('./integrations/send-run-plan');
 const { createPgSendQuotaStore } = require('./integrations/send-quota-store');
 const { createSendQuotaCoordinator, preDeliveryRefusal } = require('./integrations/send-quota-coordinator');
 const { createSenderPacer } = require('./integrations/sender-pacer');
-const { runSenderLanes, concurrentSenderLanesEnabled } = require('./integrations/sender-lanes');
+const { runSenderLanes, runClientOverlappedSenderLanes, concurrentSenderLanesEnabled } = require('./integrations/sender-lanes');
 // Stage 3D: dual-read measurement only. No decision below reads its result.
 const { probeOutreachParity, formatProbeLine } = require('./integrations/outreach-dual-read');
 const { normalizeEmail, buildMappingKey, ACTIVE_STATUSES } = require('./integrations/smartlead-safety');
@@ -108,17 +108,22 @@ const {
 const { routedLeadReady } = require('./integrations/campaign-routing');
 const { outreachBlockForLead, isArchivedLead, archiveReasonFromNotes, ARCHIVED_REPLY_EVENT_TYPE } = require('./integrations/lead-archive');
 // Managed clients: ownership travels with every send action and reply.
-const { actionOwnership, resolveSenderClient, resolveLeadClient } = require('./integrations/clients/ownership');
+const { actionOwnership, resolveLeadClient } = require('./integrations/clients/ownership');
 const { resolveReplyClientContext } = require('./integrations/clients/reply-policy');
 const { handleManagedClientReply, managedReplyNeedsHandler } = require('./integrations/clients/reply-pipeline');
 const { buildClientSuppression } = require('./integrations/clients/suppression');
 const { getClient: getManagedClient } = require('./integrations/clients/registry');
 const { getLedgerStore } = require('./integrations/clients/ledger-store');
+const { loadClientMeetingHolds, clientMeetingHoldReason, describeClientMeetingHolds } = require('./integrations/clients/meeting-hold');
+// Loaded once per send run (see run()). null = not loaded, which holds nothing.
+let CLIENT_MEETING_HOLDS = null;
 const { leadsInEmailScope, tenantOf } = require('./integrations/clients/email-scope');
+const { mailboxLeadScope } = require('./integrations/mailbox-conversation-ownership');
 const {
   createClientCapacityState, clientSendCountsToday, clientCapacityVerdict, recordClientSend, clientCapacitySnapshot,
 } = require('./integrations/clients/capacity');
 const { DEFAULT_CLIENT_ID } = require('./integrations/clients/registry');
+const { PLACEMENT_TEST_EVENT, PLACEMENT_TEST_CLIENT, PLACEMENT_TEST_RECIPIENTS, validPlacementLabel, placementMessage, placementSenders, runPlacementTest } = require('./integrations/placement-test');
 const { clientSendBlock } = require('./integrations/clients/send-policy');
 const { clientSendWindowVerdict } = require('./integrations/clients/send-windows');
 // Staffing supplies its own locked copy only. Sender selection, thread pinning,
@@ -161,9 +166,27 @@ const {
 } = require('./integrations/campaign-versions');
 const { findOriginalSentThread, resolveColdFollowUpThread } = require('./integrations/gmail-threading');
 const { appendLeadsRow } = require('./integrations/leads-sheet-append');
+const { readCanonicalOutreachRecipient } = require('./integrations/outreach-state');
+const { scaleLabOwner, observationForIntent, verifiedContext } = require('./integrations/scalelab-response-classification');
+const { routingConfig } = require('./integrations/scalelab-reply-router');
+const { createScaleLabReplyActionStore } = require('./integrations/scalelab-reply-action-store');
+const { activityMetadata, laterEvidence, runScaleLabReplyRouting, ownsActionMessage } = require('./integrations/scalelab-reply-pass');
+const { INTENT: SAMPLE_LIST_INTENT } = require('./integrations/scalelab-sample-list');
+const { sampleListConfig, makeRecheck, draftSampleListForAction, autoSendReadyDrafts,
+  recordSentAndOutcomes } = require('./integrations/scalelab-sample-list-flow');
+const { createSampleListStore } = require('./integrations/scalelab-sample-list-store');
+const { createGetLeadsJobsClient } = require('./integrations/getleads-jobs');
+const { fastReplyConfig } = require('./integrations/scalelab-fast-reply');
+const { queueRoutedReplies, dispatchDueAlerts } = require('./integrations/scalelab-reply-alerts');
+const { createReplyQueueStore } = require('./integrations/scalelab-reply-queue-store');
+const { createReplyDrafter, claudeEngine } = require('./integrations/scalelab-reply-drafter');
+const { sendOwnerSms } = require('./integrations/telnyx-sms');
+const { notifyOwner } = require('./integrations/owner-notify');
+const { appendStaffingComplianceFooter, staffingSenderIdentity } = require('./integrations/staffing-compliance');
 const gmailMailboxObserver = require('./integrations/gmail-mailbox-observer');
 const { DELIVERY_CLASS, classifyDeliveryStatus } = require('./integrations/delivery-status');
 const { planMailboxEvents, commitObservation, ownReplyText } = require('./integrations/mailbox-observation-events');
+const { SEND_PHASE_MARKER, replyLaneObservation, replyLaneMayPlan, replyLaneSenderIds } = require('./integrations/reply-lane');
 const { inboxMayRoute, preferNextReply } = require('./integrations/reply-candidate-selection');
 const { stripQuotedReply } = require('./integrations/reply-reconciliation');
 const {
@@ -175,7 +198,7 @@ const {
   classifyOutboundTouch, observerFollowUpVerdict, DEFAULT_MAX_AGE_MINUTES: GMAIL_OBSERVER_FOLLOWUP_MAX_AGE_MINUTES,
 } = require('./integrations/gmail-followup-safety');
 const { observeStaffingConversationShadows, evaluateStaffingConversationShadow } = require('./integrations/staffing-agent-shadow');
-const { offerForLead, warmResponse } = require('./integrations/offer-config');
+const { offerForLead, warmResponse, bookingUrlForFamily } = require('./integrations/offer-config');
 const { ACTION: REPLY_RESPONSE_ACTION, decideReplyResponse, numericConfidence, POSITIVE_AUTOSEND_FLOOR,
   isStaffingReplyContext } = require('./integrations/reply-response-policy');
 const { classifyStaffingReply, unroutedReplyDecision, STAFFING_CLARIFICATION,
@@ -207,14 +230,33 @@ const { QUALIFY_ACTION: AGENT_V2_QUALIFY_ACTION, pendingDecisionActivity,
   pendingDecisionFor, pendingProofMatches,
   confirmedQualificationActivity } = require('./integrations/agent-v2-pending-decision');
 const { findLiveBooking } = require('./integrations/live-booking-gate');
+const { createMeetingTimes, calendarEventLister } = require('./integrations/meeting-times');
 // Historical demo pairs (the retired voice-receptionist demo) still keep a lead
 // out of ordinary cold follow-ups; nothing creates or delivers new ones.
 const { hasUndeliveredDemoPair } = require('./integrations/demo-intent-state');
 const { oldestDueFirst, followUpSuccessTarget } = require('./integrations/scheduler-fairness');
-const { isFollowUpDue, FOLLOW_UP_STEP_COUNT } = require('./integrations/sequence-timing');
+const { isFollowUpDue, FOLLOW_UP_STEP_COUNT, addVancouverDays, vancouverDayStart } = require('./integrations/sequence-timing');
+const { sendCalendarDay } = require('./integrations/send-calendar');
+const { BUSINESS_TIMEZONE } = require('./integrations/business-clock');
 const { unrecoveredTouchBlock } = require('./integrations/same-touch-recovery');
 const { planOooResume, buildOooResumeEvent, oooResumeCopy } = require('./integrations/ooo-pause');
 const { fairShareQueuedOrder } = require('./integrations/scheduled-slot-allocator');
+const {
+  franchiseDomainOfEmail, franchiseDomainSendsToday, createFranchiseDomainThrottle, interleaveFranchiseLeads,
+} = require('./integrations/staffing-franchise');
+// Campaign 3 / Campaign 4 (HOLD Company Test) daily split of ScaleLab's cap.
+const {
+  campaignSplitFromEnv, campaignSendsToday, planDailySplit, splitLogLine, createCampaignSplitThrottle,
+  interleaveCampaign4Leads, campaign4Email1Fraction,
+} = require('./integrations/campaign-4-share');
+const { isCampaign4Marked } = require('./integrations/staffing-campaign');
+// Insurance Campaign 1: its own share bucket (0 today), outside the Campaign 3 /
+// Campaign 4 split, and catch-all addresses last among its own queued leads.
+const { isInsuranceMarked, insuranceCatchAllsLast, insuranceC1Live } = require('./integrations/insurance-campaign');
+const {
+  INSURANCE_BUCKET, insuranceShareFromEnv, capForCampaignSplit, insuranceSendsToday, insuranceShareLogLine,
+  createInsuranceShareThrottle,
+} = require('./integrations/insurance-campaign-1-share');
 const {
   credentialsFor: gmailCredentialsFor, parseRegistry: parseGmailRegistry, withDefaultInboxes: withDefaultGmailInboxes,
 } = require('./integrations/gmail-inbox-registry');
@@ -233,11 +275,6 @@ const {
   canonicalCta,
   validateFinalEmail,
 } = require('./integrations/final-email');
-const { buildDentalPersonalization } = require('./integrations/dental-personalization');
-const { buildDentalSubject } = require('./integrations/dental-subject');
-const {
-  COLD_SUBJECTS, coldSubjectIndex, coldSubjectFor, buildDentalColdEmail,
-} = require('./integrations/dental-email');
 const {
   COLD_CALL_ACTIVITY_SHEET,
   COLD_CALL_ACTIVITY_HEADER,
@@ -250,16 +287,11 @@ const {
   existingLateReplyEventIds,
   processLateReply,
 } = require('./integrations/late-reply');
-const {
-  PROFILE_ID: ROOFING_SURVEY_PROFILE,
-  TEMPLATE_ID: ROOFING_SURVEY_TEMPLATE,
-  renderInitialEmail: renderRoofingSurveyInitial,
-  validateInitialEmail: validateRoofingSurveyInitial,
-  qualifyLead: qualifyRoofingLead,
-  classifyReply: classifyRoofingReply,
-  renderPositiveReply: renderRoofingSurveyReply,
-  renderQuestionDraft: renderRoofingQuestionDraft,
-} = require('./integrations/roofing-survey-profile');
+// Email templates of retired offers (lead-archive RETIRED_OFFERS). Their copy
+// was removed; a lead still carrying one of these ids can never be sent to, and
+// is excluded from cold follow-up selection.
+const RETIRED_EMAIL_TEMPLATE_IDS = new Set(['dental-guarantee-v1', 'roofing-survey-v1']);
+const RETIRED_ROOFING_TEMPLATE_ID = 'roofing-survey-v1';
 
 // ── CONFIG ────────────────────────────────────────────────────────────────────
 
@@ -272,7 +304,11 @@ const DRY_RUN          = process.env.DRY_RUN !== 'false';          // default TR
 // every email send. Distinct from DRY_RUN, which also
 // skips the writes. Used by the 30-minute cron for near-real-time detection.
 const CHECK_ONLY       = process.env.CHECK_ONLY === 'true';
+// Reply lane (integrations/reply-lane.js): a check-only pass started beside a
+// live send run. Incoming replies only, no mailbox cursor, no sends.
+const REPLY_LANE       = process.env.REPLY_LANE === 'true';
 const SCHEDULED_CLIENT_SCOPE = process.env.SCHEDULED_CLIENT_SCOPE === 'jole' ? 'jole' : '';
+const PLACEMENT_TEST_LABEL = String(process.env.PLACEMENT_TEST_LABEL || '').trim();
 // Terminal leads are checked only when the existing check-only scheduler
 // explicitly enables this flag for its once-daily window.
 const LATE_REPLY_CHECK = process.env.LATE_REPLY_CHECK === 'true';
@@ -317,9 +353,6 @@ const SIGNATURE_SITE    = process.env.SIGNATURE_SITE    || 'scalelabai.ca';
 const SIGNATURE_PHONE   = process.env.SIGNATURE_PHONE   || '604 836 9902';
 const EMAIL_SIGNATURE   = `— ${SIGNATURE_NAME}\n${SIGNATURE_COMPANY}\n${SIGNATURE_SITE}\n${SIGNATURE_PHONE}`;
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
-const ROOFING_SURVEY_REPLY_FLOW_ENABLED = process.env.ROOFING_SURVEY_REPLY_FLOW_ENABLED === 'true';
-const ROOFING_SURVEY_AUTO_REPLY_ENABLED = process.env.ROOFING_SURVEY_AUTO_REPLY_ENABLED === 'true';
-const ROOFING_SURVEY_URL = String(process.env.ROOFING_SURVEY_URL || '').trim();
 // Optional safety scope for controlled owned-address tests. When set, every
 // detection and send phase is restricted to this one durable lead ID. Normal
 // scheduled runs leave it unset and retain their existing behavior.
@@ -461,12 +494,13 @@ async function upsertColdCallLeadFromEvent(lead, stage, note, options = {}) {
     const parts = String(lead.contactName || '').trim().split(/\s+/).filter(Boolean);
     const promotedLead = {
       id: targetId, type: 'trade', first: parts[0] || '', last: parts.slice(1).join(' '),
-      brokerage: '', tradeType: lead.tradeType || 'Dental', company: lead.company || '',
+      brokerage: '', tradeType: lead.tradeType || '', company: lead.company || '',
       city: lead.city || '', cityTrade: lead.city || '', phone: '', email: lead.email || '',
       website: lead.website || '', stage: decision.targetStage, priority: decision.targetStage === 'hot' ? 'hot' : 'warm',
       followup: new Date().toISOString().split('T')[0], notes: note || '', created: new Date().toISOString(),
     };
     await appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: LEADS_SHEET,
+      atomicIdentity: scaleLabOwner(lead) && routingConfig()?.mode === 'apply',
       values: LEADS_COLUMNS.map(col => String(promotedLead[col] ?? '')) });
     return targetId;
   } catch (error) {
@@ -609,59 +643,10 @@ function senderForPersistedLead(lead) {
   return sender;
 }
 
-// ── FOLLOW-UP SEQUENCE (Phase 3) ──────────────────────────────────────────────
-// Index 0 = step-2 body, index 1 = step-3 body. Max 3 steps total. WHEN each
-// step is due lives only in integrations/sequence-timing.js; these entries
-// carry copy, never timing. Staffing renders its own locked copy instead.
-// Same invitation/sample-demo thread as step 1 (buildPitch) and the same
-// single-CTA-reply rule — no longer tier-branched, since the old busy/medium
-// split existed to continue the old "after-hours calls" angle that step 1 no
-// longer opens with.
-const FOLLOW_UP_SEQUENCE = [
-  {
-    body: (lead) => {
-      const link    = buildProposalLink(lead);
-      const name    = salutationName(lead);
-      const company = cleanCompanyName(lead.company) || 'your business';
-      const casl    = `---\n${MAILING_ADDRESS}\nYou're receiving this because your business is publicly listed. Reply "unsubscribe" and I'll remove you immediately.  ·  Ref: SL-${refCode(lead)}`;
-
-      return `Hi ${name},
-
-Just following up on the 24/7 answering and booking software demo I mentioned for ${company} — still happy to build it if you'd like to hear it.
-
-→ Here's a sample so you know what it sounds like: ${link}
-
-No pressure either way — just reply if you'd like yours.
-
-${EMAIL_SIGNATURE}
-
-${casl}`;
-    },
-  },
-  {
-    body: (lead) => {
-      const link    = buildProposalLink(lead);
-      const name    = salutationName(lead);
-      const company = cleanCompanyName(lead.company) || 'your business';
-      const casl    = `---\n${MAILING_ADDRESS}\nYou're receiving this because your business is publicly listed. Reply "unsubscribe" and I'll remove you immediately.  ·  Ref: SL-${refCode(lead)}`;
-
-      return `Hi ${name},
-
-Last note from me on this.
-
-If a free 24/7 answering and booking software demo for ${company} isn't useful right now, no worries — I'll leave it here. If it is, here's the sample again: ${link}
-
-Just reply and I'll build yours.
-
-${EMAIL_SIGNATURE}
-
-${casl}`;
-    },
-  },
-];
-if (FOLLOW_UP_SEQUENCE.length !== FOLLOW_UP_STEP_COUNT) {
-  throw new Error('FOLLOW_UP_SEQUENCE must have one body per follow-up step in integrations/sequence-timing.js');
-}
+// ── FOLLOW-UP COPY ────────────────────────────────────────────────────────────
+// Follow-ups render only staffing or managed-client copy (WHEN each step is due
+// lives in integrations/sequence-timing.js). The retired offers' follow-up copy
+// was removed; a lead without staffing or client copy is deferred, never sent.
 
 // ── EMAIL TEMPLATE ────────────────────────────────────────────────────────────
 
@@ -698,62 +683,6 @@ function cleanCompanyName(raw) {
     if (idx !== -1) cutAt = Math.min(cutAt, idx);
   }
   return raw.slice(0, cutAt).trim() || raw.trim();
-}
-
-// ── NICHE CONFIG ──────────────────────────────────────────────────────────────
-// Every niche-specific word choice in the Haiku opener prompt and the email
-// templates comes from here. Adding a third vertical is adding one entry to
-// this array — never edit generateOpener()/buildPitch()/the follow-up bodies
-// to special-case a new industry.
-//
-// `match` is tested against lead.tradeType (case-insensitive), entries checked
-// in order, first hit wins. The last entry (`match: null`) is the fallback for
-// any tradeType that matches nothing above it — keep it last.
-const NICHE_CONFIG = [
-  {
-    key: 'dental',
-    match: /dent(?:ist|al)/i,
-    label: 'dental practice',
-    labelPlural: 'dental practices',
-    person: 'patients',
-    booking: 'appointments',
-    place: 'practice',
-    openerFewShot: [
-      '• Dentist in Surrey → "Came across Fraser Family Dental while looking at dental practices in Surrey."',
-      '• Dental clinic, no city → "Noticed Bright Smile Dental while looking into local dental practices."',
-    ],
-  },
-  {
-    key: 'medspa',
-    match: /med.?spa|\bspa\b|skin.?care|laser.*hair|esthetic|dermat|wellness.?cent|massage|beauty.?salon|cosmetic/i,
-    label: 'med spa',
-    labelPlural: 'med spas',
-    person: 'clients',
-    booking: 'bookings',
-    place: 'clinic',
-    openerFewShot: [
-      '• Med spa in Vancouver → "Came across Glow Aesthetics while looking at med spas in Vancouver."',
-      '• Skin clinic, no city → "Noticed Bright Skin Studio while looking into local skin clinics."',
-    ],
-  },
-  {
-    key: 'default',
-    match: null,
-    label: 'business',
-    labelPlural: 'businesses',
-    person: 'customers',
-    booking: 'appointments',
-    place: 'business',
-    openerFewShot: [
-      '• HVAC company in Vancouver → "Came across Peak Climate HVAC while looking at HVAC contractors in Vancouver."',
-      '• Plumber in Calgary → "Saw Mountain Plumbing while browsing plumbers around Calgary."',
-    ],
-  },
-];
-
-function nicheFor(tradeType) {
-  const t = (tradeType || '').trim();
-  return NICHE_CONFIG.find(c => c.match && c.match.test(t)) || NICHE_CONFIG[NICHE_CONFIG.length - 1];
 }
 
 // ── RECIPIENT TYPE ────────────────────────────────────────────────────────────
@@ -845,66 +774,6 @@ function buildProposalLink(lead) {
   return `${PROPOSAL_BASE}/?${qs}`;
 }
 
-// Builds the step-1 subject + body — the invitation offer. Niche-aware via
-// NICHE_CONFIG; no longer tier-branched (the old "busy vs medium" pitch split
-// belonged to the old offer's after-hours-calls angle, which this replaces).
-// buildEmail() still computes/returns pitchTier separately for dry-run logging
-// — it no longer changes which copy goes out, so buildPitch doesn't need it.
-// Dental leads take the structured renderer in integrations/dental-email.js.
-// Other niches retain the established opener path below. Both paths insert the
-// guarantee verbatim from guarantee.js and pass through validateColdEmail().
-function buildPitch(lead, opener, link, structuredPersonalization = null) {
-  const type    = recipientType(lead);
-  const name    = salutationName(lead);
-  const company = cleanCompanyName(lead.company) || '';
-  const niche   = nicheFor(lead.tradeType);
-
-  if (structuredPersonalization) {
-    return buildDentalColdEmail({
-      lead, name, company, recipientType: type, link,
-      personalization: structuredPersonalization,
-      mailingAddress: MAILING_ADDRESS,
-      signature: EMAIL_SIGNATURE,
-      reference: `SL-${refCode(lead)}`,
-    });
-  }
-
-  const offer = guaranteeFor(company);
-  const productContext = `24/7 answering and booking software for dental practices that handles missed calls and helps turn them into booked patients. I configure it with ${company}'s actual ${niche.booking} and services, so when a ${niche.person.replace(/s$/, '')} calls it already sounds like it works there. It never touches your real phone line, so there's nothing to switch over to try it.`;
-  const casl = `---\n${MAILING_ADDRESS}\nYou're receiving this because your business is publicly listed. Reply with\n"unsubscribe" and I'll remove you immediately — no hard feelings.  ·  Ref: SL-${refCode(lead)}`;
-  const personalizationBlocks = dedupePersonalizationBlocks(
-    splitPersonalization(opener).map(text => ({ text, sourceField: 'siteContext' })),
-    { entityHint: company },
-  );
-  const demoIncluded = Boolean(link);
-  const cta = canonicalCta({ demoIncluded, recipientType: type });
-  const demoBlock = demoIncluded
-    ? `→ Here's one I already built, so you can hear it:\n${link}`
-    : '';
-  const bodyBlocks = [
-    `Hi ${name},`, offer, ...personalizationBlocks.map(block => block.text),
-    productContext, demoBlock, cta, EMAIL_SIGNATURE, casl,
-  ];
-
-  return {
-    subject: coldSubjectFor(lead, company),
-    body: assembleFinalEmail(bodyBlocks),
-    cta,
-    personalizationBlocks,
-    demoIncluded,
-    requiredBlocks: [offer, productContext, demoBlock, EMAIL_SIGNATURE, casl],
-    personalizationClaims: [],
-    verifiedFactIds: [],
-    demoCta: null,
-    approvedGuarantee: offer,
-    personalizationMetadata: null,
-  };
-}
-
-// Inbound late replies use strict append semantics: if the activity write
-// fails, the next daily pass must retry instead of silently losing the event.
-// Outbound activity remains best-effort so a logging failure cannot cause a
-// successfully sent email to be retried.
 async function recordColdCallActivityStrict(record) {
   await ensureColdCallActivitySheet();
   const complete = { eventId: crypto.randomUUID(), occurredAt: new Date().toISOString(), ...record };
@@ -1104,126 +973,6 @@ async function writeSiteContext(lead, text) {
     { row: rowNum, sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
 }
 
-// Phase 2: calls Haiku to generate one specific opening sentence.
-// Graceful: on any error returns null and the caller falls back to a generic line.
-async function generateOpener(lead, siteText) {
-  if (!ANTHROPIC_API_KEY) return null;
-  try {
-    const niche = nicheFor(lead.tradeType);
-    let prompt;
-    // scrapeSite already caps at 1500 chars. Bound again so a pasted or
-    // inherited siteContext cannot silently expand the opener prompt.
-    const boundedSite = String(siteText || '').slice(0, 1500);
-
-    if (boundedSite) {
-      // Tier-2: reference ONE concrete detail from the scraped page
-      const cleanCo = cleanCompanyName(lead.company);
-      const facts = [
-        cleanCo        && `company: "${cleanCo}"`,
-        lead.city      && `city: ${lead.city}`,
-        lead.tradeType && `trade: ${lead.tradeType}`,
-      ].filter(Boolean).join(' | ');
-
-      prompt = [
-        `Write ONE opening sentence for a cold email to the owner or manager of a ${niche.label}.`,
-        'You have scraped text from their website. Find EXACTLY ONE specific, concrete detail that literally appears in the text.',
-        '',
-        `Known facts: ${facts || '(none)'}`,
-        '',
-        'Website text (extracted from their homepage — use ONLY what is explicitly stated here):',
-        '---',
-        boundedSite,
-        '---',
-        '',
-        'Rules:',
-        '- Reference exactly ONE verifiable detail from the text: a specific service they list, an area they serve, a stated value like "family-owned", or years in business ONLY if explicitly stated.',
-        '- If you cannot find a clear, specific, verifiable detail, fall back to the Tier-1 style below instead — do NOT force a vague or invented detail.',
-        '- NEVER infer, assume, or embellish. If it is not literally in the text, do not say it.',
-        '- One sentence only, max 18 words, plain English, no em-dashes, no marketer voice.',
-        '',
-        'Tier-1 fallback (use when no clear site detail found):',
-        ...niche.openerFewShot,
-        '',
-        'Output only the sentence.',
-      ].join('\n');
-    } else {
-      // Tier-1: company + city + trade only
-      const cleanCo = cleanCompanyName(lead.company);
-      const details = [
-        cleanCo        && `company: "${cleanCo}"`,
-        lead.city      && `city: ${lead.city}`,
-        lead.tradeType && `trade: ${lead.tradeType}`,
-        lead.website   && `website: ${lead.website}`,
-      ].filter(Boolean).join(' | ');
-
-      prompt = [
-        `Write ONE opening sentence for a cold email to the owner or manager of a ${niche.label}.`,
-        'Use ONLY the facts listed below — never invent or assume anything about their operations, reviews, call volume, customers, or projects.',
-        details ? `Known facts: ${details}` : `Known facts: (none — use generic company reference only)`,
-        '',
-        'Rules:',
-        '- One sentence only, max 18 words, plain English, no em-dashes',
-        '- Sound like a real person who glanced at their public listing — casual and honest',
-        '- Reference city and trade if provided; if missing, just use the company name naturally',
-        '- No invented pain points, no "this is costing you", no assumptions about their business',
-        '',
-        'Examples of the correct style (do not copy — just match the tone):',
-        ...niche.openerFewShot,
-        '',
-        'Output only the sentence.',
-      ].join('\n');
-    }
-
-    const msg = await anthropicClient.messages.create({
-      model: 'claude-haiku-4-5',
-      max_tokens: 60,
-      messages: [{ role: 'user', content: prompt }],
-    }, {
-      feature: ANTHROPIC_FEATURES.cold_personalization,
-      operation: 'opener',
-      campaign: lead.campaign || lead.intendedCampaignVersion || '',
-      leadId: lead.id || '',
-    });
-    return msg.content[0]?.text?.trim() || null;
-  } catch (e) {
-    console.warn(`[Opener] API error for ${lead.email} — using fallback: ${e.message}`);
-    return null;
-  }
-}
-
-async function buildEmail(lead) {
-  // Resolve site context: cached value → skip scrape; empty + website → scrape once
-  let siteText = '';
-  if (lead.siteContext && lead.siteContext !== SCRAPE_SKIP) {
-    siteText = lead.siteContext;
-  } else if (!lead.siteContext && lead.website) {
-    console.log(`[Scrape] Fetching ${lead.website} for ${lead.email}...`);
-    siteText = await scrapeSite(lead.website);
-    if (!DRY_RUN) {
-      await withAuth(() => writeSiteContext(lead, siteText || SCRAPE_SKIP));
-    }
-    if (!siteText) console.log(`[Scrape] No usable text from ${lead.website} — using Tier-1`);
-  }
-
-  const openerTier = siteText ? 'SITE' : 'TIER-1';
-  const company    = cleanCompanyName(lead.company) || 'your business';
-  const isDental = nicheFor(lead.tradeType).key === 'dental';
-  const structuredPersonalization = isDental
-    ? buildDentalPersonalization({ ...lead, company }, { siteText })
-    : null;
-  const opener = structuredPersonalization
-    ? structuredPersonalization.personalizationBlocks.join('\n\n')
-    : await generateOpener(lead, siteText) || `I noticed ${company} and wanted to reach out.`;
-
-  const pitchTier = lead.tier === 'busy' ? 'busy' : 'medium';
-  const link      = buildProposalLink(lead);
-
-  const assembled = buildPitch(lead, opener, link, structuredPersonalization);
-  const { subject, body } = assembled;
-
-  return { ...assembled, subject, body, link, opener, openerTier, pitchTier };
-}
-
 // RFC 2047 encoded-word for a header value containing non-ASCII characters
 // (em dash, bullet, curly quotes, etc. from cleanCompanyName/company names).
 // Header field bodies are US-ASCII per RFC 5322 — raw UTF-8 bytes dropped
@@ -1270,18 +1019,30 @@ function clientDeliveryCopyProblem(lead, step, body, activities = []) {
 }
 
 // A managed client's send records the copy version it actually rendered (a
-// lead's sequence keeps the version of its first send), and for an
+// sent step keeps the version it recorded; an unsent one renders the current
+// version), and for an
 // evidence-aware version the personalization mode, role and site it used.
+// audit: the version the lead's thread began on and why this touch uses
+// copyVersion (clients/jole-copy.js resolveJoleCopyVersion), when known.
 // ScaleLab attribution is returned untouched.
-function withClientCopyVersion(attribution, copyVersion, personalization = null) {
+function withClientCopyVersion(attribution, copyVersion, personalization = null, audit = {}) {
   if (!copyVersion) return attribution;
+  const rollout = {
+    ...(audit?.threadCopyVersion ? { threadCopyVersion: audit.threadCopyVersion } : {}),
+    ...(audit?.copyVersionReason ? { copyVersionReason: audit.copyVersionReason } : {}),
+  };
   return personalization?.mode ? {
-    ...attribution, copyVersion, personalizationMode: personalization.mode,
+    ...attribution, copyVersion, ...rollout, personalizationMode: personalization.mode,
     personalizationRole: personalization.role || '', personalizationSite: personalization.location || '',
-  } : { ...attribution, copyVersion };
+  } : { ...attribution, copyVersion, ...rollout };
 }
 
 function fromNameForSender(sender) {
+  if (sender?.delegatedFromClientId && sender.fromName) return sender.fromName;
+  // A ScaleLab inbox may carry its own display name in the registry
+  // (e.g. the outreachplateau.co inboxes send as Deins Ulmanis).
+  const ownClient = String(sender?.clientId || '').trim();
+  if (sender?.fromName && (!ownClient || getManagedClient(ownClient).isDefault)) return sender.fromName;
   const clientId = String(sender?.clientId || '').trim();
   if (!clientId) return FROM_NAME;
   const client = getManagedClient(clientId);
@@ -1333,7 +1094,9 @@ async function sendEmail({ lead, to, subject, body, html, threadId, inReplyTo, r
           gate = await guardProviderSend(lead, {
             ...freshSendSafetyDeps(),
             classifyRecipient: email => recipientProviderClassifier.peek(email),
-          }, { purpose, senderInboxId: sender.id, coldSender: sender });
+          }, { purpose, senderInboxId: sender.id, coldSender: sender,
+            // The step lets the final gate apply the holiday Email 1 freeze (send-calendar.js).
+            ...(purpose === 'cold' ? { step: Number((/:step:(\d+)$/.exec(String(sendAction.actionId || '')) || [])[1]) || undefined } : {}) });
         } catch (error) {
           // This read is before the provider request; classify its failure as
           // definite pre-delivery for both the action and quota reservations.
@@ -1348,14 +1111,20 @@ async function sendEmail({ lead, to, subject, body, html, threadId, inReplyTo, r
           throw preDeliveryRefusal('sender_or_window_closed', finalWindow.reason || 'sender is no longer eligible');
         }
         await markProviderStart();
-        const provider = new GmailOutreachProvider({ send: message => runWithGmailFeature('send_provider', () => gmailForSender(sender, { feature: 'send_provider' }).users.messages.send({
-          userId: 'me',
-          requestBody: { raw: toRawMessage({ ...message, fromEmail: sender.email, fromName: fromNameForSender(sender), extraHeaders }), ...(message.threadId ? { threadId: message.threadId } : {}) },
-        })) });
-        return provider.sendEmail({ to, subject, body, html, threadId, inReplyTo, references, messageId });
+        return gmailProviderSend(sender, { to, subject, body, html, threadId, inReplyTo, references, messageId }, extraHeaders);
       },
     }),
   }));
+}
+
+// The one Gmail provider call. Both callers arrive here through the quota
+// coordinator and a durable reservation.
+function gmailProviderSend(sender, payload, extraHeaders = []) {
+  const provider = new GmailOutreachProvider({ send: message => runWithGmailFeature('send_provider', () => gmailForSender(sender, { feature: 'send_provider' }).users.messages.send({
+    userId: 'me',
+    requestBody: { raw: toRawMessage({ ...message, fromEmail: sender.email, fromName: fromNameForSender(sender), extraHeaders }), ...(message.threadId ? { threadId: message.threadId } : {}) },
+  })) });
+  return provider.sendEmail(payload);
 }
 
 async function loadOutreachProviderState(campaignRowsOverride = null, mappingRowsOverride = null) {
@@ -1416,7 +1185,7 @@ async function enqueueSmartleadLead(lead, mapping) {
   }
   const names = String(lead.contactName || '').trim().split(/\s+/);
   const gate = await guardProviderSend(lead, { ...freshSendSafetyDeps(),
-    classifyRecipient: email => recipientProviderClassifier.classify(email) }, { purpose: 'cold' });
+    classifyRecipient: email => recipientProviderClassifier.classify(email) }, { purpose: 'cold', email1: true });
   if (!gate.allowed) throw new Error(gate.reason || gate.code);
   const sendAction = {
     actionId: smartleadEnqueueActionId(lead.id, mapping.externalCampaignId),
@@ -2122,7 +1891,7 @@ async function recordSendActivity(lead, step, sendMeta, sentAt) {
 // log "Failed", which is false — the send succeeded.
 async function markSent(lead, step, sendMeta = null) {
   const now = sendMeta?.occurredAt || new Date().toISOString();
-  const isLastStep = step > FOLLOW_UP_SEQUENCE.length;
+  const isLastStep = step > FOLLOW_UP_STEP_COUNT;
   const status = isLastStep ? 'done' : 'emailed';
   const stageValue = isLastStep ? 'Done' : SENT_STAGE;
   const retryDelays = [5000, 15000, 40000];
@@ -2169,6 +1938,54 @@ async function markSent(lead, step, sendMeta = null) {
   }
 }
 
+// Franchise domain throttle (owner decision 2026-11-25; staffing-franchise.js).
+// A shared franchise domain (expresspros.com, ...) takes at most
+// FRANCHISE_DOMAIN_DAILY_CAP sends per Vancouver day across every inbox and
+// step. The run seeds the count from today's successful sends in the ledger;
+// each attempt then takes a slot synchronously, before any Gmail probe or
+// reservation, so parallel sender lanes cannot overshoot. An attempt that ends
+// without delivery keeps its slot for the rest of this run (conservative; the
+// next run re-counts from the ledger). With no throttle initialized a franchise
+// address is refused (fail closed). Every other address is unaffected.
+let activeFranchiseThrottle = null;
+function franchiseSendSlot(lead) {
+  if (!franchiseDomainOfEmail(lead?.email)) return { ok: true };
+  if (!activeFranchiseThrottle) return { ok: false, reason: 'franchise domain throttle unavailable' };
+  return activeFranchiseThrottle.reserve(lead.email);
+}
+
+// Campaign 3 / Campaign 4 daily split (campaign-4-share.js): every ScaleLab
+// follow-up due today goes before any new Email 1; what ScaleLab's daily
+// allocation (170) leaves is split between the campaigns' Email 1s, Campaign 4 =
+// CAMPAIGN_4_DAILY_SENDS (default 70) of the cap and Campaign 3 (every other
+// ScaleLab lead) = the rest, with unused Email 1 share rolling over. The
+// plan is made once per run from the ledger, after follow-ups and the queue are
+// known; each attempt takes a slot synchronously, before any Gmail probe or
+// reservation, like the franchise throttle above. With no plan a ScaleLab
+// attempt is refused (fail closed). Managed clients are outside the split.
+let activeCampaignSplit = null;
+// Insurance Campaign 1 has its own bucket and its own throttle
+// (insurance-campaign-1-share.js). It is never Campaign 3's "every other
+// ScaleLab lead", so it cannot change Campaign 3's or Campaign 4's demand,
+// allowance or rollover. Share 0 today: every insurance attempt is refused here.
+let activeInsuranceShare = null;
+function campaignSplitBucket(lead) {
+  const owner = resolveLeadClient(lead);
+  if (owner.ok && owner.clientId !== DEFAULT_CLIENT_ID) return null;
+  if (isInsuranceMarked(lead)) return INSURANCE_BUCKET;
+  return isCampaign4Marked(lead) ? 'c4' : 'c3';
+}
+function campaignSplitSlot(lead, step) {
+  const bucket = campaignSplitBucket(lead);
+  if (!bucket) return { ok: true };
+  if (bucket === INSURANCE_BUCKET) {
+    if (!activeInsuranceShare) return { ok: false, reason: 'Insurance Campaign 1 daily share unavailable' };
+    return activeInsuranceShare.reserve(lead, step);
+  }
+  if (!activeCampaignSplit) return { ok: false, reason: 'Campaign 3 / Campaign 4 daily split unavailable' };
+  return activeCampaignSplit.reserve(lead, step);
+}
+
 async function deliverOrdinaryColdStep({
   lead, step, sender, subject, body, attribution, activitiesForCycle,
   personalizationMetadata = null, thread = null, onProviderSuccess = null,
@@ -2182,6 +1999,10 @@ async function deliverOrdinaryColdStep({
   if (clientBlocked) return { delivered: false, reason: `client send authority: ${clientBlocked.reason}` };
   const window = clientSendWindowVerdict(tenantOf(lead), { scheduledClientScope: SCHEDULED_CLIENT_SCOPE });
   if (!window.allowed) return { delivered: false, reason: window.reason };
+  const franchiseSlot = franchiseSendSlot(lead);
+  if (!franchiseSlot.ok) return { delivered: false, reason: franchiseSlot.reason };
+  const splitSlot = campaignSplitSlot(lead, step);
+  if (!splitSlot.ok) return { delivered: false, reason: splitSlot.reason };
   // A proven, unrecovered delivery failure of an earlier touch blocks every
   // later one at send time too, not only in selection (same-touch-recovery.js).
   const failedTouch = unrecoveredTouchBlock(lead, activitiesForCycle || [], step);
@@ -2190,7 +2011,9 @@ async function deliverOrdinaryColdStep({
   // row's guess; its first touch may open with one line of context.
   const oooResume = Number(step) > 1 ? oooResumeCopy(lead, activitiesForCycle || [], { step: Number(step) }) : null;
   if (oooResume?.refusal) return { delivered: false, reason: oooResume.refusal };
-  const resumeContext = oooResume?.contextLine ? { oooResumeContext: true } : {};
+  // Render options. `activities` lets Campaign 3 pin its copy version from the
+  // ledger (staffing-v4-copy-version.js); other staffing copy ignores it.
+  const resumeContext = { ...(oooResume?.contextLine ? { oooResumeContext: true } : {}), activities: activitiesForCycle || [] };
   // Staffing Follow-up #2 landing link. Pure and pinned: re-derived here from
   // the same action id and earlier attempts the caller rendered from, so the
   // locked-copy comparison below also proves the URL is unchanged. Null for
@@ -2206,9 +2029,15 @@ async function deliverOrdinaryColdStep({
   }) : null;
   // Preview HTML previously disappeared before Gmail's plain-text-only MIME
   // assembly. Preserve the approved bold phrase without changing the text.
+  // Campaign 3 pins its copy version from the ledger (staffing-v4-copy-version.js).
   const staffingEmail = isStaffingTemplateId(lead.emailTemplateId)
     ? renderStaffingEmail(lead, step, landingPlan?.tracked ? { landingPageUrl: landingPlan.url, ...resumeContext } : resumeContext) : null;
   if (staffingEmail && staffingEmail.body !== body) return { delivered: false, reason: 'staffing delivery body differs from locked copy' };
+  // Campaign 3: the attribution (recorded on the reservation and the send, and
+  // read back to pin the thread) names the copy version this render used.
+  if (staffingEmail?.copyVersion && attribution?.staffingCopyVersion !== staffingEmail.copyVersion) {
+    attribution = { ...attribution, ...coldSendAttribution(lead, step, { staffingCopyVersion: staffingEmail.copyVersion }) };
+  }
   const clientCopyProblem = clientDeliveryCopyProblem(lead, step, body, activitiesForCycle || []);
   if (clientCopyProblem) return { delivered: false, reason: clientCopyProblem };
   const mailbox = gmailForSender(sender);
@@ -2303,6 +2132,10 @@ async function deliverOrdinaryColdStep({
       // A managed client's copy version, so even an unconfirmed attempt pins
       // the lead's sequence (clients/jole-copy.js resolveJoleCopyVersion).
       ...(isClientTemplateId(lead.emailTemplateId) && attribution?.copyVersion ? { copyVersion: attribution.copyVersion } : {}),
+      // Campaign 3's copy version, so even an unconfirmed attempt pins the
+      // lead's sequence (staffing-v4-copy-version.js resolveV4CopyVersion).
+      ...(attribution?.staffingCopyVersion ? { staffingCopyVersion: attribution.staffingCopyVersion } : {}),
+      ...(isClientTemplateId(lead.emailTemplateId) && attribution?.threadCopyVersion ? { threadCopyVersion: attribution.threadCopyVersion } : {}),
       ...(isClientTemplateId(lead.emailTemplateId) && attribution?.personalizationMode ? {
         personalizationMode: attribution.personalizationMode, personalizationRole: attribution.personalizationRole,
         personalizationSite: attribution.personalizationSite,
@@ -2996,118 +2829,24 @@ async function handleNeedsHuman(lead, fromAddr) {
   console.log(`  ⚑ ${lead.company} — needs human review${differs ? ` (replied from ${from})` : ''}`);
 }
 
-const ROOFING_LINK_SENT_TAG = '[ROOFING_SURVEY_LINK_SENT]';
-const ROOFING_DRAFTED_TAG = '[ROOFING_SURVEY_DRAFTED]';
-
-async function markRoofingReplyState(lead, stage, status, tag) {
-  const rowNum = await resolveRow(lead.id);
-  if (!rowNum) return;
-  const notes = prependNote(lead.notes, tag);
-  await applyLeadChange(lead.id, { stage, emailStatus: status, notes }, { row: rowNum, sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
-  lead.notes = notes;
-}
-
-async function handleRoofingSurveyReply(lead, message, replyText, todaySent, activities = [], outboundObservationOk = true) {
-  const sender = GMAIL_SENDERS.find(item => item.id === String(message.senderInboxId || lead.senderInboxId || 'primary')) || PRIMARY_GMAIL_SENDER;
-  if (!ROOFING_SURVEY_REPLY_FLOW_ENABLED) {
-    await handleNeedsHuman(lead, message.fromAddr);
-    return 'flow_disabled';
-  }
-  const classification = await classifyRoofingReply({
-    replyText,
-    createMessage: anthropicClient
-      ? wrapCreateMessage(anthropicClient.messages.create, {
-          feature: ANTHROPIC_FEATURES.roofing_reply_classification,
-          operation: 'classify',
-          campaign: lead.campaign || lead.intendedCampaignVersion || '',
-          leadId: lead.id || '',
-          messageId: message.messageId || '',
-          threadId: message.threadId || '',
-        })
-      : null,
-  });
-  console.log(`  [roofing-reply] profile=${ROOFING_SURVEY_PROFILE} classification=${classification.category} reason=${classification.reason_code}`);
-  const roofingEventType = classification.category === 'positive' ? 'positive_reply'
-    : classification.category === 'negative' ? 'negative_reply'
-      : classification.category === 'unsubscribe' ? 'unsubscribe_reply'
-        : classification.category === 'wrong_person' ? 'wrong_person_reply'
-          : ['out_of_office', 'automated'].includes(classification.category) ? 'out_of_office_reply'
-            : 'needs_human_reply';
-  await recordColdCallActivityStrict({
-    eventId: message.messageId ? `gmail-reply:${message.messageId}` : `${lead.id}:reply:${message.occurredAt || Date.now()}`,
-    leadId: `CE-${lead.id}`, sourceLeadId: lead.id, email: lead.email,
-    company: cleanCompanyName(lead.company) || lead.company || '', eventType: roofingEventType,
-    occurredAt: message.occurredAt || new Date().toISOString(), subject: message.subject || '',
-    content: String(replyText || message.snippet || '').slice(0, 1500),
-    metadata: JSON.stringify({
-      classification: classification.category, reasonCode: classification.reason_code,
-      campaignProfile: ROOFING_SURVEY_PROFILE, gmailMessageId: message.messageId || '',
-      gmailThreadId: message.threadId || '', rfcMessageId: message.rfcMessageId || '', detectedAfterSequence: false,
-      provider: 'gmail', senderInboxId: sender.id,
-      requiresHumanAttention: classification.requires_human_review === true,
-    }),
-  });
-  if (classification.category === 'unsubscribe') { await handleUnsubscribe(lead); return classification.category; }
-  if (classification.category === 'negative') { await handleNotInterested(lead); return classification.category; }
-  if (classification.category === 'wrong_person') { await handleWrongPerson(lead); return classification.category; }
-  if (['out_of_office','automated'].includes(classification.category)) { await markRoofingReplyState(lead, 'Done', 'done', `[ROOFING_SURVEY: ${classification.category}]`); return classification.category; }
-  if (classification.category === 'already_completed') { await markRoofingReplyState(lead, 'Done', 'done', '[ROOFING_SURVEY: already completed]'); return classification.category; }
-
-  if (classification.category === 'positive' && classification.should_send_survey && !classification.requires_human_review && classification.confidence >= ANSWER_CONFIDENCE_FLOOR / 100) {
-    if ((lead.notes || '').includes(ROOFING_LINK_SENT_TAG) || (lead.notes || '').includes(ROOFING_DRAFTED_TAG)) return 'duplicate_blocked';
-    let body = '';
-    try { body = renderRoofingSurveyReply(lead, ROOFING_SURVEY_URL, { mailingAddress: MAILING_ADDRESS, reference: `SL-${refCode(lead)}` }); }
-    catch (_) {
-      await queueDraft(lead, { body: '', confidence: classification.confidence, reason: 'roofing survey URL is missing or invalid', campaignProfile: ROOFING_SURVEY_PROFILE, classification: classification.category, reasonCode: 'missing_survey_url' });
-      await markRoofingReplyState(lead, 'Review', 'replied', ROOFING_DRAFTED_TAG);
-      return 'missing_url';
-    }
-    if (!ROOFING_SURVEY_AUTO_REPLY_ENABLED) {
-      await queueDraft(lead, { body, confidence: classification.confidence, reason: 'roofing survey response requires approval', campaignProfile: ROOFING_SURVEY_PROFILE, classification: classification.category, reasonCode: classification.reason_code });
-      await markRoofingReplyState(lead, 'Review', 'replied', ROOFING_DRAFTED_TAG);
-      return 'drafted';
-    }
-    const humanTouchAt = latestHumanOutboundAt(activities);
-    const blocked = (CHECK_ONLY && 'CHECK_ONLY is observation-only and cannot send')
-      || (!outboundObservationOk && 'manual outbound observation failed, so mailbox state may be stale')
-      || (humanTouchAt && `a human response was already observed at ${humanTouchAt}`)
-      || suppressionReason(lead) || (!SENDING_ENABLED && 'sending disabled') || (todaySent >= DAILY_SEND_LIMIT && 'daily limit reached');
-    if (blocked) {
-      await queueDraft(lead, { body, confidence: classification.confidence, reason: `roofing survey auto-reply blocked: ${blocked}`, campaignProfile: ROOFING_SURVEY_PROFILE, classification: classification.category, reasonCode: 'send_gate_blocked' });
-      await markRoofingReplyState(lead, 'Review', 'replied', ROOFING_DRAFTED_TAG);
-      return 'blocked';
-    }
-    const delivered = await deliverHardenedWarmReply({ lead, message,
-      action: REPLY_RESPONSE_ACTION.AUTO_QUESTION_RESPONSE, body,
-      subject: 'Re: quick roofing question', activities, classification: 'ROOFING_POSITIVE' });
-    if (!delivered.delivered) {
-      await queueDraft(lead, { body, confidence: classification.confidence,
-        reason: `roofing survey hardened delivery blocked: ${delivered.code}`,
-        campaignProfile: ROOFING_SURVEY_PROFILE, classification: classification.category,
-        reasonCode: 'hardened_delivery_blocked' });
-      await markRoofingReplyState(lead, 'Review', 'replied', ROOFING_DRAFTED_TAG);
-      return 'blocked';
-    }
-    await markRoofingReplyState(lead, 'Replied', 'replied', ROOFING_LINK_SENT_TAG);
-    return 'sent';
-  }
-
-  const body = classification.category === 'question' ? renderRoofingQuestionDraft(lead) : '';
-  await queueDraft(lead, { body, confidence: classification.confidence, reason: 'roofing survey reply requires human review', campaignProfile: ROOFING_SURVEY_PROFILE, classification: classification.category, reasonCode: classification.reason_code });
-  await markRoofingReplyState(lead, 'Review', 'replied', ROOFING_DRAFTED_TAG);
-  return 'review';
-}
-
 // ── REPLY-CHECK PASS ─────────────────────────────────────────────────────────
 // Runs unconditionally on every agent invocation — independent of whether there
 // are queued sends or follow-ups due. Fetches each emailed lead's reply body,
 // classifies it with Haiku, and routes to the appropriate handler. Mutates
 // lead.emailStatus in-place so selectFollowUps() excludes replied leads.
 async function runReplyCheckPass(leads, todaySentOverride = null, outboundObservationOk = true,
-  activitiesForCycle = null, senderIds = null, { advanceCheckpoint = true } = {}) {
+  activitiesForCycle = null, senderIds = null, { advanceCheckpoint = true, inboundOnly = false } = {}) {
   const candidates = leads.filter(l => isValidEmail(l.email) && (l.lastEmailedAt || Number(l.emailStep) > 0));
   const candidatesById = new Map(candidates.map(item => [item.id, item]));
   activitiesForCycle = activitiesForCycle || await withAuth(() => readColdCallActivities());
+  // inboundOnly is the reply lane (integrations/reply-lane.js): it routes
+  // ScaleLab replies like a regular pass but never moves the cursor.
+  const scaleLab = !DRY_RUN && (advanceCheckpoint || inboundOnly) ? routingConfig() : null;
+  const ownsScaleLab = (lead, senderInboxId, activities = activitiesForCycle) => {
+    if (!scaleLabOwner(lead)) return false;
+    const owner = resolveReplyClientContext({ senderInboxId, lead, senders: GMAIL_SENDERS, activities });
+    return owner.ok && owner.clientId === 'scalelab';
+  };
   console.log(`[ReplyCheck] Checking ${candidates.length} emailed lead${candidates.length === 1 ? '' : 's'} for replies...`);
 
   let found = 0;
@@ -3122,6 +2861,7 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
   // Genuine-human staffing replies decided in THIS pass, for the Agent v2
   // shadow. Collected only after the authoritative decision is persisted.
   const agentV2ShadowCandidates = [];
+  const scaleLabDrafts = [];
   const bouncesByLead = new Map();
   const pendingHistory = new Map();
   const observedStateBySender = new Map();
@@ -3132,11 +2872,9 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
     !senderIds || senderIds.has(item.id))) {
     // Include every CRM identity: an already-replied lead can write again, and
     // an unknown legacy sender is evidence to observe, never a default inbox.
-    // Client isolation: an inbox never matches a lead that definitively belongs
-    // to another client. A lead whose own fields conflict stays visible to
-    // every inbox, so an opt-out or bounce from it is still applied.
-    const senderClient = resolveSenderClient(sender);
-    const senderLeads = senderClient.ok ? leadsInEmailScope(candidates, senderClient.clientId) : candidates;
+    // A transferred mailbox observes only conversations with confirmed physical
+    // mailbox history. Each conversation keeps its original client ownership.
+    const senderLeads = mailboxLeadScope(candidates, sender, activitiesForCycle || []);
     const log = (state, details) => console.log(`[GmailObserver:${sender.id}] ${state} ${JSON.stringify(details)}`);
     const backoff = getMailboxBackoff(sender.id);
     if (backoff) {
@@ -3149,6 +2887,13 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
       });
       continue;
     }
+    // The lane reads only from a settled cursor. A mailbox with no cursor yet
+    // or a recovery in flight is left to the regular check.
+    if (inboundOnly && (!gmailObservationHistoryBySender.get(sender.id)
+      || (gmailObservationDetailsBySender.get(sender.id) || {}).recovery)) {
+      log('reply_lane_skip', { reason: 'cursor_not_settled' });
+      continue;
+    }
     try {
       const observed = await withAuth(() => runWithGmailFeature('gmail_history_observer', () => gmailMailboxObserver.observeMailbox({
         gmail: gmailForSender(sender, { instrument: false }), leads: senderLeads,
@@ -3158,8 +2903,17 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
         recovery: (gmailObservationDetailsBySender.get(sender.id) || {}).recovery || null,
         knownMessageIds: persistedGmailMessageIds(activitiesForCycle || []),
       })));
-      const plan = await planMailboxEvents({ observation: observed, gmail: gmailForSender(sender, { instrument: false }),
-        leads: senderLeads, activities: activitiesForCycle, senderInboxId: sender.id, senderEmail: sender.email });
+      if (inboundOnly && !replyLaneMayPlan(observed)) {
+        log('reply_lane_skip', { reason: 'observation_not_incremental', mode: observed.mode || null,
+          trustworthy: observed.trustworthy !== false });
+        continue;
+      }
+      // The lane plans from incoming mail only: sent mail and delivery notices
+      // wait for the regular check, after the send run has recorded its sends.
+      const plan = await planMailboxEvents({ observation: inboundOnly ? replyLaneObservation(observed) : observed,
+        gmail: gmailForSender(sender, { instrument: false }),
+        leads: senderLeads, activities: activitiesForCycle, senderInboxId: sender.id, senderEmail: sender.email,
+        scaleLab: scaleLab ? { ...scaleLab, owns: lead => ownsScaleLab(lead, sender.id) } : null });
       if (!DRY_RUN) {
         await commitObservation({ observation: observed, plan, activities: activitiesForCycle,
           appendEvents: events => withAuth(() => recordMailboxActivities(events)),
@@ -3249,12 +3003,18 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
     } catch (error) {
       failedSenderIds.add(sender.id);
       observerAutomationReadyBySender.set(sender.id, false);
-      try { await withAuth(() => persistGmailObservationState(sender.id,
+      // The lane never writes observer state; the regular check records health.
+      if (advanceCheckpoint) try { await withAuth(() => persistGmailObservationState(sender.id,
         gmailObservationHistoryBySender.get(sender.id) || '',
         { error: JSON.stringify({ message: error.message, ...error.observerDetails }),
           backoffUntil: getMailboxBackoff(sender.id)?.until || '' })); } catch (_) { /* already unavailable */ }
       log('observer_unhealthy', { message: error.message, ...error.observerDetails });
     }
+  }
+
+  // The lane routes only conversations in mailboxes it has just read.
+  if (inboundOnly) {
+    for (const sender of GMAIL_SENDERS) if (!observedStateBySender.has(sender.id)) failedSenderIds.add(sender.id);
   }
 
   // Fresh pending replies still retry send-capable handlers. Terminal
@@ -3293,7 +3053,7 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
       // must replay here — including CHECK_ONLY and after a long outage.
       const inboundId = metadata.gmailMessageId || inboundMessageIdOf(row);
       const managedContext = resolveReplyClientContext({
-        senderInboxId: metadata.senderInboxId || lead.senderInboxId, lead, senders: GMAIL_SENDERS,
+        senderInboxId: metadata.senderInboxId || lead.senderInboxId, lead, senders: GMAIL_SENDERS, activities: activitiesForCycle,
       });
       if (!(managedContext.ok && managedContext.policyMode === 'managed'
         && managedReplyNeedsHandler(activitiesForCycle, inboundId, managedContext.clientId))) continue;
@@ -3342,10 +3102,9 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
     const replyText      = stripQuotedReply(message.body || message.snippet || '');
     const historical     = Boolean(rawMessage.historical || rawMessage.terminalReplay);
     const maySend        = !CHECK_ONLY && !historical;
-    // Client isolation: the receiving inbox, the lead and its campaign must
-    // belong to one client, or this reply is not applied to this lead. An
+    // Resolve the original conversation owner before applying a reply. An
     // explicit opt-out is still honoured — refusing to protect is never safe.
-    const replyContext = resolveReplyClientContext({ senderInboxId: sender.id, lead, senders: GMAIL_SENDERS });
+    const replyContext = resolveReplyClientContext({ senderInboxId: sender.id, lead, senders: GMAIL_SENDERS, activities: activitiesForCycle });
     if (!replyContext.ok) {
       console.error(JSON.stringify({
         event: 'client_reply_isolation_blocked', lead_id: lead.id, sender_inbox_id: sender.id,
@@ -3397,13 +3156,12 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
       }
       continue;
     }
-    if (lead.emailTemplateId === ROOFING_SURVEY_TEMPLATE) {
+    // A lead on the retired roofing survey that is somehow not archived goes to
+    // a person, exactly as it did while the roofing reply flow was switched off.
+    if (lead.emailTemplateId === RETIRED_ROOFING_TEMPLATE_ID) {
       lead.emailStatus = 'replied';
-      if (!DRY_RUN) {
-        if (!attributionActivities) attributionActivities = activitiesForCycle || await withAuth(() => readColdCallActivities());
-        await withAuth(() => handleRoofingSurveyReply(lead, message, replyText, replyPassTodaySent, attributionActivities, outboundObservationOk));
-      }
-      else console.log(`  ↩ Roofing survey reply from ${lead.email} (${company}) — no writes in dry run`);
+      if (!DRY_RUN) await withAuth(() => handleNeedsHuman(lead, message.fromAddr));
+      else console.log(`  ↩ retired-offer reply from ${lead.email} (${company}) — no writes in dry run`);
       continue;
     }
     const alreadyEvaluated = inboundAlreadyEvaluated(activitiesForCycle, message.messageId);
@@ -3411,6 +3169,21 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
     const canonicalReply = classifyReplyText(replyText, {
       subject: message.subject || '', currentEmail: lead.email, now: message.occurredAt || null,
     });
+    const scaleLabAction = ownsActionMessage(activitiesForCycle, lead, message.messageId, scaleLab);
+    const terminalScaleLab = scaleLabAction && !scaleLabAction.verdict.requiresModel
+      && ['opt_out', 'explicit_rejection'].includes(scaleLabAction.verdict.intent);
+    // Apply-mode evidence belongs to the new route. It must not also promote
+    // to legacy Hot or enter an automated response handler.
+    if (scaleLabAction && !terminalScaleLab && scaleLabAction.verdict.intent !== 'out_of_office') {
+      if (scaleLab.draftsEnabled && !scaleLabAction.historical
+          && ['interest', 'information_request', 'pricing_request', 'meeting_request'].includes(scaleLabAction.verdict.intent)) {
+        const draft = shadowCandidate({ lead, message, decision: { route: 'scalelab_human_review' },
+          internalDomains: GMAIL_SENDERS.map(item => String(item.email || '').split('@')[1]).filter(Boolean) });
+        if (draft.eligible) scaleLabDrafts.push({ id: scaleLabAction.id, item: draft.item });
+      }
+      continue;
+    }
+    if (scaleLabAction) Object.assign(canonicalReply, observationForIntent(scaleLabAction.verdict, canonicalReply));
     if (alreadyEvaluated && skipHandlerForEvaluatedMessage({
       alreadyEvaluated, classification: priorClassification, lead, suppressedEmails: SUPPRESSED_EMAILS,
     }) && canonicalReply.reason !== 'unsubscribe_request' && canonicalReply.reason !== 'explicit_rejection') {
@@ -3435,7 +3208,9 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
       lead, message, replyText, ruleCanonical: canonicalReply, maySend,
       reviewIfNoSend: CHECK_ONLY && !historical,
       ruleCategory: deterministicReplyCategory,
-      classify: () => classifyReplyWithProvenance(lead.company, replyText, {
+      classify: () => scaleLabAction?.verdict.intent === 'out_of_office'
+        ? Promise.resolve({ classification: 'OUT_OF_OFFICE', source: 'rule', ruleClassification: 'OUT_OF_OFFICE' })
+        : classifyReplyWithProvenance(lead.company, replyText, {
         subject: message.subject, email: lead.email, leadId: lead.id,
         campaign: { id: lead.campaign || lead.intendedCampaignVersion || '', name: lead.campaign || '' },
         messageId: message.messageId, threadId: message.threadId,
@@ -3573,6 +3348,36 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
     }
   }
 
+  if (scaleLab) {
+    try {
+      const records = await withAuth(() => runScaleLabReplyCycle({ config: scaleLab, activities: activitiesForCycle,
+        leads, owns: ownsScaleLab, failedSenderIds }));
+      for (const draft of scaleLabDrafts) {
+        if (records.get(draft.id)?.step === 'complete') agentV2ShadowCandidates.push(draft.item);
+      }
+      // Fast reply mode: queue the routed reply for the reply screen, attach a
+      // draft, alert the owner. Never sends email; off unless enabled.
+      if (scaleLab.mode === 'apply' && fastReplyConfig().enabled) {
+        try {
+          await withAuth(() => runFastReplyPass({ records, activities: activitiesForCycle, leads }));
+        } catch (error) {
+          console.warn('[fast-reply] pass failed closed:', error.message);
+        }
+      }
+      // Sample employer list: a Gmail DRAFT for the owner after the routing
+      // step committed the hold and the human task. Off unless enabled.
+      if (scaleLab.mode === 'apply' && sampleListConfig().enabled) {
+        try {
+          await withAuth(() => runSampleListPass({ records, activities: activitiesForCycle, leads }));
+        } catch (error) {
+          console.warn('[sample-list] pass failed closed:', error.message);
+        }
+      }
+    } catch (error) {
+      console.warn('[scalelab-reply] routing ledger unavailable', error.message);
+    }
+  }
+
   const LABELS = {
     INTERESTED:     'Interested (auto-promoted)',
     NOT_INTERESTED: 'Not Interested',
@@ -3615,6 +3420,184 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
   // a crash between reply and bounce processing replayable and idempotent.
   return { ok: failedSenderIds.size === 0, failedSenderIds, bouncesByLead,
     pendingHistory, observedStateBySender };
+}
+
+async function runScaleLabReplyCycle({ config, activities, leads, owns, failedSenderIds }) {
+  if (config.mode === 'apply' && (outreachWriteAuthority() !== 'supabase' || outreachStateMode() !== 'primary')) {
+    throw new Error('ScaleLab apply requires canonical compare-and-set outreach writes');
+  }
+  const store = createScaleLabReplyActionStore();
+  const readSheets = async () => {
+    const response = await sheets().spreadsheets.values.batchGet({ spreadsheetId: SPREADSHEET_ID,
+      ranges: [LEADS_RANGE, `${COLD_CALL_ACTIVITY_SHEET}!A:J`, `${SUPPRESSION_SHEET}!A:A`] });
+    const [board, activityRows, suppression] = (response.data.valueRanges || []).map(range => range.values || []);
+    if (!board?.length || !activityRows?.length || !suppression?.length) throw new Error('ScaleLab routing snapshot incomplete');
+    return { board, activityRows, suppression };
+  };
+  let shadowSnapshot;
+  const readState = async candidate => {
+    const observedLead = leads.find(item => item.id === candidate.leadId);
+    const canonical = config.mode === 'apply' ? await readCanonicalOutreachRecipient(observedLead?.email) : null;
+    const lead = canonical ? canonical.lead : observedLead;
+    const snapshot = config.mode === 'apply' ? await readSheets() : (shadowSnapshot ||= await readSheets());
+    const boards = await readBoardLeads(snapshot.board);
+    const freshEvents = await readColdCallActivities(snapshot.activityRows);
+    const board = boards?.find(item => item.id === 'CE-' + candidate.leadId
+      || (lead?.email && normEmail(item.email) === normEmail(lead.email)));
+    const suppressed = new Set(snapshot.suppression.slice(1).map(row => normEmail(row[0])));
+    const same = freshEvents.find(row => row.eventId === candidate.eventId && row.sourceLeadId === candidate.leadId);
+    const metadata = activityMetadata(same);
+    const identified = lead?.id === candidate.leadId && same && normEmail(same.email) === normEmail(lead.email)
+      && metadata.senderInboxId === candidate.senderInboxId && metadata.gmailThreadId === candidate.threadId
+      && metadata.clientId === 'scalelab' && metadata.scalelabMode === config.mode
+      && Boolean(metadata.scalelabReply);
+    const lostCard = !board && freshEvents.some(row => row.sourceLeadId === candidate.leadId && row.eventType === 'pipeline_promoted');
+    const unsafe = (canonical && !canonical.ok) || !identified
+      || !owns(lead, candidate.senderInboxId, freshEvents) ? 'fresh_identity_unproven'
+        : lostCard ? 'previously_promoted_card_missing' : null;
+    return { lead, boards, suppressed, unsafe, newer: laterEvidence(freshEvents, candidate, board),
+      twins: canonical ? (canonical.ambiguous ? 2 : 1) : coldEmailTwinCount(leads, lead?.email),
+      current: identified ? same.content : '', subject: identified ? same.subject : '',
+      context: identified ? verifiedContext(freshEvents, { ...candidate, occurredAt: candidate.at }) : [] };
+  };
+  const hold = async lead => {
+    const row = await resolveRow(lead.id);
+    if (!row) throw new Error('ScaleLab lead row missing');
+    await applyLeadChange(lead.id, { notes: applyHoldToNotes(lead.notes), emailStatus: 'replied' }, {
+      row, sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID,
+      expectedState: { email: lead.email, clientId: lead.clientId, stage: lead.stage, notes: lead.notes, emailStatus: lead.emailStatus },
+    });
+  };
+  const appendCard = async (lead, boardId) => {
+    const [first = '', ...rest] = String(lead.contactName || '').trim().split(/\s+/);
+    const card = { id: boardId, type: 'trade', first, last: rest.join(' '), tradeType: lead.tradeType,
+      company: lead.company, city: lead.city, cityTrade: lead.city, email: lead.email,
+      website: lead.website, stage: 'follow_up', priority: 'warm', created: new Date().toISOString() };
+    await appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: LEADS_SHEET,
+      atomicIdentity: true, values: LEADS_COLUMNS.map(field => String(card[field] || '')) });
+  };
+  const publishTask = async event => {
+    await appendLeadsRow({ sheets: sheets(), spreadsheetId: SPREADSHEET_ID, sheetName: COLD_CALL_ACTIVITY_SHEET,
+      atomicIdentity: true, values: COLD_CALL_ACTIVITY_HEADER.map(key => String(event[key] ?? '')) });
+    const rows = (await readColdCallActivities()).filter(row => row.eventId === event.eventId);
+    if (rows.length !== 1 || rows[0].eventType !== event.eventType || rows[0].sourceLeadId !== event.sourceLeadId
+        || rows[0].metadata !== event.metadata) throw new Error('ScaleLab human task commitment not verified');
+    if (!activities.some(row => row.eventId === event.eventId)) activities.push(event);
+    mirrorEventsInBackground([event]);
+  };
+  return runScaleLabReplyRouting({ config, activities: [...activities], leads, store, readState,
+    owns: (lead, senderInboxId) => !failedSenderIds.has(senderInboxId) && owns(lead, senderInboxId),
+    hold, appendCard, publishTask, onError: (id, error) =>
+      console.warn('[scalelab-reply] action pending', id, error.message) });
+}
+
+// Two specific meeting times for reply drafts: the booking calendar, read-only,
+// through the warm-reply booking gate's client. The link alone when unavailable.
+function replyMeetingTimes() {
+  return createMeetingTimes({ calendarId: BOOKING_CALENDAR_ID, link: bookingUrlForFamily(CAMPAIGN_FAMILY.STAFFING),
+    // Lazy: building the client inside the call keeps any credential error in
+    // the meeting-times fallback (booking link only) instead of failing the pass.
+    listEvents: BOOKING_CALENDAR_ID ? args => calendarEventLister(calendarForBookingGate())(args) : null,
+    log: line => console.warn('[meeting-times]', line) });
+}
+
+// Fast reply pass: reply queue rows, a v0 draft, and the owner alert (SMS +
+// push). Nothing here sends email; the owner sends from the reply screen.
+async function runFastReplyPass({ records, activities, leads, now = new Date() }) {
+  const store = createReplyQueueStore();
+  const threads = new Map();
+  for (const record of records.values()) {
+    const inbound = activities.find(row => row.eventId === record.source_event_id && row.sourceLeadId === record.lead_id);
+    const meta = activityMetadata(inbound);
+    const receivedAt = Date.parse(record.received_at || inbound?.occurredAt || '') || 0;
+    // A reply already sent to this lead after the inbound (by the owner in Gmail or any reply path) means it is handled.
+    const answered = activities.some(row => row.sourceLeadId === record.lead_id
+      && ['human_response_sent', 'booking_link_sent'].includes(row.eventType)
+      && (Date.parse(row.occurredAt || '') || 0) > receivedAt);
+    if (meta.gmailThreadId) threads.set(record.action_id, { threadId: meta.gmailThreadId, text: inbound.content || '', answered });
+  }
+  const apiKey = process.env.ANTHROPIC_API_KEY;
+  // Existing Claude setup and budgets: the tracked client, feature reply_question_answer.
+  const engine = apiKey ? claudeEngine({ createMessage: createTrackedAnthropic({ apiKey, timeout: 20000,
+    defaultContext: { feature: ANTHROPIC_FEATURES.reply_question_answer, operation: 'scalelab_reply_draft', maxAttempts: 1 } }).messages.create })
+    : undefined;
+  const drafter = createReplyDrafter({ ...(engine ? { engine } : {}), log: line => console.warn('[fast-reply]', line) });
+  await queueRoutedReplies({ records: [...records.values()], leads, threads, store, drafter, meetingTimes: replyMeetingTimes(), now,
+    log: line => console.warn('[fast-reply]', line) });
+  await dispatchDueAlerts({ store, sendSms: text => sendOwnerSms(text), notify: message => notifyOwner(message), now,
+    log: line => console.warn('[fast-reply]', line) });
+}
+
+// Sample employer list pass. Drafts only; nothing here sends. Auto-send (OFF
+// by default) hands a ready draft to deliverHardenedWarmReply, which applies
+// the final fresh gate, reservation and thread checks like every warm reply.
+async function runSampleListPass({ records, activities, leads, now = new Date() }) {
+  const store = createSampleListStore();
+  const recheck = makeRecheck(createGetLeadsJobsClient(), now);
+  const publishTask = async event => {
+    if (activities.some(row => row.eventId === event.eventId)) return;
+    await recordColdCallActivityStrict(event);
+    activities.push(event);
+  };
+  for (const record of records.values()) {
+    if (record.mode !== 'apply' || record.step !== 'complete' || record.verdict?.intent !== SAMPLE_LIST_INTENT) continue;
+    const inbound = activities.find(row => row.eventId === record.source_event_id && row.sourceLeadId === record.lead_id);
+    const meta = activityMetadata(inbound);
+    const sender = GMAIL_SENDERS.find(item => item.id === record.mailbox_id);
+    const observed = leads.find(item => item.id === record.lead_id);
+    try {
+      const canonical = await readCanonicalOutreachRecipient(observed?.email);
+      const lead = canonical?.ok && canonical.lead?.id === record.lead_id ? canonical.lead : null;
+      const result = await draftSampleListForAction({ now, suppressedEmails: SUPPRESSED_EMAILS, lead,
+        action: { id: record.action_id, leadId: record.lead_id, messageId: record.message_id, mailboxId: record.mailbox_id,
+          step: record.step, verdict: record.verdict, receivedAt: record.received_at },
+        inbound: inbound && meta.gmailThreadId ? { threadId: meta.gmailThreadId,
+          subject: inbound.subject || '', rfcMessageId: meta.rfcMessageId || '', text: inbound.content || '' } : null,
+        deps: { store, recheck, publishTask, log: message => console.warn('[sample-list]', message),
+          notify: message => notifyOwner(message),
+          appendFooter: text => appendStaffingComplianceFooter(text, staffingSenderIdentity()),
+          meetingTimes: replyMeetingTimes(), bookingLink: bookingUrlForFamily(CAMPAIGN_FAMILY.STAFFING),
+          createDraft: draft => createSampleListGmailDraft({ sender, ...draft }) } });
+      if (result.status !== 'skipped' && result.status !== 'existing') {
+        console.log(`[sample-list] lead ${record.lead_id}: ${result.status}${result.reason ? ` (${result.reason})` : ''}`);
+      }
+    } catch (error) {
+      console.warn('[sample-list] draft pending', record.action_id, error.message);
+    }
+  }
+  const events = await store.listEvents({ since: new Date(now.getTime() - 60 * 86400000).toISOString() });
+  await recordSentAndOutcomes({ events, activities, store, now });
+  await autoSendReadyDrafts({ events, now, deps: { store, notify: message => notifyOwner(message),
+    deliver: row => deliverSampleListDraft(row, { activities, leads }) } });
+}
+
+async function createSampleListGmailDraft({ sender, lead, inbound, subject, body, html }) {
+  if (!sender) throw new Error('sample list sender inbox unavailable');
+  // multipart/alternative: the plain-text table is the text/plain fallback.
+  const raw = toRawMessage({ to: String(lead.email || '').trim(), subject, body, html,
+    inReplyTo: inbound.rfcMessageId || undefined, references: inbound.rfcMessageId || undefined,
+    fromEmail: sender.email, fromName: fromNameForSender(sender) });
+  const response = await runWithGmailFeature('other', () => gmailForSender(sender).users.drafts.create({
+    userId: 'me', requestBody: { message: { raw, threadId: inbound.threadId } } }));
+  return { id: response.data?.id || null };
+}
+
+async function deliverSampleListDraft(row, { activities, leads }) {
+  const sender = GMAIL_SENDERS.find(item => item.id === row.mailbox_id);
+  const observed = leads.find(item => item.id === row.lead_id);
+  const canonical = await readCanonicalOutreachRecipient(observed?.email);
+  if (!sender || !canonical?.ok || canonical.lead?.id !== row.lead_id) return { delivered: false, code: 'identity_unavailable' };
+  const inbound = activities.find(item => item.eventId === `gmail-reply:${row.message_id}`);
+  if (!inbound) return { delivered: false, code: 'inbound_unavailable' };
+  const draft = await runWithGmailFeature('other', () => gmailForSender(sender).users.drafts.get({
+    userId: 'me', id: row.gmail_draft_id, format: 'full' }));
+  const message = draft.data?.message || {};
+  const body = gmailMailboxObserver.firstPlainText(message.payload || {});
+  const subject = (message.payload?.headers || []).find(item => /^subject$/i.test(item.name))?.value || '';
+  if (!body || message.threadId !== row.thread_id) return { delivered: false, code: 'draft_changed_or_missing' };
+  return deliverHardenedWarmReply({ lead: canonical.lead, subject, body, activities, classification: 'SAMPLE_LIST_REQUEST',
+    action: 'scalelab_sample_list', message: { messageId: row.message_id, threadId: row.thread_id,
+      occurredAt: inbound.occurredAt, fromAddr: normEmail(canonical.lead.email) } });
 }
 
 async function observeAgentV2Shadows(candidates = []) {
@@ -3898,7 +3881,7 @@ async function liveSafetyForAgentV2Reply({ leadId, messageId, decisionId, stateD
   const sender = GMAIL_SENDERS.find(item => item.id === senderInboxId);
   let pinned = null;
   try { pinned = pinnedSenderId(current, fresh.activities); } catch (_) { /* fail closed */ }
-  const day = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const day = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const freshSenderCount = senderCountsToday(fresh.allActivities, day).get(senderInboxId) || 0;
   const freshGlobalCount = successfulSendCountToday(fresh.allActivities, day);
   let providerThreadLatest = false;
@@ -4498,7 +4481,7 @@ async function checkForBounce(lead) {
       if (!gmailMailboxObserver.bounceMentionsRecipient(body, lowerEmail)) continue;
       const verdict = classifyDeliveryStatus(full.data.payload, { recipient: lowerEmail,
         subject: gmailMailboxObserver.headerValue(full.data.payload, 'Subject') });
-      if (verdict.category === DELIVERY_CLASS.RECIPIENT_INVALID) return true;
+      if (tenantOf(lead) === DEFAULT_CLIENT_ID ? verdict.legacyBounce : verdict.suppress) return true;
       if (verdict.category !== DELIVERY_CLASS.UNKNOWN) {
         console.log(`  ⏳ ${lead.email} — ${verdict.category}, not marking bounced`);
       }
@@ -4565,7 +4548,7 @@ function isValidEmail(e) {
 // or terminal stage (Hot / Call Booked / Closed Won / Closed Lost). Adding it
 // here is the entire agent-side change: suppressionReason() is the single guard
 // every send loop already calls, so one tag closes new sends, warm follow-ups,
-// standard follow-ups, intent emails, auto-answers and the roofing path at once.
+// standard follow-ups, intent emails and auto-answers at once.
 // This can only ever REMOVE a lead from a send — it can never cause one.
 const MANUAL_HOLD_TAG = '[MANUAL HOLD]';
 // The tag list itself now lives in pipeline-state as SEND_SUPPRESSION_TAGS,
@@ -4644,6 +4627,24 @@ async function addSuppression(email, reason, company, source) {
 // lead row still carries its sticky reply tag; the failure is logged for an
 // operator rather than thrown, so the mailbox cursor is not held back.
 async function routeObserverSuppression(item, leads = []) {
+  if (item.scaleLabLeadId) {
+    const lead = leads.find(candidate => candidate.id === item.scaleLabLeadId);
+    if (!scaleLabOwner(lead) || normEmail(lead.email) !== normEmail(item.email)) throw new Error('ScaleLab suppression identity changed');
+    const hasEntry = async () => {
+      const response = await sheets().spreadsheets.values.get({
+        spreadsheetId: SPREADSHEET_ID, range: `${SUPPRESSION_SHEET}!A:A`,
+      });
+      return (response.data.values || []).slice(1).some(row => normEmail(row[0]) === normEmail(item.email));
+    };
+    if (!(await hasEntry())) {
+      SUPPRESSED_EMAILS.delete(normEmail(item.email));
+      try { await addSuppression(item.email, item.reason, item.company, 'scalelab-reply-observer'); }
+      catch (error) { if (!(await hasEntry())) throw error; }
+      if (!(await hasEntry())) throw new Error('ScaleLab suppression commitment not verified');
+    }
+    SUPPRESSED_EMAILS.add(normEmail(item.email));
+    return;
+  }
   if (item.reason === 'not_interested') {
     const lead = leads.find(candidate => normEmail(candidate.email) === normEmail(item.email));
     const owner = lead ? resolveLeadClient(lead) : null;
@@ -4715,6 +4716,10 @@ const HUMAN_OUTBOUND_LOOKBACK_DAYS = parseInt(process.env.HUMAN_OUTBOUND_LOOKBAC
  * observing.
  */
 async function runHumanOutboundPass(leads, activitiesForCycle, sender = null, { candidateOnly = false } = {}) {
+  // The reply lane never reads sent mail: the send run beside it is still
+  // recording its own sends. CHECK_ONLY already holds every send that the
+  // outbound result could guard.
+  if (REPLY_LANE) return { ok: true, written: 0, inspected: 0, skipped: 'reply_lane', senders: [] };
   if (!sender) {
     const results = [];
     for (const mailbox of observableSenders(GMAIL_SENDERS)) {
@@ -4728,9 +4733,8 @@ async function runHumanOutboundPass(leads, activitiesForCycle, sender = null, { 
     return { ok: true, written: 0, inspected: 0, skipped };
   }
   const mailbox = gmailForSender(sender, { feature: 'human_outbound' });
-  // An inbox only ever correlates its own client's leads by address.
-  const mailboxClient = resolveSenderClient(sender);
-  if (mailboxClient.ok) leads = leadsInEmailScope(leads, mailboxClient.clientId);
+  // Include proven historical conversations after exclusive reassignment.
+  leads = mailboxLeadScope(leads, sender, activitiesForCycle || []);
   const leadsByEmail = new Map();
   for (const lead of leads) {
     const email = String(lead.email || '').trim().toLowerCase();
@@ -4861,6 +4865,7 @@ function coldSendGate(lead, context = null) {
     const followUp = observerFollowUpVerdict({
       lead,
       senderResolved: Boolean(senderId),
+      requireHealthyFirstTouch: Boolean(GMAIL_SENDERS.find(sender => sender.id === senderId)?.delegatedFromClientId),
       observer: {
         health: ready ? 'healthy' : (stored.health || 'unavailable'),
         checkpointAgeMinutes: ready ? (stored.checkpointAgeMinutes ?? 0) : (stored.checkpointAgeMinutes ?? null),
@@ -4908,7 +4913,8 @@ function staffingFollowUpBody(lead, step, activities = []) {
   // same pure decision is re-derived in deliverOrdinaryColdStep.
   const oooResume = oooResumeCopy(lead, activities, { step });
   if (oooResume.refusal) throw new Error(oooResume.refusal);
-  const resumeContext = oooResume.contextLine ? { oooResumeContext: true } : {};
+  // `activities` lets Campaign 3 pin its copy version from the ledger.
+  const resumeContext = { ...(oooResume.contextLine ? { oooResumeContext: true } : {}), activities };
   const email = renderStaffingEmail(lead, step, landingPlan?.tracked ? { landingPageUrl: landingPlan.url, ...resumeContext } : resumeContext);
   const bad = validateStaffingEmail(email, step);
   if (bad) throw new Error(bad);
@@ -4922,6 +4928,9 @@ function coldFollowUpBlockReason(lead) {
   // touch would repeat a claim its evidence audit found false).
   const clientHold = isClientTemplateId(lead.emailTemplateId) ? clientFollowUpHold(lead) : '';
   if (clientHold) return clientHold;
+  // A managed-client lead with a ledger meeting has left the cold sequence.
+  const meetingHold = clientMeetingHoldReason(lead, CLIENT_MEETING_HOLDS);
+  if (meetingHold) return meetingHold;
   const family = familyForLead(lead);
   if (family === CAMPAIGN_FAMILY.UNROUTED) return 'unknown or ambiguous niche';
   if (isManagedFamily(family) !== isClientTemplateId(lead.emailTemplateId)) return 'client template and campaign family disagree';
@@ -4943,6 +4952,7 @@ function selectQueued(leads) {
   // one warning per lead per window.
   const clientHeld = new Map();
   const personalizationHeld = new Map();
+  const meetingHeld = new Map();
   const selected = leads.filter(l => {
     if (l.stage !== QUEUE_STAGE) return false;   // you queued it
     if (!isValidEmail(l.email)) return false;    // sendable address
@@ -4970,6 +4980,11 @@ function selectQueued(leads) {
       personalizationHeld.set(client, (personalizationHeld.get(client) || 0) + 1);
       return false;
     }
+    if (clientMeetingHoldReason(l, CLIENT_MEETING_HOLDS)) {
+      const client = tenantOf(l);
+      meetingHeld.set(client, (meetingHeld.get(client) || 0) + 1);
+      return false;
+    }
     // Global suppression list (durable, survives row deletion / re-import) —
     // first-line exclusion; suppressionReason() is the last-line guard at send.
     if (SUPPRESSED_EMAILS.has(normEmail(l.email))) {
@@ -4993,6 +5008,9 @@ function selectQueued(leads) {
   for (const [client, count] of personalizationHeld) {
     console.log(`[client-hold] ${count} queued ${client} lead(s) held: personalization is on hold or not classified`);
   }
+  for (const [client, count] of meetingHeld) {
+    console.log(`[client-hold] ${count} queued ${client} lead(s) held: a meeting is booked, or the meeting ledger is unreadable`);
+  }
   return selected;
 }
 
@@ -5005,10 +5023,16 @@ function routedLeadCanUseCurrentSender(lead) {
 // currentStep 1 → send step 2, currentStep 2 → send step 3. WHEN is decided
 // only by isFollowUpDue (integrations/sequence-timing.js): Touch 2 at Touch 1
 // + 3 days, Touch 3 at MAX(Touch 1 + 7 days, Touch 2 + 3 days).
-function selectFollowUps(leads, activities = []) {
-  const now = Date.now();
+function selectFollowUps(leads, activities = [], { now = Date.now(), quiet = false } = {}) {
+  const meetingHeld = new Map();
   const due = leads.filter(l => {
     if (l.emailStatus !== 'emailed') return false;
+    // A managed-client lead who booked a meeting gets no further cold touch.
+    if (clientMeetingHoldReason(l, CLIENT_MEETING_HOLDS)) {
+      const client = tenantOf(l);
+      meetingHeld.set(client, (meetingHeld.get(client) || 0) + 1);
+      return false;
+    }
     // A lead with a recorded, never-delivered demo pair (retired voice demo)
     // stays out of ordinary cold cadence, as it always has.
     if (hasUndeliveredDemoPair(l, activities)) return false;
@@ -5020,7 +5044,7 @@ function selectFollowUps(leads, activities = []) {
     // The hold remains a second, independent safety tag; this no longer depends
     // on anyone having remembered to add it.
     if (NON_COLD_STAGES.includes(String(l.stage || '').trim().toLowerCase())) return false;
-    if (l.emailTemplateId === ROOFING_SURVEY_TEMPLATE) return false;
+    if (RETIRED_EMAIL_TEMPLATE_IDS.has(String(l.emailTemplateId || ''))) return false;
     const ownership = authoritativeProvider({
       lead: l, campaignProviders: CAMPAIGN_PROVIDERS, mappings: liveSmartleadMappings(l),
     });
@@ -5031,14 +5055,17 @@ function selectFollowUps(leads, activities = []) {
     // a next step the ledger already shows delivered are all "not due".
     return isFollowUpDue(l, now, { activities });
   });
+  if (!quiet) for (const [client, count] of meetingHeld) {
+    console.log(`[client-hold] ${count} ${client} follow-up(s) held: a meeting is booked, or the meeting ledger is unreadable`);
+  }
   return oldestDueFirst(due, activities);
 }
 
 function countTodaySends(allLeads) {
-  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   return allLeads.filter(l => {
     if (!l.lastEmailedAt) return false;
-    const sentDay = new Date(l.lastEmailedAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+    const sentDay = new Date(l.lastEmailedAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     return sentDay === today;
   }).length;
 }
@@ -5095,7 +5122,7 @@ async function runStageSequencePass(allLeads, {
   }
 
   let sent = 0;
-  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const senderCounts = sendsBySender || senderCountsToday(activities, senderDayKey);
   const freshSenderCounts = senderCountsToday(activities, senderDayKey);
   for (const [senderId, count] of freshSenderCounts) {
@@ -5335,7 +5362,7 @@ async function runStageSequencePass(allLeads, {
       });
       if (recovered) {
         const recoveredDay = new Date(recovered.occurredAt || Date.now())
-          .toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+          .toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
         if (recoveredDay === senderDayKey) {
           if (windowQuota) consumeSendingWindowSuccess(windowQuota, sender.id);
           todaySent++;
@@ -5523,11 +5550,58 @@ async function runStageSequencePass(allLeads, {
   return sent;
 }
 
+// A controlled inbox-placement test (integrations/placement-test.js). Only the
+// operator route starts this. It reads no prospect, shares every send gate
+// except the client's window: it refuses to run inside that window, so it never
+// competes with a scheduled send for a lane.
+async function runPlacementTestPass() {
+  if (DRY_RUN || CHECK_ONLY) throw new Error('a placement test is a live run');
+  if (!validPlacementLabel(PLACEMENT_TEST_LABEL)) throw new Error('placement test label is invalid');
+  assertSendAuthorized();
+  if (!sendLockEnabled()) throw new Error('durable action reservation is required for a placement test');
+  await assertSendLockReady();
+  const blocked = clientSendBlock(PLACEMENT_TEST_CLIENT);
+  if (blocked) throw new Error(`client send authority: ${blocked.reason}`);
+  if (clientSendWindowVerdict(PLACEMENT_TEST_CLIENT).allowed) throw new Error('refused: the client send window is open');
+  await withAuth(ensureAgentHeaders);
+  const snapshot = await withAuth(loadAgentSnapshot);
+  const activities = await readColdCallActivities(snapshot.activityRows);
+  const senders = placementSenders(GMAIL_SENDERS, { mayStillSend: senderMayStillSend });
+  const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
+  const sentTodayBySender = senderCountsToday(activities, dayKey);
+  const sentTodayGlobal = successfulSendCountToday(activities, dayKey);
+  // Every send of this client carries one of these inboxes, so no corpus read is needed.
+  const sentTodayByClient = new Map([[PLACEMENT_TEST_CLIENT, senders.reduce((sum, sender) => sum + (sentTodayBySender.get(sender.id) || 0), 0)]]);
+  const plan = buildSendRunPlan({ senders, capacity: SENDER_CAPACITY, sentTodayBySender, sentTodayByClient, sentTodayGlobal,
+    perInboxRunCap: PLACEMENT_TEST_RECIPIENTS.length });
+  activeSendQuotaStore = createPgSendQuotaStore({ connectionString: process.env.SEND_LOCK_DATABASE_URL });
+  const quota = createSendQuotaCoordinator({ store: activeSendQuotaStore, runId: crypto.randomUUID(), dayKey, plan,
+    scheduledTickAt: new Date().toISOString(), deadlineAt: new Date(Date.now() + 25 * 60000).toISOString(),
+    baselines: { global: sentTodayGlobal, clients: sentTodayByClient, senders: sentTodayBySender } });
+  await quota.start();
+  activeSendQuota = quota;
+  const mailingAddress = process.env[getManagedClient(PLACEMENT_TEST_CLIENT).copyEnv?.mailingAddress] || '';
+  const results = await runPlacementTest({ label: PLACEMENT_TEST_LABEL, senders, quota, reserve: withOutboundReservation,
+    deliver: (sender, message) => gmailProviderSend(sender, message),
+    messageFor: ({ label, sender, recipient }) => placementMessage({ label, sender, recipient, senderName: fromNameForSender(sender), mailingAddress }),
+    between: () => new Promise(resolve => setTimeout(resolve, 20000)),
+    record: async ({ actionId, sender, recipient, message, label, gmailMessageId, gmailThreadId }) => {
+      await recordColdCallActivityStrict({ eventId: actionId, leadId: '', sourceLeadId: '', email: recipient.email, company: '',
+        eventType: PLACEMENT_TEST_EVENT, subject: message.subject, content: '', metadata: JSON.stringify({ provider: 'gmail', clientId: sender.clientId,
+          senderInboxId: sender.id, recipientId: recipient.id, recipientProvider: recipient.provider, label, gmailMessageId, gmailThreadId, autoSendAllowed: false }) });
+      await confirmOutboundReservation(actionId).catch(error => console.warn(`[placement-test] reservation confirm: ${error.message}`));
+    } });
+  console.log(JSON.stringify({ event: 'placement_test_finished', label: PLACEMENT_TEST_LABEL, results }));
+}
+
 async function runInner() {
   if (!SPREADSHEET_ID) throw new Error('SPREADSHEET_ID missing from .env');
   if (!DRY_RUN && !CHECK_ONLY && !FROM_EMAIL) throw new Error('FROM_EMAIL missing from .env (required to send)');
+  // Process-level invariant, like CHECK_ONLY: a lane is a live check-only pass.
+  if (REPLY_LANE && (!CHECK_ONLY || DRY_RUN)) throw new Error('REPLY_LANE requires a live CHECK_ONLY pass');
 
-  const modeLabel = CHECK_ONLY ? 'CHECK-ONLY (reply/bounce detection, no sends)'
+  const modeLabel = REPLY_LANE ? 'REPLY LANE (incoming replies beside a send run, no sends)'
+                  : CHECK_ONLY ? 'CHECK-ONLY (reply/bounce detection, no sends)'
                   : DRY_RUN     ? 'DRY RUN (nothing sent)'
                   :               '🔴 LIVE — sending real emails';
 
@@ -5607,7 +5681,7 @@ async function runInner() {
   }
 
   let todaySent      = countTodaySends(allLeadsForDailyCap);
-  console.log(`[cap] ${todaySent}/${DAILY_SEND_LIMIT} emails sent today (Vancouver time)`);
+  console.log(`[cap] ${todaySent}/${DAILY_SEND_LIMIT} emails sent today (Pacific time)`);
   console.log(JSON.stringify(describeColdDeliveryPolicy(GMAIL_SENDERS)));
   let dailyRemaining = Math.max(0, DAILY_SEND_LIMIT - todaySent);
 
@@ -5617,8 +5691,12 @@ async function runInner() {
   const ownershipBoard = snapshot.boardLeads;
   const ownershipActivities = snapshot.activities;
   const outbound = await withAuth(() => runHumanOutboundPass(all, ownershipActivities));
-  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const senderDayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   const sendsBySender = senderCountsToday(ownershipActivities, senderDayKey);
+  const emailByLeadId = new Map(all.map(lead => [lead.id, lead.email]));
+  activeFranchiseThrottle = createFranchiseDomainThrottle({
+    sendsToday: franchiseDomainSendsToday(ownershipActivities, senderDayKey, id => emailByLeadId.get(id) || ''),
+  });
   todaySent = Math.max(todaySent, successfulSendCountToday(ownershipActivities, senderDayKey));
   dailyRemaining = Math.max(0, DAILY_SEND_LIMIT - todaySent);
   const quotaState = { globalCount: todaySent };
@@ -5674,6 +5752,16 @@ async function runInner() {
     catch (error) { await activeSendQuotaStore.close(); activeSendQuotaStore = null; throw error; }
   }
 
+  // Reply lane (integrations/reply-lane.js): incoming replies in the named
+  // inboxes only, and it stops here. The watchdog, late-reply and bounce
+  // passes and the mailbox cursor belong to the regular check after the run.
+  if (REPLY_LANE) {
+    const lane = await runReplyCheckPass(all, todaySent, outbound.ok, ownershipActivities, replyLaneSenderIds(),
+      { advanceCheckpoint: false, inboundOnly: true });
+    console.log(`[check-only] Reply lane complete — incoming replies checked in ${lane.observedStateBySender.size} inbox(es); no sends, cursor unchanged.`);
+    return;
+  }
+
   // Reply-check pass — unconditional; runs even when cap is reached.
   // Mutates emailStatus on replied leads so selectFollowUps excludes them below.
   const replyObservation = await runReplyCheckPass(all, todaySent, outbound.ok, ownershipActivities);
@@ -5685,9 +5773,18 @@ async function runInner() {
       // markers. The earlier ownership snapshot would falsely alert for a reply
       // that this same pass just resolved.
       const replyLedger = await withAuth(() => readColdCallActivities());
-      const orphans = orphanedHumanReplies({ leads: all, activities: replyLedger });
+      // An archived lead, a classification a person corrected and a suppressed
+      // lead (notes tag or Suppression list) are dispositions (reply-watchdog.js).
+      const watch = { leads: all, activities: replyLedger, suppressedEmails: SUPPRESSED_EMAILS };
+      const orphans = orphanedHumanReplies(watch);
       for (const orphan of orphans) {
         if (!orphan.alreadyAlerted) await withAuth(() => recordMailboxActivity(watchdogAlertEvent(orphan)));
+      }
+      // An earlier alert whose reply now has a disposition is marked resolved, once.
+      const resolved = resolvedWatchdogAlerts(watch);
+      if (resolved.length) {
+        await withAuth(() => recordMailboxActivities(resolved.map(item => watchdogResolutionEvent(item))));
+        console.log(`[ReplyWatchdog] ${resolved.length} earlier alert(s) marked resolved`);
       }
       if (orphans.length) console.error(`[ReplyWatchdog] URGENT: ${orphans.length} human reply(s) lack a disposition`);
     } catch (error) {
@@ -5705,6 +5802,9 @@ async function runInner() {
   // A mailbox cursor represents all message effects, including durable bounce
   // suppression. It is the last observation write, never an early receipt.
   await commitMailboxObservationCheckpoints(replyObservation);
+  // Tells the server this run has finished observing and will not write a
+  // mailbox cursor again, so a reply lane may now run beside it.
+  if (!DRY_RUN && !CHECK_ONLY) console.log(SEND_PHASE_MARKER);
   console.log(`[GmailUsage] ${JSON.stringify(gmailUsageSnapshot({
     mailboxes: GMAIL_SENDERS.filter(sender => sender.sendEligible).map(sender => sender.id),
   }))}`);
@@ -5763,6 +5863,11 @@ async function runInner() {
   todaySent = quotaState.globalCount;
   dailyRemaining = Math.max(0, DAILY_SEND_LIMIT - todaySent);
 
+  // Managed-client meetings, read once for this run's selection and send gates.
+  // A failed read holds that client's cold sends for the run, nothing else.
+  CLIENT_MEETING_HOLDS = await loadClientMeetingHolds({ store: getLedgerStore() });
+  for (const line of describeClientMeetingHolds(CLIENT_MEETING_HOLDS)) console.log(JSON.stringify(line));
+
   // Phase 1 — new sends (stage === QUEUE_STAGE, never emailed)
   const queued = selectQueued(all);
 
@@ -5801,11 +5906,20 @@ async function runInner() {
     return;
   }
 
+  // Holiday send calendar (send-calendar.js): a blackout day sends nothing, all
+  // clients and campaigns; follow-ups falling due stay due for the next
+  // business day. During the Email 1 freeze only follow-ups go out.
+  const sendCalendar = sendCalendarDay(senderDayKey);
+  if (sendCalendar.blackout) {
+    console.log(`[send-calendar] day=${senderDayKey} SKIPPED: blackout (${sendCalendar.blackout}) — no prospecting sends; ${followUps.length} follow-up(s) and ${queued.length} queued Email 1(s) wait for the next business day`);
+    return;
+  }
+
   // Fairness is measured in successful provider sends, never candidates. A
   // normal five-send batch first scans oldest-due follow-ups until four have
   // actually succeeded, then gives initials their reserved position. Refused
   // candidates consume no allocation, and either pool may refill unused space.
-  // Staffing and dental share `primary`. Queued order is sheet order, so
+  // Several campaigns share `primary`. Queued order is sheet order, so
   // without this the niche sitting earlier in the sheet consumed the whole
   // five-success bucket and the other was deferred with "assigned sender
   // scheduled-window limit reached". Reorder each sender's slice to the 3:2
@@ -5813,10 +5927,40 @@ async function runInner() {
   // Ordering only: eligibility was decided by selectQueued above, every
   // attempt-time guard below still runs, and slots are still consumed on
   // provider success rather than on attempt.
+  if (sendCalendar.email1Freeze) {
+    console.log(`[send-calendar] day=${senderDayKey} EMAIL 1 FREEZE (${sendCalendar.email1Freeze}): ${queued.length} queued Email 1(s) held; follow-ups only`);
+    queued.splice(0, queued.length);
+  }
   const newBatch    = fairShareQueuedOrder(queued,
     senderId => sendingWindowRemainingBySender(windowQuota).get(senderId) || 0);
   const followBatch = followUps;
   const totalCandidates = newBatch.length + followBatch.length;
+  // Campaign 3 / Campaign 4 split for today: sends so far, follow-ups due by the
+  // end of the Vancouver day, eligible queued Email 1s, per campaign.
+  {
+    const scalelabCap = Number(SENDER_CAPACITY.clientLimits?.[DEFAULT_CLIENT_ID]?.daily) || 0;
+    const leadsById = new Map(all.map(lead => [String(lead.id), lead]));
+    // Insurance Campaign 1 first: its allowance comes only from cap above the
+    // 170 Campaign 3 and Campaign 4 keep, so with share 0 (today) or a cap of
+    // 170 the split below is computed over the whole cap, exactly as before.
+    const insuranceShare = insuranceShareFromEnv(process.env, scalelabCap);
+    const insuranceSent = insuranceSendsToday(ownershipActivities, senderDayKey,
+      id => leadsById.has(id) && isInsuranceMarked(leadsById.get(id)));
+    activeInsuranceShare = createInsuranceShareThrottle({ share: insuranceShare, sent: insuranceSent });
+    console.log(insuranceShareLogLine(insuranceShare, senderDayKey, { sent: insuranceSent, paused: !insuranceC1Live() }));
+    const split = campaignSplitFromEnv(process.env, capForCampaignSplit(scalelabCap, insuranceShare));
+    const sent = campaignSendsToday(ownershipActivities, senderDayKey,
+      id => (leadsById.has(id) ? campaignSplitBucket(leadsById.get(id)) : 'unknown'));
+    const endOfDay = addVancouverDays(vancouverDayStart(senderDayKey), 1) - 1;
+    const dueToday = selectFollowUps(all, ownershipActivities, { now: endOfDay, quiet: true });
+    const count = (list, bucket) => list.filter(lead => campaignSplitBucket(lead) === bucket).length;
+    const plan = planDailySplit(split, {
+      c3: { sent: sent.c3, email1Sent: sent.email1.c3, followUpsDue: count(dueToday, 'c3'), queuedEmail1: count(newBatch, 'c3') },
+      c4: { sent: sent.c4, email1Sent: sent.email1.c4, followUpsDue: count(dueToday, 'c4'), queuedEmail1: count(newBatch, 'c4') },
+    });
+    activeCampaignSplit = createCampaignSplitThrottle({ plan, bucketOf: campaignSplitBucket });
+    console.log(splitLogLine(plan, senderDayKey));
+  }
 
   if (totalCandidates === 0) {
     console.log(`Nothing to send. Queue a lead (stage="${QUEUE_STAGE}") or wait for follow-up timers.`);
@@ -5866,7 +6010,6 @@ async function runInner() {
 
     const currentStep = parseInt(lead.emailStep, 10);
     const nextStepNum = currentStep + 1;
-    const template = FOLLOW_UP_SEQUENCE[currentStep - 1];
     const blocked = coldFollowUpBlockReason(lead);
     if (blocked) {
       console.warn(`⏸️  follow-up deferred → ${lead.email} (${blocked})`);
@@ -5874,14 +6017,16 @@ async function runInner() {
     }
     // Staffing follow-ups use their own locked copy; the cadence, sender,
     // thread and every safety gate below remain the shared ones.
-    // Only the staffing branch is guarded: dental and roofing keep their exact
-    // previous behaviour, including how a copy failure propagates.
+    // A lead without staffing or managed-client copy is deferred: the retired
+    // offers' follow-up copy was removed.
     let body;
     let clientCopyVersion = '';
     let clientPersonalization = null;
+    let clientCopyAudit = null;
     if (isClientTemplateId(lead.emailTemplateId)) {
       // A managed client's follow-up: its own copy, or a deferral — never the
-      // dental follow-up sequence. The ledger pins the version its thread began on.
+      // staffing follow-up sequence. The ledger pins the version of an attempted
+      // step and the claims its thread began with.
       try {
         const email = renderClientLeadEmail(lead, nextStepNum, { activities: ownershipActivities });
         const bad = validateClientLeadEmail(lead, email, nextStepNum);
@@ -5889,6 +6034,7 @@ async function runInner() {
         body = email.body;
         clientCopyVersion = email.copyVersion;
         clientPersonalization = email.personalization || null;
+        clientCopyAudit = { threadCopyVersion: email.threadCopyVersion, copyVersionReason: email.copyVersionReason };
       } catch (error) {
         console.warn(`⏸️  follow-up deferred → ${lead.email} (${error.message})`);
         return false;
@@ -5900,7 +6046,8 @@ async function runInner() {
         return false;
       }
     } else {
-      body = template.body(lead);
+      console.warn(`⏸️  follow-up deferred → ${lead.email} (no follow-up copy exists for this lead)`);
+      return false;
     }
     const preview = body.split('\n')[2] || '';
     // Client capacity before any sender is considered: a client at its cap (or
@@ -5948,7 +6095,7 @@ async function runInner() {
     }
 
     try {
-      const attribution = withClientCopyVersion(coldSendAttribution(lead, nextStepNum), clientCopyVersion, clientPersonalization);
+      const attribution = withClientCopyVersion(coldSendAttribution(lead, nextStepNum), clientCopyVersion, clientPersonalization, clientCopyAudit);
       const delivery = await deliverOrdinaryColdStep({
         lead, step: nextStepNum, sender: selectedSender, subject, body, attribution,
         activitiesForCycle: ownershipActivities, thread,
@@ -6018,41 +6165,35 @@ async function runInner() {
       } catch (e) { console.error(`❌ Smartlead enqueue failed → ${lead.email}: ${e.message}`); }
       return;
     }
-    // buildEmail can THROW rather than emit a half-merged guarantee (see
+    // Building step 1 can THROW rather than emit a half-merged email (see
     // guaranteeFor). That must become a draft for review, not an unhandled
     // error or a "send failed" log line — the lead is fine, the data isn't.
     let built;
     try {
       if (isManagedFamily(familyForLead(lead))) {
         // A managed client's lead sends its client's copy or nothing: never
-        // ScaleLab's dental/staffing copy. The opener was researched and
+        // ScaleLab's staffing copy. The opener was researched and
         // stored at import; the renderer only merges it, and throws (draft
         // for review) when it is missing, unreviewed or stale.
         if (!isClientTemplateId(lead.emailTemplateId)) throw new Error('managed client lead has no client template');
         const email = renderClientLeadEmail(lead, 1, { activities: ownershipActivities });
-        built = { subject: email.subject, body: email.body, link: '', opener: 'stored client personalization', openerTier: 'LOCKED', pitchTier: familyForLead(lead), copyVersion: email.copyVersion, clientPersonalization: email.personalization || null };
-      } else if (lead.emailTemplateId === ROOFING_SURVEY_TEMPLATE) {
-        const qualification = qualifyRoofingLead(lead);
-        if (!qualification.ok) throw new Error(`roofing lead qualification failed (${qualification.reasonCode})`);
-        const email = renderRoofingSurveyInitial(lead, { mailingAddress: MAILING_ADDRESS, reference: `SL-${refCode(lead)}` });
-        const invalid = validateRoofingSurveyInitial(email);
-        if (invalid) throw new Error(invalid);
-        built = { ...email, link: '', opener: 'locked roofing survey copy', openerTier: 'LOCKED', pitchTier: ROOFING_SURVEY_PROFILE };
+        built = { subject: email.subject, body: email.body, link: '', opener: 'stored client personalization', openerTier: 'LOCKED', pitchTier: familyForLead(lead), copyVersion: email.copyVersion, clientPersonalization: email.personalization || null, clientCopyAudit: { threadCopyVersion: email.threadCopyVersion, copyVersionReason: email.copyVersionReason } };
       } else if (isStaffingTemplateId(lead.emailTemplateId)) {
         if (familyForLead(lead) !== CAMPAIGN_FAMILY.STAFFING) {
           throw new Error('staffing template cannot send for a non-staffing family');
         }
         // The opening was researched, audited and approved offline; the agent
         // only merges it. renderStaffingEmail throws when it is missing.
-        const email = renderStaffingEmail(lead, 1);
+        const email = renderStaffingEmail(lead, 1, { activities: ownershipActivities });
         const bad = validateStaffingEmail(email, 1);
         if (bad) throw new Error(bad);
         built = { ...email, link: '', opener: 'approved staffing opening', openerTier: 'LOCKED', pitchTier: 'industrial_staffing' };
       } else {
-        if (familyForLead(lead) === CAMPAIGN_FAMILY.STAFFING) {
-          throw new Error('staffing lead cannot use dental cold copy');
-        }
-        built = await buildEmail(lead);
+        // Only staffing and managed-client copy exists. The retired offers'
+        // cold copy was removed, so any other lead becomes a draft for review.
+        throw new Error(familyForLead(lead) === CAMPAIGN_FAMILY.STAFFING
+          ? 'staffing lead has no staffing template'
+          : 'no email copy exists for this lead (only staffing and managed-client copy can send)');
       }
     } catch (e) {
       console.error(`✎ [draft] could not build step 1 → ${lead.email} — ${e.message}`);
@@ -6073,8 +6214,6 @@ async function runInner() {
     // same normalized value; live runs fail closed and preserve the lead.
     const invalid = isClientTemplateId(lead.emailTemplateId)
       ? validateClientLeadEmail(lead, { subject, body, copyVersion: built.copyVersion, ...(built.clientPersonalization ? { personalization: built.clientPersonalization } : {}) }, 1, { activities: ownershipActivities })
-      : lead.emailTemplateId === ROOFING_SURVEY_TEMPLATE
-      ? validateRoofingSurveyInitial({ subject, body })
       : isStaffingTemplateId(lead.emailTemplateId)
       ? validateStaffingEmail({ subject, body, campaignId: staffingCampaignFor(lead)?.id }, 1)
       : validateColdEmail(lead, subject, body, link, {
@@ -6112,7 +6251,7 @@ async function runInner() {
       console.log(`   Pitch:   ${pitchTier}`);
       const subjectLabel = subjectMetadata
         ? `level ${subjectMetadata.level}, ${subjectMetadata.angleId}`
-        : `variant ${coldSubjectIndex(lead) + 1}/${COLD_SUBJECTS.length}`;
+        : 'locked template subject';
       console.log(`   Subject: ${subject}  [${subjectLabel}]`);
       console.log(`   Opener:  ${opener}  [${openerTier}]`);
       console.log(`   Link:    ${link}`);
@@ -6132,7 +6271,7 @@ async function runInner() {
     }
 
     try {
-      const attribution = withClientCopyVersion(coldSendAttribution(lead, 1, { personalizationMetadata: validatedPersonalizationMetadata }), built.copyVersion, built.clientPersonalization);
+      const attribution = withClientCopyVersion(coldSendAttribution(lead, 1, { personalizationMetadata: validatedPersonalizationMetadata }), built.copyVersion, built.clientPersonalization, built.clientCopyAudit);
       const delivery = await deliverOrdinaryColdStep({
         lead, step: 1, sender: selectedSender, subject, body, attribution,
         personalizationMetadata: validatedPersonalizationMetadata,
@@ -6152,7 +6291,11 @@ async function runInner() {
   }
 
   const newBatchBySender = new Map(GMAIL_SENDERS.map(sender => [sender.id, []]));
-  for (const lead of newBatch) {
+  // Franchise leads are spread through each lane, not sent as one block (owner 2026-11-25).
+  // Campaign 4 Email 1s are placed in proportion to the Email 1 room each
+  // campaign has left today (ordering only), so Campaign 3's larger queue
+  // cannot take every slot before them.
+  for (const lead of interleaveFranchiseLeads(interleaveCampaign4Leads(newBatch, campaign4Email1Fraction(activeCampaignSplit.plan), isCampaign4Marked))) {
     let choice;
     try { choice = chooseSender({ lead, activities: ownershipActivities,
       senders: GMAIL_SENDERS, sendsToday: sendsBySender,
@@ -6164,6 +6307,10 @@ async function runInner() {
     }
     newBatchBySender.get(choice.sender.id).push(lead);
   }
+  // Insurance Campaign 1: within each sender's lane its catch-all addresses go
+  // last among its own leads. Ordering only: every other lead keeps its exact
+  // position, and a lane with no insurance lead is left as it is.
+  for (const [senderId, lane] of newBatchBySender) newBatchBySender.set(senderId, insuranceCatchAllsLast(lane));
 
   async function runSenderLane(sender) {
     activeSendQuota?.laneStarted(sender.id);
@@ -6182,7 +6329,7 @@ async function runInner() {
   }
   const eligibleLanes = GMAIL_SENDERS.filter(item => item.sendEligible
     && (!activeSendQuota || activeSendQuota.canStart(item.id)));
-  const outcomes = await runSenderLanes(eligibleLanes, runSenderLane,
+  const outcomes = await runClientOverlappedSenderLanes(eligibleLanes, runSenderLane,
     { parallel: Boolean(activeSendQuota) && concurrentSenderLanesEnabled() });
   const failures = outcomes.filter(outcome => outcome.status === 'rejected');
   for (const outcome of failures) console.error(`[sender-lane] worker failed: ${outcome.reason?.message || outcome.reason}`);
@@ -6204,7 +6351,6 @@ async function runInner() {
 
     const currentStep = parseInt(lead.emailStep, 10);
     const nextStepNum = currentStep + 1;
-    const template = FOLLOW_UP_SEQUENCE[currentStep - 1];
     const blocked = coldFollowUpBlockReason(lead);
     if (blocked) {
       console.warn(`⏸️  follow-up deferred → ${lead.email} (${blocked})`);
@@ -6212,8 +6358,8 @@ async function runInner() {
     }
     // Staffing follow-ups use their own locked copy; the cadence, sender,
     // thread and every safety gate below remain the shared ones.
-    // Only the staffing branch is guarded: dental and roofing keep their exact
-    // previous behaviour, including how a copy failure propagates.
+    // A lead without staffing or managed-client copy is deferred: the retired
+    // offers' follow-up copy was removed.
     let body;
     if (isStaffingTemplateId(lead.emailTemplateId)) {
       try { body = staffingFollowUpBody(lead, nextStepNum, ownershipActivities); }
@@ -6222,7 +6368,8 @@ async function runInner() {
         continue;
       }
     } else {
-      body = template.body(lead);
+      console.warn(`⏸️  follow-up deferred → ${lead.email} (no follow-up copy exists for this lead)`);
+      continue;
     }
     const preview     = body.split('\n')[2] || '';
     // Client capacity before any sender is considered: a client at its cap (or
@@ -6293,7 +6440,8 @@ async function runInner() {
 
 async function run() {
   let terminationReason = 'complete';
-  try { await runInner(); }
+  try { if (PLACEMENT_TEST_LABEL) await runPlacementTestPass();
+  else await runInner(); }
   catch (error) { terminationReason = 'fatal'; throw error; }
   finally {
     if (activeSendQuota) {

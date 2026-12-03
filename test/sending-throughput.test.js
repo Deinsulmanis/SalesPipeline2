@@ -63,9 +63,10 @@ test('ten scheduled windows can deliver fifty per inbox and one hundred total wi
 
 test('the send cron fires exactly ten weekday windows, 7:00–11:30 Pacific, clear of the 12:15 late-reply pass', () => {
   const cron = require('node-cron');
-  const task = cron.createTask('0,30 7-11 * * 1-5', () => {}, { scheduled: false, timezone: 'America/Vancouver' });
+  const { BUSINESS_TIMEZONE } = require('../integrations/business-clock');
+  const task = cron.createTask('0,30 7-11 * * 1-5', () => {}, { scheduled: false, timezone: BUSINESS_TIMEZONE });
   const slots = [...new Set(task.getNextRuns(40).map(d => d.toLocaleTimeString('en-GB', {
-    timeZone: 'America/Vancouver', hour: '2-digit', minute: '2-digit',
+    timeZone: BUSINESS_TIMEZONE, hour: '2-digit', minute: '2-digit',
   })))].sort();
   assert.deepEqual(slots, ['07:00', '07:30', '08:00', '08:30', '09:00', '09:30', '10:00', '10:30', '11:00', '11:30']);
   // 10 windows × 5 per inbox reaches a 50/day inbox limit; 10 × 10 reaches 100.

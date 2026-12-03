@@ -7,8 +7,23 @@
  * without an explicit stored version remain legacy_unknown regardless of date.
  */
 const LEGACY_UNKNOWN = 'legacy_unknown';
-const { staffingLaunchState } = require('./staffing-launch-gate');
-const { STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_V2, staffingV2Live, isStaffingV2Marked } = require('./staffing-campaign');
+const { staffingLaunchState, staffingCampaign2Open, STAFFING_CAMPAIGN_2_SEND_NOT_BEFORE } = require('./staffing-launch-gate');
+const {
+  STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_2, STAFFING_CAMPAIGN_V2, staffingV2Live, isStaffingV2Marked,
+  STAFFING_CAMPAIGN_V4, staffingV4Live, isStaffingV4Marked,
+  STAFFING_CAMPAIGN_C4, staffingC4Live, isCampaign4Marked,
+} = require('./staffing-campaign');
+const { readStaffingV4Profile } = require('./staffing-v4-profile');
+const { readC4Profile } = require('./campaign-4-profile');
+const { INSURANCE_CAMPAIGN_1, insuranceC1Live, isInsuranceMarked } = require('./insurance-campaign');
+const { readInsuranceProfile } = require('./insurance-campaign-1-profile');
+const { resolveV4CopyVersion } = require('./staffing-v4-copy-version');
+function staffingCampaign2Status() {
+  const launch = staffingLaunchState().status;
+  return launch === 'active' && !staffingCampaign2Open() ? 'approved' : launch;
+}
+const STAFFING_CAMPAIGN_V4_ACTIVATED_AT = '2026-11-20T15:00:00.000Z';
+
 const CAMPAIGN_VERSIONS = Object.freeze({
   [STAFFING_CAMPAIGN.id]: Object.freeze({
     id: STAFFING_CAMPAIGN.id, label: STAFFING_CAMPAIGN.name, niche: STAFFING_CAMPAIGN.niche,
@@ -18,6 +33,18 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     get status() { return staffingLaunchState().status; },
     get activatedAt() { return staffingLaunchState().activatedAt; },
     meaning: 'Approved employer-meeting copy and personalization. Queueing is permitted; delivery requires separate explicit staffing activation.',
+  }),
+  // Campaign 2 sends V2's locked copy (Tier A / Tier B Touch 1, V2 Touches 2
+  // and 3), so its copy versions are V2's; the campaign version tells it apart.
+  [STAFFING_CAMPAIGN_2.id]: Object.freeze({
+    id: STAFFING_CAMPAIGN_2.id, label: STAFFING_CAMPAIGN_2.name, niche: STAFFING_CAMPAIGN_2.niche,
+    emailTemplateId: STAFFING_CAMPAIGN_2.emailTemplateId, family: 'industrial_staffing',
+    copyVersion: 'staffing_locked_v2', followUpCopyVersion: 'industrial_staffing_follow_up_v2',
+    personalizationStrategy: STAFFING_CAMPAIGN_2.personalizationStrategy,
+    subjectStrategy: 'employer_accounts_locked_v1', offerVersion: 'employer_meetings_performance_v1',
+    get status() { return staffingCampaign2Status(); },
+    get activatedAt() { return staffingCampaign2Status() === 'active' ? STAFFING_CAMPAIGN_2_SEND_NOT_BEFORE : null; },
+    meaning: 'Staffing Outreach Campaign 2: the Industrial Staffing V2 locked copy (Tier A roles-and-market or Tier B positioning Touch 1, V2 Touches 2 and 3, V2 footer), V1 subjects, cadence and offer, attributed separately. No touch may send before 2026-10-23 07:00 America/Vancouver.',
   }),
   // V2 has its own copy for every touch: Email 1 records staffing_locked_v2,
   // Emails 2 and 3 industrial_staffing_follow_up_v2. Same subjects, cadence and
@@ -32,6 +59,54 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     get status() { return staffingV2Live() ? staffingLaunchState().status : 'draft'; },
     activatedAt: null,
     meaning: 'Industrial Staffing V2: V1 targeting, offer, subjects and cadence with V2 copy: a company-named roles-and-market opening, a performance-basis Touch 2 with no landing-page link, and a short close-the-loop Touch 3.',
+  }),
+  // Industrial Campaign 3 (internally staffing V4): one campaign, six
+  // evidence-selected Email 1 variants, shared Emails 2 and 3. Email 1 records
+  // industrial_staffing_v4_e1_<variant> (coldSendAttribution), so every send is
+  // attributable to its variant. Live, it follows the shared staffing launch gate.
+  [STAFFING_CAMPAIGN_V4.id]: Object.freeze({
+    id: STAFFING_CAMPAIGN_V4.id, label: STAFFING_CAMPAIGN_V4.name, niche: STAFFING_CAMPAIGN_V4.niche,
+    emailTemplateId: STAFFING_CAMPAIGN_V4.emailTemplateId, family: 'industrial_staffing',
+    copyVersion: 'industrial_staffing_v4_e1', followUpCopyVersion: 'industrial_staffing_v4_follow_up',
+    personalizationStrategy: STAFFING_CAMPAIGN_V4.personalizationStrategy,
+    subjectStrategy: 'industrial_staffing_v4_variant_subject', offerVersion: 'employer_meetings_performance_v1',
+    get status() { return staffingV4Live() ? staffingLaunchState().status : 'draft'; },
+    // Owner approval 2026-11-20; first Email 1 sent 2026-11-20 07:01 America/Vancouver.
+    get activatedAt() { return this.status === 'active' ? STAFFING_CAMPAIGN_V4_ACTIVATED_AT : null; },
+    meaning: 'Industrial Campaign 3: one campaign whose Email 1 is chosen from six approved variants by verified evidence (employer ads, internal sales hiring, expansion, new commercial leader, candidate ads, specialization), with shared Emails 2 and 3.',
+  }),
+  // Campaign 4 "HOLD Company Test" (owner brief 2026-11-27): the HOLD reply-test
+  // cohort, sent Campaign 3's copy v2 exactly (same variants, selector, Emails 2
+  // and 3). Every send records campaignVersion hold_company_test_campaign_4 and
+  // its variant (hold_company_test_c4_e1_v2_copy_c, ...), so its replies are
+  // measured apart from Campaign 3. Live, it follows the shared staffing launch gate.
+  [STAFFING_CAMPAIGN_C4.id]: Object.freeze({
+    id: STAFFING_CAMPAIGN_C4.id, label: STAFFING_CAMPAIGN_C4.name, niche: STAFFING_CAMPAIGN_C4.niche,
+    emailTemplateId: STAFFING_CAMPAIGN_C4.emailTemplateId, family: 'industrial_staffing',
+    copyVersion: 'hold_company_test_c4_e1', followUpCopyVersion: 'hold_company_test_c4_follow_up',
+    personalizationStrategy: STAFFING_CAMPAIGN_C4.personalizationStrategy,
+    subjectStrategy: 'hold_company_test_c4_subject', offerVersion: 'employer_meetings_performance_v1',
+    get status() { return staffingC4Live() ? staffingLaunchState().status : 'draft'; },
+    // The measurement boundary is set by a reviewed change after the first send.
+    activatedAt: null,
+    meaning: 'Campaign 4 HOLD Company Test: the HOLD-gate reply test cohort, sent Campaign 3 copy v2 exactly: the evidence-selected Email 1 variant and the shared Emails 2 and 3, including the sample-list offer.',
+  }),
+  // Insurance Campaign 1 (owner brief 2026-11-29): ScaleLab's outreach to
+  // independent commercial P&C insurance agencies. Its own family, lead type,
+  // template, sealed profile and copy module (an empty shell today). Draft while
+  // the campaign is paused (insurance-campaign.js INSURANCE_C1_LIVE), so no send
+  // can be attributed to it. Every send would record campaignVersion
+  // insurance_campaign_1 and its hook variant, apart from Campaigns 3 and 4.
+  [INSURANCE_CAMPAIGN_1.id]: Object.freeze({
+    id: INSURANCE_CAMPAIGN_1.id, label: INSURANCE_CAMPAIGN_1.name, niche: INSURANCE_CAMPAIGN_1.niche,
+    emailTemplateId: INSURANCE_CAMPAIGN_1.emailTemplateId, family: INSURANCE_CAMPAIGN_1.family,
+    copyVersion: 'insurance_c1_e1', followUpCopyVersion: 'insurance_c1_follow_up',
+    personalizationStrategy: INSURANCE_CAMPAIGN_1.personalizationStrategy,
+    subjectStrategy: 'insurance_c1_subject', offerVersion: INSURANCE_CAMPAIGN_1.offerVersion,
+    get status() { return insuranceC1Live() ? 'active' : 'draft'; },
+    // The measurement boundary is set by a reviewed change after the first send.
+    activatedAt: null,
+    meaning: 'Insurance Campaign 1: independent commercial P&C insurance agencies, one Email 1 variant per hook (renewal list by market, or hiring growth) with Emails 2 and 3, assigned per lead with its copy version pinned. Paused, with no copy written yet.',
   }),
   dental_v1_measured: Object.freeze({
     id: 'dental_v1_measured',
@@ -219,6 +294,19 @@ function activeVersionForLead(lead = {}, { evidenceOnly = false } = {}) {
   if (family === CAMPAIGN_FAMILY.STAFFING && isStaffingV2Marked(lead) && version.id !== STAFFING_CAMPAIGN_V2.id) {
     throw new Error(`staffing V2 lead requires campaign version ${STAFFING_CAMPAIGN_V2.id}; it never falls back to V1`);
   }
+  if (family === CAMPAIGN_FAMILY.STAFFING && isStaffingV4Marked(lead) && version.id !== STAFFING_CAMPAIGN_V4.id) {
+    throw new Error(`staffing V4 lead requires campaign version ${STAFFING_CAMPAIGN_V4.id}; it never falls back to V1 or V2`);
+  }
+  if (family === CAMPAIGN_FAMILY.STAFFING && isCampaign4Marked(lead) && version.id !== STAFFING_CAMPAIGN_C4.id) {
+    throw new Error(`Campaign 4 lead requires campaign version ${STAFFING_CAMPAIGN_C4.id}; it never falls back to another campaign`);
+  }
+  if (version.id === STAFFING_CAMPAIGN_C4.id && !isCampaign4Marked(lead)) {
+    throw new Error(`campaign version ${STAFFING_CAMPAIGN_C4.id} needs a Campaign 4 lead`);
+  }
+  // Insurance Campaign 1 likewise: an insurance lead is that version or nothing.
+  if (isInsuranceMarked(lead) !== (version.id === INSURANCE_CAMPAIGN_1.id)) {
+    throw new Error(`campaign version ${INSURANCE_CAMPAIGN_1.id} and Insurance Campaign 1 leads go only together`);
+  }
   return version;
 }
 
@@ -244,6 +332,60 @@ function coldSendAttribution(lead = {}, step = 1, sendMeta = {}, { evidenceOnly 
   const version = activeVersionForLead(lead, { evidenceOnly });
   const personalization = sendMeta.personalizationMetadata || {};
   const initial = Number(step) === 1;
+  if (version.id === STAFFING_CAMPAIGN_V4.id) {
+    // The sealed profile's variant; an unreadable profile cannot be attributed (or sent).
+    const read = readStaffingV4Profile(lead);
+    if (!read.ok || read.profile.copy_status !== 'SELECTED') throw new Error('staffing V4 send has no sealed copy variant');
+    const variant = read.profile.copy_variant;
+    // Copy version pinned per lead (staffing-v4-copy-version.js). It is recorded
+    // on every send as staffingCopyVersion, which also pins the thread's later
+    // touches, and named in copyVersion so reply rates compare v1 vs v2 by
+    // variant: industrial_staffing_v4_e1_copy_c (v1), ..._e1_v2_copy_c (v2),
+    // industrial_staffing_v4_follow_up (v1), ..._follow_up_v2 (v2).
+    const staffingCopyVersion = sendMeta.staffingCopyVersion
+      || resolveV4CopyVersion(lead, sendMeta.activities, { sealedCopyVersion: read.sealedCopyVersion }).copyVersion;
+    const suffix = staffingCopyVersion === 'v1' ? '' : `_${staffingCopyVersion}`;
+    return {
+      campaignVersion: version.id, campaignFamily: version.family, sequenceId: `${version.family}_cold`,
+      sequenceStep: Number(step), staffingCopyVersion,
+      copyVersion: initial ? `${version.copyVersion}${suffix}_${variant.toLowerCase()}` : `${version.followUpCopyVersion}${suffix}`,
+      subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
+      personalizationStrategy: version.personalizationStrategy,
+      personalizationLevel: null, personalizationAngle: variant, copyVariant: variant,
+      offerVersion: version.offerVersion,
+    };
+  }
+  if (version.id === STAFFING_CAMPAIGN_C4.id) {
+    // The sealed profile's copy version; an unreadable profile cannot be attributed (or sent).
+    const read = readC4Profile(lead, { campaignId: STAFFING_CAMPAIGN_C4.id });
+    if (!read.ok) throw new Error('Campaign 4 send has no sealed profile');
+    const staffingCopyVersion = sendMeta.staffingCopyVersion || read.copyVersion;
+    if (staffingCopyVersion !== read.copyVersion) throw new Error('Campaign 4 send copy version differs from its sealed profile');
+    const variant = read.variant;
+    return {
+      campaignVersion: version.id, campaignFamily: version.family, sequenceId: `${version.family}_cold`,
+      sequenceStep: Number(step), staffingCopyVersion,
+      copyVersion: initial ? `${version.copyVersion}_${staffingCopyVersion}_${variant.toLowerCase()}` : `${version.followUpCopyVersion}_${staffingCopyVersion}`,
+      subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
+      personalizationStrategy: version.personalizationStrategy,
+      personalizationLevel: null, personalizationAngle: variant, copyVariant: variant,
+      offerVersion: version.offerVersion,
+    };
+  }
+  if (version.id === INSURANCE_CAMPAIGN_1.id) {
+    // The lead's assigned variant and pinned copy version; a lead awaiting copy cannot be attributed (or sent).
+    const read = readInsuranceProfile(lead, { campaignId: INSURANCE_CAMPAIGN_1.id });
+    if (!read.ok || read.awaitingCopy) throw new Error('Insurance Campaign 1 send has no assigned copy variant');
+    return {
+      campaignVersion: version.id, campaignFamily: version.family, sequenceId: `${version.family}_cold`,
+      sequenceStep: Number(step), insuranceCopyVersion: read.copyVersion,
+      copyVersion: initial ? `${version.copyVersion}_${read.copyVersion}_${read.variant}` : `${version.followUpCopyVersion}_${read.copyVersion}_${read.variant}`,
+      subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
+      personalizationStrategy: version.personalizationStrategy,
+      personalizationLevel: null, personalizationAngle: read.variant, copyVariant: read.variant,
+      offerVersion: version.offerVersion,
+    };
+  }
   return {
     campaignVersion: version.id,
     campaignFamily: version.family,
@@ -346,10 +488,37 @@ function promotionAttribution(touch = {}, existing = {}) {
   };
 }
 
+// A lead's rows are those whose sourceLeadId is the lead id or whose leadId is
+// `CE-<id>` (strict equality, as always). They used to be found by scanning the
+// whole activity log once per lead: 4,800 leads x 25,000 rows took seconds of
+// every dashboard snapshot. The outbound rows are now indexed once under both
+// keys and merged back in log order, so latestSendAttribution sees exactly the
+// rows, in exactly the order, it saw before.
 function buildCampaignVersionIndex(leads = [], activities = []) {
+  const bySourceLeadId = new Map();
+  const byLeadKey = new Map();
+  const add = (map, key, entry) => {
+    const bucket = map.get(key);
+    if (bucket) bucket.push(entry); else map.set(key, [entry]);
+  };
+  activities.forEach((row, index) => {
+    if (!OUTBOUND_TYPES.has(String(row.eventType || ''))) return;
+    const entry = { row, index };
+    add(bySourceLeadId, row.sourceLeadId, entry);
+    add(byLeadKey, row.leadId, entry);
+  });
   const byLeadId = new Map();
   for (const lead of leads) {
-    const mine = activities.filter(row => row.sourceLeadId === lead.id || row.leadId === `CE-${lead.id}`);
+    const a = bySourceLeadId.get(lead.id) || [];
+    const b = byLeadKey.get(`CE-${lead.id}`) || [];
+    const mine = [];
+    let i = 0;
+    let j = 0;
+    while (i < a.length || j < b.length) {
+      if (j >= b.length || (i < a.length && a[i].index < b[j].index)) mine.push(a[i++].row);
+      else if (i >= a.length || b[j].index < a[i].index) mine.push(b[j++].row);
+      else { mine.push(a[i].row); i++; j++; } // the same row matched both keys
+    }
     byLeadId.set(lead.id, latestSendAttribution(mine));
   }
   return byLeadId;

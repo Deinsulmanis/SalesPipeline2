@@ -87,7 +87,9 @@ test('a V1 lead in any state cannot be routed, sent, sequenced or refilled', asy
   }
 });
 
-test('the final gate refuses on the lead as it is NOW, even from a stale sendable snapshot', async () => {
+test('the final gate refuses on the lead as it is NOW, even from a stale sendable snapshot', async t => {
+  // After Campaign 2's start, so only the completion can refuse.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-26T16:00:00.000Z') });
   const stale = followUpDue(campaign2Lead({ id: 'moved', emailTemplateId: STAFFING_CAMPAIGN.emailTemplateId }));
   const current = { ...stale, campaign: STAFFING_CAMPAIGN.name };
   assert.equal((await gate(stale, current)).code, 'campaign_completed');
@@ -156,7 +158,7 @@ test('completion is not a bulk archive: the offer-retirement migration cannot ta
 
 test('the dashboard lists completed campaigns apart from active ones, and their mapping is read-only', () => {
   const server = readSource('server.js');
-  assert.match(server, /res\.json\(\{ active: ACTIVE_CAMPAIGN_VERSION, versions: CAMPAIGN_VERSIONS, completedCampaigns: completedCampaigns\(\) \}\);/);
+  assert.match(server, /res\.json\(\{ active: ACTIVE_CAMPAIGN_VERSION, current: \{ industrial_staffing: currentLiveCampaignVersion\(\) \},\s+versions: CAMPAIGN_VERSIONS, completedCampaigns: completedCampaigns\(\) \}\);/);
   assert.match(server, /const completed = completedCampaignByLabel\(internalCampaignId\);\n  if \(completed\) return res\.status\(409\)/);
   const html = readSource('public/index.html');
   assert.match(html, /if \(completed\) \{ completedRows\.push\(\{ \.\.\.row, completed \}\); return false; \}/,

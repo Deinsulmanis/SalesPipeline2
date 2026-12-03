@@ -233,16 +233,28 @@ const REJECTION_MARKERS = [
   ['stop_contact', /\b(?:stop (?:emailing|contacting)|don'?t contact|do not contact|leave us alone)\b/i],
 ];
 
+// An opt-out phrase is an opt-out wherever the prospect wrote it. Every entry is
+// decided here, before any model is asked (owner decision 2026-11-29: "stop",
+// "remove", "unsubscribe" and their common variants are an unsubscribe).
 const UNSUBSCRIBE_MARKERS = [
   ['unsubscribe', /\b(?:unsubscribe|opt[- ]?out)\b/i],
+  // "un-subscribe", "un subscribe", "unsub", "unsubscribed", "opting out",
+  // "opt me out". Misspellings are matched separately (isUnsubscribeTypo).
+  ['unsubscribe_variant', /\b(?:un[-\s]subscrib(?:e|ed|ing)|unsubscrib(?:ed|ing)|unsub)\b|\bopt(?:ing|ed)?[-\s](?:(?:me|us)[-\s])?out\b/i],
   ['remove_me', /\bremove me\b/i],
   ['take_me_off', /\btake me off\b/i],
+  ['take_my_address_off', /\btake\s+(?:my|our)\s+(?:name|e-?mail(?:\s+address)?|address)\s+off\b/i],
+  ['remove_my_address', /\b(?:remove|delete)\s+(?:my|our)\s+(?:name|e-?mail(?:\s+address)?|address|contact\s+info(?:rmation)?)\b/i],
+  ['remove_from_list', /\bremove\s+(?:(?:this\s+(?:e-?mail|address)|my\s+(?:name|e-?mail|address))\s+)?from\s+(?:(?:your|the|this|all|any|future)\s+)?(?:(?:mailing|e-?mail|contact|distribution|marketing)\s+)?lists?\b/i],
   // "Please remove us from your mailing list." — the production phrasing that
   // the older `remove me` token missed, so the message fell through to Haiku
   // and was stored as needs_human instead of a hard opt-out.
   ['remove_us', /\b(?:please\s+)?(?:remove|take)\s+us(?:\s+(?:from|off))?\b/i],
   ['mailing_list', /\b(?:remove|take)\s+(?:me|us|my (?:name|email|address)|this (?:email|address))\s+(?:from|off)(?:\s+\w+){0,6}\s+(?:your\s+)?(?:mailing|email|contact)\s+list\b/i],
-  ['stop_emailing', /\bstop emailing(?:\s+me)?\b/i],
+  ['stop_emailing', /\bstop\s+(?:e-?mailing|mailing|spamming)(?:\s+(?:me|us))?\b/i],
+  // "Stop sending me these", "stop sending emails". An object is required: a
+  // staffing agency also writes "we had to stop sending candidates there".
+  ['stop_sending', /\bstop\s+sending\s+(?:me\b|us\b|(?:(?:these|this|those|your|any|more|the)\s+)*(?:e-?mails?|messages?|mail|spam|junk|solicitations?)\b|(?:these|this|those)\s*(?=[.!,;]|$))/im],
   ['dont_contact', /\b(?:please\s+)?don'?t contact me(?:\s+again)?\b/i],
   ['dont_email_again', /\b(?:don'?t|do not) email me(?:\s+again)?\b/i],
   ['do_not_contact_me', /\bdo not contact me\b/i],
@@ -291,20 +303,109 @@ const firstMatch = (markers, text) => {
   return '';
 };
 
+// ── EXPLICIT OPT-OUT ────────────────────────────────────────────────────────
+// Three deterministic shapes, all read from the prospect's own words only:
+//   1. an opt-out phrase anywhere (UNSUBSCRIBE_MARKERS);
+//   2. a near-miss spelling of "unsubscribe" ("unsuscribe", "unsubcribe");
+//   3. a bare command, "stop" or "remove", when it IS the message: the first
+//      line is only that word (with "please" or "thanks") and whatever follows
+//      is no longer than a signature.
+// "Stop" inside a sentence ("stop by", "we had to stop hiring") is none of them.
+
+// Edit distance with adjacent transposition, cut off above `limit`.
+function editDistance(a, b, limit) {
+  if (Math.abs(a.length - b.length) > limit) return limit + 1;
+  let twoBack = null;
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      let value = Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + cost);
+      if (twoBack && i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        value = Math.min(value, twoBack[j - 2] + 1);
+      }
+      current.push(value);
+    }
+    twoBack = previous;
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+/**
+ * A misspelled "unsubscribe". The word must start "un" or "us", be about as
+ * long, and be within two edits. "subscribe" does not start that way, so a
+ * prospect who writes "I never subscribed" is not opted out by this rule.
+ */
+function isUnsubscribeTypo(word) {
+  const token = String(word || '').toLowerCase().replace(/-/g, '');
+  if (token.length < 8 || token.length > 13 || !/^u[ns]/.test(token)) return false;
+  return token !== 'unsubscribe' && editDistance(token, 'unsubscribe', 2) <= 2;
+}
+
+function hasUnsubscribeTypo(text) {
+  return (String(text || '').match(/[A-Za-z]+(?:-[A-Za-z]+)*/g) || []).some(isUnsubscribeTypo);
+}
+
+// Device and mail-app signatures. iPhone Mail sends HTML alone, so "Stop" and
+// "Sent from my iPhone" arrive as one flattened line. Used only to decide
+// whether a message is nothing but a command; never to match a phrase.
+const DEVICE_SIGNATURES = [
+  /\bsent (?:from|via|using|with) (?:my |the |a |an )?[^\n]{1,80}/gi,
+  /\bget outlook for [^\n]{1,80}/gi,
+];
+const COMMAND_PADDING = '(?:please|pls|plz|kindly|now|it|this|these|all|thanks|thank you|thx|ty|regards|best regards|kind regards|best)';
+const BARE_OPT_OUT_COMMAND = new RegExp(`^(?:${COMMAND_PADDING} )*(stop|remove)(?: ${COMMAND_PADDING})*$`);
+const GREETING_LINE = /^(?:hi|hello|hey|dear|good (?:morning|afternoon|evening))\b[^\n]{0,40}$/i;
+const MAX_SIGNATURE_LINES = 12;
+const MAX_SIGNATURE_CHARS = 800;
+
+/** 'bare_stop' / 'bare_remove' when the message is only that command (plus a signature), else ''. */
+function bareOptOutCommand(text) {
+  let cleaned = String(text || '').replace(/\r/g, '');
+  for (const pattern of DEVICE_SIGNATURES) cleaned = cleaned.replace(pattern, '\n');
+  const lines = cleaned.split('\n').map(line => line.trim()).filter(Boolean);
+  if (lines.length > 1 && GREETING_LINE.test(lines[0])) lines.shift();
+  if (!lines.length) return '';
+  const head = lines[0].toLowerCase().replace(/[^a-z\s]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const command = BARE_OPT_OUT_COMMAND.exec(head);
+  if (!command) return '';
+  const rest = lines.slice(1);
+  if (rest.length > MAX_SIGNATURE_LINES || rest.join('\n').length > MAX_SIGNATURE_CHARS) return '';
+  return command[1] === 'stop' ? 'bare_stop' : 'bare_remove';
+}
+
+const subjectWithoutPrefixes = subject => String(subject || '').replace(/^(?:\s*(?:re|fwd?|aw|tr)\s*:\s*)+/i, '').trim();
+
+/**
+ * The opt-out signal in a message, or ''. Text only: no model, no CRM state.
+ * The subject counts for phrases as it always has; it counts as a bare command
+ * only when the message has no body at all.
+ */
+function explicitOptOutSignal(text, { subject = '' } = {}) {
+  const own = String(text || '');
+  const body = `${subject}\n${own}`.trim();
+  if (!body) return '';
+  return firstMatch(UNSUBSCRIBE_MARKERS, body)
+    || (hasUnsubscribeTypo(body) ? 'unsubscribe_misspelled' : '')
+    || bareOptOutCommand(own)
+    || (own.trim() ? '' : bareOptOutCommand(subjectWithoutPrefixes(subject)));
+}
+
 /**
  * Fail-safe phrase detectors. These do not call a model and do not consult CRM
  * state. They exist so an explicit opt-out or rejection cannot be lost just
  * because Haiku is down, rate-limited, or uncertain.
  */
 function hasExplicitUnsubscribePhrase(text, { subject = '' } = {}) {
-  const body = `${subject}\n${String(text || '')}`.trim();
-  return Boolean(body) && Boolean(firstMatch(UNSUBSCRIBE_MARKERS, body));
+  return Boolean(explicitOptOutSignal(text, { subject }));
 }
 
 function hasExplicitNegativePhrase(text, { subject = '' } = {}) {
   const body = `${subject}\n${String(text || '')}`.trim();
   if (!body) return false;
-  if (firstMatch(UNSUBSCRIBE_MARKERS, body)) return false;
+  if (explicitOptOutSignal(text, { subject })) return false;
   if (firstMatch(BUYING_INTENT_MARKERS, body)) return false;
   return Boolean(firstMatch(REJECTION_MARKERS, body));
 }
@@ -564,7 +665,7 @@ function classifyReplyText(text, { subject = '', currentEmail = '', year = null,
   }
 
   // 3. An explicit opt-out is unambiguous and outranks everything human.
-  const unsubscribe = firstMatch(UNSUBSCRIBE_MARKERS, body);
+  const unsubscribe = explicitOptOutSignal(text, { subject });
   if (unsubscribe) {
     signals.push(unsubscribe);
     return result(REPLY_STATE.NEGATIVE, { reason: 'unsubscribe_request', confidence: 'high' });
@@ -805,5 +906,6 @@ module.exports = {
   extractReturnDate, extractRecontactDate, extractProposedEmail, malformedEmailReason, isUsableReplyIdentity,
   legacyTagsFrom, stateFromLegacyTag,
   hasExplicitUnsubscribePhrase, hasExplicitNegativePhrase, UNSUBSCRIBE_MARKERS, REJECTION_MARKERS,
+  explicitOptOutSignal, bareOptOutCommand, isUnsubscribeTypo,
   ALREADY_HANDLED_MARKERS, WRONG_PERSON_MARKERS,
 };
