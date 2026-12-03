@@ -20,7 +20,7 @@ _STATES = ("alabama|alaska|arizona|arkansas|california|colorado|connecticut|dela
 # "a ___ company" where the blank only describes the firm (trade, ownership type, place), not a parent brand
 GENERIC_COMPANY = re.compile(r"(?i)^an? (.* )?(security|services?|guard|guarding|protection|protective|patrol|private|investigat\w*|"
                              r"veteran|owned|minority|women|woman|family|local|independent|national|american|us|usa|u\.s\.|"
-                             r"cities|city|county|metro|valley|bay|area|state|region|" + _STATES + r")( .*)? company$")
+                             r"cities|city|county|metro|valley|bay|area|state|region|global|[a-z]+-based|based|leading|premier|growing|full-service|trusted|" + _STATES + r")( .*)? company$")
 
 
 def ownership_phrases(text, company_name):
