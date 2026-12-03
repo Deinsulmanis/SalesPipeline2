@@ -318,3 +318,39 @@ test('every operational summary names its scope; retired telemetry panels are la
   assert.match(browserSrc, /<select id="funnel-scope" aria-label="Analytics scope"/);
   assert.match(browserSrc, /scope: document\.getElementById\('funnel-scope'\)\?\.value \|\| 'active'/);
 });
+
+test('delivery failure rate counts every final failure beside the hard-bounce rate (2026-12-02)', () => {
+  const ids = ['h', 'p', 't', 'u', 'd', 'a', 'r', 'ok'];
+  const leads = ids.map(id => staffing(id));
+  const failed = (id, deliveryClass, finalFailure = true) => ({ eventId: `gmail-delivery:primary:${id}`, sourceLeadId: id, leadId: `CE-${id}`,
+    eventType: finalFailure ? 'email_delivery_failed' : 'email_delivery_deferred', occurredAt: '2026-09-28T17:00:00.000Z',
+    metadata: JSON.stringify({ senderInboxId: 'primary', deliveryClass, finalFailure }) });
+  const bounceRow = id => ({ eventId: `gmail-bounce:primary:b-${id}:${id}`, sourceLeadId: id, leadId: `CE-${id}`, eventType: 'email_bounced',
+    occurredAt: '2026-09-28T17:00:00.000Z', metadata: JSON.stringify({ senderInboxId: 'primary', deliveryClass: 'recipient_invalid' }) });
+  const retraction = { eventId: 'bounce-retraction:gmail-bounce:primary:b-r:r', sourceLeadId: 'r', leadId: 'CE-r', eventType: 'email_bounce_retracted',
+    occurredAt: '2026-09-29T00:00:00.000Z', metadata: JSON.stringify({ retractsEventId: 'gmail-bounce:primary:b-r:r',
+      decision: 'retract_non_recipient_bounce', retractedBy: 'operator', deliveryClass: 'sender_auth_failure' }) };
+  const activities = [
+    ...ids.map(id => send(id, 'initial_email_sent', '2026-09-28T16:00:00.000Z')),
+    bounceRow('h'), failed('p', 'policy_rejection'), failed('t', 'undelivered_temporary'), failed('u', 'undelivered_unspecified'),
+    failed('d', 'temporary_provider_delay', false),
+    { eventId: 'gmail-sender-auth:primary:a', sourceLeadId: 'a', leadId: 'CE-a', eventType: 'sender_auth_delivery_failure',
+      occurredAt: '2026-09-28T17:00:00.000Z', metadata: JSON.stringify({ senderInboxId: 'primary', finalFailure: true }) },
+    bounceRow('r'), retraction,
+  ];
+  const result = buildSenderAnalytics({ leads, activities, now: new Date('2026-10-01T20:00:00.000Z'), senders: [{ id: 'primary', dailyLimit: 60 }] });
+  const primary = result.senders[0];
+  assert.equal(primary.firstSends, 8);
+  assert.equal(primary.bouncedLeads, 1, 'hard bounces only; the retracted one is out');
+  assert.equal(primary.deliveryFailedLeads, 4, 'hard + policy + final temporary + code-less; no delay, no sender-auth, no retracted');
+  assert.equal(primary.bounceRate, 12.5);
+  assert.equal(primary.deliveryFailureRate, 50);
+  assert.equal(result.totals.deliveryFailedLeads, 4);
+  assert.equal(result.totals.deliveryFailureRate, 50);
+  assert.equal(result.totals.bounceRate, 12.5);
+  const empty = buildSenderAnalytics({ leads: [], activities: [], senders: [{ id: 'deniels', dailyLimit: 20 }] });
+  assert.equal(empty.senders[0].deliveryFailureRate, null, 'no first sends: unknown, not 0%');
+  assert.match(browserSrc, /<th title="Leads with a hard bounce ÷ first sends">Bounce rate<\/th>/);
+  assert.match(browserSrc, /Delivery failure rate<\/th>/);
+  assert.match(browserSrc, /<td>\$\{pct\(row\.bounceRate\)\}<\/td><td>\$\{pct\(row\.deliveryFailureRate\)\}/);
+});

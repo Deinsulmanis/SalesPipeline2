@@ -75,7 +75,7 @@ const { latestResponseAt } = require('./integrations/prospect-response');
 // Stage 1 Supabase mirror. Optional and non-blocking: the agent's authoritative
 // write is the Google Sheets append above it, and this cannot affect it.
 const { mirrorEventsInBackground } = require('./integrations/supabase-mirror');
-const { mirrorCycleSnapshotInBackground, outreachStateMode, applyLeadChange,
+const { mirrorCycleSnapshotInBackground, outreachStateMode, applyLeadChange, applyLeadChanges,
   readOutreachCorpus, sheetsFallbackAllowed, outreachWriteAuthority, getOutreachLeadById } = require('./integrations/outreach-state');
 const { freshLeadFromSnapshot, createFreshSendStateLoader } = require('./integrations/fresh-send-state');
 const { buildSendRunPlan } = require('./integrations/send-run-plan');
@@ -122,7 +122,8 @@ const { mailboxLeadScope } = require('./integrations/mailbox-conversation-owners
 const {
   createClientCapacityState, clientSendCountsToday, clientCapacityVerdict, recordClientSend, clientCapacitySnapshot,
 } = require('./integrations/clients/capacity');
-const { DEFAULT_CLIENT_ID } = require('./integrations/clients/registry');
+const { DEFAULT_CLIENT_ID, offboardedClientIds } = require('./integrations/clients/registry');
+const { planDeliveryLeadOutcomes } = require('./integrations/delivery-lead-outcome');
 const { PLACEMENT_TEST_EVENT, PLACEMENT_TEST_CLIENT, PLACEMENT_TEST_RECIPIENTS, validPlacementLabel, placementMessage, placementSenders, runPlacementTest } = require('./integrations/placement-test');
 const { clientSendBlock } = require('./integrations/clients/send-policy');
 const { clientSendWindowVerdict } = require('./integrations/clients/send-windows');
@@ -2862,7 +2863,6 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
   // shadow. Collected only after the authoritative decision is persisted.
   const agentV2ShadowCandidates = [];
   const scaleLabDrafts = [];
-  const bouncesByLead = new Map();
   const pendingHistory = new Map();
   const observedStateBySender = new Map();
 
@@ -3418,7 +3418,7 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
   // The caller advances checkpoints only AFTER bounce writes and durable
   // suppression have also succeeded. Returning the pending cursors here keeps
   // a crash between reply and bounce processing replayable and idempotent.
-  return { ok: failedSenderIds.size === 0, failedSenderIds, bouncesByLead,
+  return { ok: failedSenderIds.size === 0, failedSenderIds,
     pendingHistory, observedStateBySender };
 }
 
@@ -4493,44 +4493,85 @@ async function checkForBounce(lead) {
   }
 }
 
-async function runBounceCheckPass(leads, observedBounces = null) {
-  const candidates = leads.filter(l => l.emailStatus === 'emailed' && isValidEmail(l.email));
-  if (!candidates.length) {
-    console.log('[BounceCheck] No emailed leads to check.\n');
+// Bounce-check pass: the observer's committed delivery events become lead state.
+// mailbox-observation-events.js records email_bounced / email_delivery_failed
+// rows and suppresses hard bounces, but never writes a lead (by design). This
+// pass reads those rows from the cycle's ledger, which includes the rows the
+// reply pass just committed, and applies delivery-lead-outcome.js: a [BOUNCED]
+// or [DELIVERY BLOCKED] note, emailStatus done, Stage Done only from an
+// automation stage. It suppresses nothing: the observer suppressed every hard
+// bounce, and a policy refusal suppresses nothing. A check-only pass writes
+// everything outstanding; a send run writes a few, so a backlog never delays
+// its sends. Every write is compare-and-set against this cycle's lead.
+const BOUNCE_LEAD_WRITES_PER_CHECK = 200;
+const BOUNCE_LEAD_WRITES_PER_SEND_RUN = 10;
+const OFFBOARDED_CLIENT_IDS = offboardedClientIds();
+
+// An offboarded client's lead, or one whose owner cannot be resolved, takes the
+// note alone: its stage and status are history, not live sequence state.
+function deliveryOutcomeNoteOnly(lead) {
+  const owner = resolveLeadClient(lead);
+  return !owner.ok || OFFBOARDED_CLIENT_IDS.has(owner.clientId);
+}
+
+async function runBounceCheckPass(leads, activities = []) {
+  const plans = planDeliveryLeadOutcomes({ leads, activities, noteOnly: deliveryOutcomeNoteOnly });
+  if (!plans.length) {
+    console.log('[BounceCheck] 0 unrecorded bounces / 0 unrecorded delivery blocks in the observer ledger\n');
     return;
   }
-  console.log(`[BounceCheck] Checking ${candidates.length} lead${candidates.length === 1 ? '' : 's'} for bounces...`);
-
-  let bounced = 0;
-  for (const lead of candidates) {
-    // Normal runtime reuses the mailbox-level observation from ReplyCheck.
-    // The legacy targeted probe remains available only for isolated callers.
-    const isBounced = observedBounces instanceof Map
-      ? observedBounces.has(lead.id)
-      : await withAuth(() => checkForBounce(lead));
-    if (isBounced !== true) continue;
-
-    const company = cleanCompanyName(lead.company) || lead.email;
-    console.log(`  ⚠ Bounce detected → ${lead.email} (${company}) — marking Done`);
-    lead.emailStatus = 'done';
-
-    if (!DRY_RUN) {
-      await withAuth(async () => {
-        const rowNum = await resolveRow(lead.id);
-        if (!rowNum) {
-          console.warn(`[BounceCheck] lead ${lead.id} (${lead.email}) no longer in sheet — skipping write.`);
-          return;
-        }
-        await applyLeadChange(lead.id, {
-          stage: 'Done', emailStatus: 'done', notes: prependNote(lead.notes, '[BOUNCED]'),
-        }, { row: rowNum, sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
-      });
-      await withAuth(() => addSuppression(lead.email, 'bounce', lead.company, 'bounce-auto'));
-    }
-    bounced++;
+  const limit = CHECK_ONLY ? BOUNCE_LEAD_WRITES_PER_CHECK : BOUNCE_LEAD_WRITES_PER_SEND_RUN;
+  const batch = plans.slice(0, limit);
+  const deferred = plans.length - batch.length;
+  const describe = plan => `${plan.leadId} ${plan.tag} via ${plan.senderInboxId || 'unknown inbox'} `
+    + `(${plan.deliveryClass}${plan.enhancedCode ? ` ${plan.enhancedCode}` : ''}) `
+    + `${plan.from.stage || '-'}/${plan.from.emailStatus || '-'} -> ${plan.to.stage || '-'}/${plan.to.emailStatus || '-'}`;
+  for (const plan of batch) console.log(`  ⚠ ${DRY_RUN ? '[dry-run] ' : ''}${describe(plan)}`);
+  if (DRY_RUN) {
+    console.log(`[BounceCheck] [dry-run] ${batch.length} of ${plans.length} lead write(s) planned; nothing written\n`);
+    return;
   }
 
-  console.log(`[BounceCheck] ${bounced} bounce${bounced !== 1 ? 's' : ''} found / ${candidates.length} checked\n`);
+  // A failure here is logged and retried next pass: lead bookkeeping must never
+  // stop a run (the observer already suppressed and recorded every failure).
+  const results = await withAuth(async () => {
+    // One column read resolves every row; a lead that is not exactly one
+    // ColdEmail row is reported and retried next pass, never guessed.
+    const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${SHEET_NAME}!A:A` });
+    const rowsById = new Map();
+    (column.data.values || []).forEach((cells, index) => {
+      if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+    });
+    const resolvable = batch.filter(plan => (rowsById.get(plan.leadId) || []).length === 1);
+    const unresolved = batch.filter(plan => !resolvable.includes(plan))
+      .map(plan => ({ leadId: plan.leadId, status: 'failed', reason: 'lead is not exactly one ColdEmail row' }));
+    if (!resolvable.length) return unresolved;
+    const written = await applyLeadChanges(resolvable.map(plan => ({
+      leadId: plan.leadId, patch: plan.patch, row: rowsById.get(plan.leadId)[0], expectedState: plan.expectedState,
+    })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+    return [...unresolved, ...written.results];
+  }).catch(error => {
+    console.error(`[BounceCheck] lead writes failed, retried next pass: ${(error && error.message) || error}`);
+    return batch.map(plan => ({ leadId: plan.leadId, status: 'failed', reason: 'write pass failed' }));
+  });
+
+  const byLead = new Map(leads.map(lead => [lead.id, lead]));
+  const statusOf = new Map(results.map(result => [result.leadId, result]));
+  const landed = batch.filter(plan => ['succeeded', 'unchanged'].includes(statusOf.get(plan.leadId)?.status));
+  for (const plan of landed) {
+    // Follow-up selection later in this run reads the same objects.
+    const lead = byLead.get(plan.leadId);
+    if (lead) Object.assign(lead, plan.patch);
+  }
+  const failed = batch.filter(plan => !landed.includes(plan));
+  for (const plan of failed) {
+    const result = statusOf.get(plan.leadId) || {};
+    console.warn(`[BounceCheck] not written ${plan.leadId}: ${result.status || 'failed'} — ${result.reason || 'no result'}`);
+  }
+  const count = (list, outcome) => list.filter(plan => plan.outcome === outcome).length;
+  console.log(`[BounceCheck] ${count(landed, 'bounced')} bounce(s) and ${count(landed, 'delivery_blocked')} delivery block(s) `
+    + `recorded on leads (${landed.filter(plan => plan.patch.stage === 'Done').length} moved to Done); `
+    + `${failed.length} not written; ${deferred} left for the next check-only pass\n`);
 }
 
 // ── SELECTION ─────────────────────────────────────────────────────────────────
@@ -5797,7 +5838,8 @@ async function runInner() {
   await runLateReplyCheckPass(all, ownershipActivities);
 
   // Bounce-check pass — marks bounced leads Done before follow-up selection.
-  await runBounceCheckPass(all, replyObservation.bouncesByLead);
+  // Reads the observer's committed ledger: this pass's rows were appended to it.
+  await runBounceCheckPass(all, ownershipActivities);
 
   // A mailbox cursor represents all message effects, including durable bounce
   // suppression. It is the last observation write, never an early receipt.

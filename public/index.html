@@ -6393,7 +6393,13 @@ function renderSenderAnalytics(data) {
     ['genuineReplyLeads', 'Genuine'], ['positiveLeads', 'Positive'], ['bouncedLeads', 'Bounced']];
   const totals = data.totals || {};
   host.className = 'sender-table-wrap';
-  host.innerHTML = `<table class="sender-table"><thead><tr><th>Inbox</th>${cols.map(([, label]) => `<th>${esc(label)}</th>`).join('')}<th title="Genuine replies ÷ (first sends − bounced leads)">Genuine reply rate</th></tr></thead><tbody>${data.senders.map(row => `<tr><td>${esc(row.email || row.id)}${row.staffingOnly ? '<span class="sender-tag">staffing only</span>' : ''}</td>${cols.map(([key]) => `<td>${esc(String(row[key] ?? 0))}</td>`).join('')}<td>${pct(row.genuineReplyRate)}</td></tr>`).join('')}</tbody><tfoot><tr><td>All inboxes</td>${cols.map(([key]) => `<td>${key === 'remainingToday' ? '' : esc(String(totals[key] ?? 0))}</td>`).join('')}<td></td></tr></tfoot></table>`;
+  // Bounce rate counts hard bounces only. Delivery failure rate adds every other
+  // FINAL failure (policy refusals, final temporary and code-less gateway
+  // failures), so a block that never bounces still shows. Both per first send.
+  const rateHeads = '<th title="Leads with a hard bounce ÷ first sends">Bounce rate</th>'
+    + '<th title="Leads with any final delivery failure (hard bounce, policy refusal, final temporary or code-less failure) ÷ first sends">Delivery failure rate</th>';
+  const rates = row => `<td>${pct(row.bounceRate)}</td><td>${pct(row.deliveryFailureRate)}${row.deliveryFailedLeads ? ` <span class="sender-tag">${esc(String(row.deliveryFailedLeads))} failed</span>` : ''}</td>`;
+  host.innerHTML = `<table class="sender-table"><thead><tr><th>Inbox</th>${cols.map(([, label]) => `<th>${esc(label)}</th>`).join('')}${rateHeads}<th title="Genuine replies ÷ (first sends − bounced leads)">Genuine reply rate</th></tr></thead><tbody>${data.senders.map(row => `<tr><td>${esc(row.email || row.id)}${row.staffingOnly ? '<span class="sender-tag">staffing only</span>' : ''}</td>${cols.map(([key]) => `<td>${esc(String(row[key] ?? 0))}</td>`).join('')}${rates(row)}<td>${pct(row.genuineReplyRate)}</td></tr>`).join('')}</tbody><tfoot><tr><td>All inboxes</td>${cols.map(([key]) => `<td>${key === 'remainingToday' ? '' : esc(String(totals[key] ?? 0))}</td>`).join('')}${rates(totals)}<td></td></tr></tfoot></table>`;
 }
 
 function buildSendChart() {

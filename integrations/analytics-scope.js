@@ -22,7 +22,7 @@ const { calendarDay } = require('./day-key');
 
 const { outreachBlockForLead, RETIRED_OFFERS, completedCampaigns } = require('./lead-archive');
 const { CAMPAIGN_VERSIONS } = require('./campaign-versions');
-const { retractedBounceEventIds } = require('./delivery-status');
+const { retractedBounceEventIds, DELIVERY_FAILED_EVENT } = require('./delivery-status');
 
 const ANALYTICS_SCOPE = Object.freeze({ ACTIVE: 'active', HISTORICAL: 'historical' });
 const REPORTING_TIMEZONE = BUSINESS_TIMEZONE;
@@ -116,6 +116,12 @@ function parseMetadata(value) {
  *   sentToday                the same, Vancouver day of `now`, for active leads
  *   repliedLeads             leads with an inbound message observed on the inbox
  *   bouncedLeads             leads with a bounce attributed to the inbox
+ *   deliveryFailedLeads      leads with any FINAL delivery failure on the inbox:
+ *                            hard bounces (not retracted), policy refusals,
+ *                            final temporary failures and code-less gateway
+ *                            failures. Delay notices and our own sender-auth
+ *                            failures are not counted.
+ *   bounceRate / deliveryFailureRate  those leads per first send (lead grain)
  *   queued / inSequence      active workload assigned to the inbox
  *
  * replyCategoryByLead maps a lead to its canonical reply category so
@@ -133,7 +139,7 @@ function buildSenderAnalytics({ leads = [], activities = [], senders = [], reply
     status: holds.has(sender.id) ? (/archived/.test(holds.get(sender.id)) ? 'archived' : 'held') : (sender.status || ''),
     coldHold: holds.get(sender.id) || null,
     firstSends: 0, followUps: 0, sentToday: 0,
-    repliedLeads: new Set(), genuineReplyLeads: new Set(), positiveLeads: new Set(), bouncedLeads: new Set(),
+    repliedLeads: new Set(), genuineReplyLeads: new Set(), positiveLeads: new Set(), bouncedLeads: new Set(), deliveryFailedLeads: new Set(),
     queued: 0, inSequence: 0,
   }]));
   const seenMessages = new Set();
@@ -160,6 +166,9 @@ function buildSenderAnalytics({ leads = [], activities = [], senders = [], reply
     } else if (type === 'email_bounced') {
       if (retractedBounces.has(String(row.eventId || ''))) continue;
       entry.bouncedLeads.add(leadId);
+      entry.deliveryFailedLeads.add(leadId);
+    } else if (type === DELIVERY_FAILED_EVENT) {
+      if (meta.finalFailure === true) entry.deliveryFailedLeads.add(leadId);
     }
   }
   for (const lead of active) {
@@ -176,18 +185,22 @@ function buildSenderAnalytics({ leads = [], activities = [], senders = [], reply
       firstSends: entry.firstSends, followUps: entry.followUps, sends,
       repliedLeads: entry.repliedLeads.size, genuineReplyLeads: entry.genuineReplyLeads.size,
       positiveLeads: entry.positiveLeads.size, bouncedLeads: entry.bouncedLeads.size,
+      deliveryFailedLeads: entry.deliveryFailedLeads.size,
       queued: entry.queued, inSequence: entry.inSequence,
       genuineReplyRate: safePercent(entry.genuineReplyLeads.size, entry.firstSends - entry.bouncedLeads.size),
       bounceRate: safePercent(entry.bouncedLeads.size, entry.firstSends),
+      deliveryFailureRate: safePercent(entry.deliveryFailedLeads.size, entry.firstSends),
     };
   });
   const totals = result.reduce((sum, row) => {
     for (const key of ['sentToday', 'firstSends', 'followUps', 'sends', 'repliedLeads', 'genuineReplyLeads',
-      'positiveLeads', 'bouncedLeads', 'queued', 'inSequence']) sum[key] = (sum[key] || 0) + row[key];
+      'positiveLeads', 'bouncedLeads', 'deliveryFailedLeads', 'queued', 'inSequence']) sum[key] = (sum[key] || 0) + row[key];
     // Capacity counts only inboxes that can send today: active and not held.
     sum.dailyLimit = (sum.dailyLimit || 0) + (row.status === 'active' ? row.dailyLimit : 0);
     return sum;
   }, {});
+  totals.bounceRate = safePercent(totals.bouncedLeads || 0, totals.firstSends || 0);
+  totals.deliveryFailureRate = safePercent(totals.deliveryFailedLeads || 0, totals.firstSends || 0);
   return { scope: ANALYTICS_SCOPE.ACTIVE, day: today, senders: result, totals };
 }
 

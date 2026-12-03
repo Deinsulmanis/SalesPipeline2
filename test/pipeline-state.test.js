@@ -197,7 +197,9 @@ test('scenario 14/15: reopening is allowed but must never re-enter the cold sequ
 test('scenario 14b: active reply polling stays isolated from the bounded terminal watcher', () => {
   // Active polling keeps its original selector. Terminal polling is a separate,
   // once-daily path and therefore cannot re-enter the active automation flow.
-  assert.match(agent, /const candidates = leads\.filter\(l => l\.emailStatus === 'emailed' && isValidEmail\(l\.email\)\);/);
+  // (Since 9253897 the active selector reads every contacted lead; the old
+  // emailStatus === 'emailed' pin had come to match only the bounce pass.)
+  assert.match(agent, /const candidates = leads\.filter\(l => isValidEmail\(l\.email\) && \(l\.lastEmailedAt \|\| Number\(l\.emailStep\) > 0\)\);/);
   assert.match(agent, /await runLateReplyCheckPass\(all, ownershipActivities\);/);
 });
 
