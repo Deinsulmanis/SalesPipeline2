@@ -428,7 +428,8 @@ const EXCLUDE_INDUSTRIES = Object.freeze(['Staffing and Recruiting', 'Human Reso
   'Administration of Justice', 'Armed Forces', 'Law Enforcement', 'Legislative Offices', 'Public Policy Offices',
   'Military and International Affairs', 'Government Relations Services']);
 const HIRING_CANDIDATES = 30;
-const GROWTH_LIMIT = 20;            // at most 20 company rows (20 plan credits) per area
+const GROWTH_LIMIT = 15;            // at most 15 company rows (15 plan credits) per sample
+const LIVE_TARGET = 24;             // live-checked employers sent to the company search, at most
 const MAX_STAFF = 1000;
 const POSTING_DAYS = 30;
 const JOB_BOARD = /\b(?:jobs?|careers?|hiring|talent|search|indeed|ziprecruiter|monster|glassdoor)\b/i;
@@ -499,9 +500,10 @@ function confirmPostings(postings, { domain, state, now }) {
 
 /**
  * Employers hiring now and growing, in the agency's city then (once) its state.
- * GetLeads jobs search (free jobs budget) finds them; one company search per
- * area reads headcount and 12-month growth (at most GROWTH_LIMIT credits);
- * each employer's postings are then checked live (free jobs budget).
+ * GetLeads jobs search (free jobs budget) finds them and each employer's own
+ * postings are checked live (free). Only employers that pass go to the one paid
+ * company search per area (headcount and 12-month growth), with a row limit of
+ * the list's open slots: at most 15 plan credits per sample, every one a row.
  */
 async function buildHiringSample({ city, state, now = new Date(), jobs, log = () => {} }) {
   const code = String(state || '').trim().toUpperCase();
@@ -512,9 +514,9 @@ async function buildHiringSample({ city, state, now = new Date(), jobs, log = ()
   const tiers = [];
   if (label) tiers.push({ scope: 'city', area: `${label}, ${code}`, filter: { city: label } });
   tiers.push({ scope: 'state', area: STATE_NAMES[code], filter: {} });
-  const facts = new Map();
-  const confirmed = new Map();
-  const creditsUsed = { companies: 0 };
+  const checked = new Set();
+  const rows = new Map();
+  let creditsUsed = 0;
   let tier = tiers[0];
   for (const candidate of tiers.slice(0, 2)) {
     tier = candidate;
@@ -523,46 +525,49 @@ async function buildHiringSample({ city, state, now = new Date(), jobs, log = ()
     const companies = (grouped.data || [])
       .map(row => ({ name: String(row.company_name || '').trim(), domain: normDomain(row.company_domain),
         roles: Number(row.open_role_count ?? row.role_count) || 0 }))
-      .filter(row => row.domain && row.name && !excludedName(row.name) && !JOB_BOARD.test(row.name) && !confirmed.has(row.domain))
+      .filter(row => row.domain && row.name && !excludedName(row.name) && !JOB_BOARD.test(row.name) && !checked.has(row.domain))
       .sort((a, b) => b.roles - a.roles)
       .slice(0, HIRING_CANDIDATES);
-    const unknown = companies.filter(row => !facts.has(row.domain));
-    if (unknown.length) {
-      const found = await jobs.searchCompanies({ domains: unknown.map(row => row.domain), employee_profiles_on_linkedin_max: MAX_STAFF,
-        employee_growth_rate_min: 0.1, exclude_industries: [...EXCLUDE_INDUSTRIES], limit: GROWTH_LIMIT,
-        columns: ['company_name', 'company_domain', 'linkedin_employee_count_exact', 'linkedin_employee_growth_rate',
-          'employee_count_range', 'company_industry'] });
-      creditsUsed.companies += (found.data || []).length;
-      for (const row of unknown) facts.set(row.domain, null);
-      for (const row of found.data || []) {
-        const fact = companyFacts(row);
-        if (fact.domain) facts.set(fact.domain, fact);
-      }
-    }
+    // 1. Live check (free): the employer's own open postings in the state, with a link.
+    const live = new Map();
     for (const company of companies) {
-      if (confirmed.size >= MAX_ROWS) break;
-      const fact = facts.get(company.domain);
-      if (!fact || !(fact.staff <= MAX_STAFF) || !(fact.growth > 0) || EXCLUDE_INDUSTRIES.includes(fact.industry)) continue;
-      let live;
+      if (live.size >= LIVE_TARGET) break;
+      checked.add(company.domain);
+      let result;
       try {
-        live = confirmPostings((await jobs.searchCompanyJobs(company.domain, { now, days: POSTING_DAYS })).data, { domain: company.domain, state: code, now });
+        result = confirmPostings((await jobs.searchCompanyJobs(company.domain, { now, days: POSTING_DAYS })).data, { domain: company.domain, state: code, now });
       } catch (error) {
         log(`live check failed for ${company.domain}: ${error.code || error.message}`);
         throw error;
       }
-      if (!live || !live.link) continue;
-      confirmed.set(company.domain, {
-        employer: company.name, city: live.city, openRoles: live.openRoles, exampleTitle: live.exampleTitle,
-        roles: `${live.openRoles} open${live.exampleTitle ? `, e.g. ${live.exampleTitle}` : ''}`,
-        growth: `+${Math.round(fact.growth)}%`, growthValue: fact.growth, link: live.link, domain: company.domain,
-      });
+      if (result && result.link) live.set(company.domain, { company, result });
     }
-    if (confirmed.size >= MIN_ROWS) break;
+    // 2. Growth and size (paid), only for employers that passed, limited to the open slots.
+    const slots = MAX_ROWS - rows.size;
+    if (live.size && slots > 0) {
+      const found = await jobs.searchCompanies({ domains: [...live.keys()], employee_profiles_on_linkedin_max: MAX_STAFF,
+        employee_growth_rate_min: 0.1, exclude_industries: [...EXCLUDE_INDUSTRIES], limit: Math.min(GROWTH_LIMIT, slots, live.size),
+        columns: ['company_name', 'company_domain', 'linkedin_employee_count_exact', 'linkedin_employee_growth_rate',
+          'employee_count_range', 'company_industry'] });
+      creditsUsed += (found.data || []).length;
+      for (const raw of found.data || []) {
+        const fact = companyFacts(raw);
+        const hit = live.get(fact.domain);
+        if (!hit || rows.has(fact.domain) || !(fact.staff <= MAX_STAFF) || !(fact.growth > 0) || EXCLUDE_INDUSTRIES.includes(fact.industry)) continue;
+        const { company, result } = hit;
+        rows.set(fact.domain, {
+          employer: company.name, city: result.city, openRoles: result.openRoles, exampleTitle: result.exampleTitle,
+          roles: `${result.openRoles} open${result.exampleTitle ? `, e.g. ${result.exampleTitle}` : ''}`,
+          growth: `+${Math.round(fact.growth)}%`, growthValue: fact.growth, link: result.link, domain: fact.domain,
+        });
+      }
+    }
+    if (rows.size >= MIN_ROWS) break;
   }
-  const rows = [...confirmed.values()].sort((a, b) => b.openRoles - a.openRoles || b.growthValue - a.growthValue).slice(0, MAX_ROWS);
-  const base = { scope: tier.scope, area: tier.area, rows, checkedOn, freshness: checkedOn, creditsUsed: creditsUsed.companies };
-  if (rows.length < MIN_ROWS) {
-    return { ...base, status: 'too_few', reason: `only ${rows.length} growing employer${rows.length === 1 ? '' : 's'} with live postings found` };
+  const list = [...rows.values()].sort((a, b) => b.openRoles - a.openRoles || b.growthValue - a.growthValue).slice(0, MAX_ROWS);
+  const base = { scope: tier.scope, area: tier.area, rows: list, checkedOn, freshness: checkedOn, creditsUsed };
+  if (list.length < MIN_ROWS) {
+    return { ...base, status: 'too_few', reason: `only ${list.length} growing employer${list.length === 1 ? '' : 's'} with live postings found` };
   }
   return { ...base, status: 'ready' };
 }

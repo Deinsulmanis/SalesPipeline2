@@ -2,6 +2,8 @@
 
 When a prospect agency says yes to the Email 2 offer ("Want me to pull a short sample list of employers hiring in your market?"), the reply agent drafts the list in the same Gmail thread. The owner reviews and sends it. ScaleLab only.
 
+Insurance Campaign 1 leads never get this list. Their sample is a one-page PDF (renewals from state workers' comp data, or employers hiring and growing), drafted in the thread when `INSURANCE_SAMPLE_LIST_ENABLED=true`: see `docs/insurance-campaign-1.md`, "Sample list (PDF + Gmail draft)".
+
 ## Flow
 
 1. **Classify.** `scalelab-response-classification.js` returns `sample_list_request` only for a clear yes ("yes", "sure", "send it", "interested in the list", "what does that look like") when our own earlier turn in the thread offered the list. Mixed, conditional, pricing, meeting or negative replies fall through to the existing intents and reach the owner as before. The result is deterministic and high confidence, with no model call.

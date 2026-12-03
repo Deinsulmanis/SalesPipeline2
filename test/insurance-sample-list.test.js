@@ -207,7 +207,7 @@ test('S6. selection: industrial classes first, other classes only to reach 10, a
 });
 
 // ── hiring and growing ───────────────────────────────────────────────────────
-test('S7. hiring: employer-posted live postings, growing, under 1,000 staff; at most 20 company credits per area', async () => {
+test('S7. hiring: employer-posted live postings, growing, under 1,000 staff; at most 15 company credits per sample, only for live employers', async () => {
   const jobs = fakeJobs({ extraCompanies: [{ company_name: 'Valley Staffing Partners', company_domain: 'valleystaffing.example', open_role_count: 99 },
     { company_name: 'Phoenix Jobs Board', company_domain: 'phxjobs.example', open_role_count: 98 }] });
   const built = await sources.buildHiringSample({ city: 'Phoenix', state: 'AZ', now: NOW, jobs });
@@ -221,17 +221,25 @@ test('S7. hiring: employer-posted live postings, growing, under 1,000 staff; at 
   assert.equal(built.freshness, '2026-12-03');
   assert.equal(jobs.calls.searchCompanies.length, 1);
   const [company] = jobs.calls.searchCompanies;
-  assert.equal(company.limit, 20);
+  // Paid only for employers whose own postings were already confirmed live, limited to the open slots.
+  assert.equal(company.limit, 12);
+  assert.deepEqual(company.domains, built.rows.map(row => row.domain).sort((a, b) => Number(a.slice(7, -8)) - Number(b.slice(7, -8))));
   assert.equal(company.employee_profiles_on_linkedin_max, 1000);
   assert.ok(company.exclude_industries.includes('Staffing and Recruiting') && company.exclude_industries.includes('Insurance'));
   assert.equal(jobs.calls.searchJobs[0].region, 'AZ');
-  assert.ok(built.creditsUsed <= 20);
+  assert.equal(built.creditsUsed, 12);
+  // A big market: still at most 15 company rows (15 credits) per sample.
+  const big = fakeJobs({ companies: 40 });
+  const full = await sources.buildHiringSample({ city: 'Phoenix', state: 'AZ', now: NOW, jobs: big });
+  assert.deepEqual([full.rows.length, full.creditsUsed, big.calls.searchCompanies.length, big.calls.searchCompanies[0].domains.length], [15, 15, 1, 24]);
   // Too big, shrinking, or postings in another state: not listed, and the list fails rather than pads.
   for (const options of [{ staff: 5000 }, { growth: -0.1 }, { postingState: 'NV' }]) {
-    const none = await sources.buildHiringSample({ city: 'Phoenix', state: 'AZ', now: NOW, jobs: fakeJobs(options) });
+    const jobsFor = fakeJobs(options);
+    const none = await sources.buildHiringSample({ city: 'Phoenix', state: 'AZ', now: NOW, jobs: jobsFor });
     assert.equal(none.status, 'too_few', JSON.stringify(options));
     assert.equal(none.rows.length, 0);
     assert.equal(none.area, 'Arizona', 'it widened once, to the state');
+    if (options.postingState) assert.equal(jobsFor.calls.searchCompanies.length, 0, 'no live postings: no paid search at all');
   }
 });
 
@@ -242,6 +250,32 @@ test('S8. the GetLeads company search refuses a call without a 1 to 25 limit (cr
     await assert.rejects(client.searchCompanies({ domains: ['a.example'], limit }), { code: 'getleads_limit_required' });
   }
   assert.equal(fetched, 0);
+});
+
+test('S8b. company search rows arrive as "companies"; a paid search is never retried after a timeout', async () => {
+  const mcp = (result, { sid = 's1' } = {}) => ({ ok: true, status: 200, headers: { get: name => (name === 'Mcp-Session-Id' ? sid : null) },
+    text: async () => JSON.stringify({ jsonrpc: '2.0', id: 1, result }) });
+  const calls = [];
+  const fetchImpl = async (_url, init) => {
+    const body = JSON.parse(init.body);
+    calls.push(body.method + (body.params?.name ? `:${body.params.name}` : ''));
+    if (body.method === 'initialize') return mcp({ protocolVersion: '2025-06-18' });
+    if (body.method !== 'tools/call') return mcp({});
+    return mcp({ content: [{ type: 'text', text: JSON.stringify({ companies: [{ company_domain: 'a.example', linkedin_employee_growth_rate: 12 }], returned: 1 }) }] });
+  };
+  const client = createGetLeadsJobsClient({ env: { GETLEADS_API_KEY: 'test' }, fetchImpl, sleep: async () => {} });
+  const found = await client.searchCompanies({ domains: ['a.example'], limit: 1 });
+  assert.deepEqual(found.data, [{ company_domain: 'a.example', linkedin_employee_growth_rate: 12 }]);
+  let attempts = 0;
+  const slow = createGetLeadsJobsClient({ env: { GETLEADS_API_KEY: 'test' }, sleep: async () => {},
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.method === 'initialize') return mcp({});
+      if (body.method !== 'tools/call') return mcp({});
+      attempts += 1; const error = new Error('aborted'); error.name = 'TimeoutError'; throw error;
+    } });
+  await assert.rejects(slow.searchCompanies({ domains: ['a.example'], limit: 1 }), { code: 'getleads_timeout' });
+  assert.equal(attempts, 1, 'a possibly charged search is not repeated');
 });
 
 // ── PDF ──────────────────────────────────────────────────────────────────────

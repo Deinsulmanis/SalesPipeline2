@@ -243,11 +243,74 @@ Same classifier, router, fast-reply screen and SMS alert as every ScaleLab lead.
 carry the lead's campaign label, so the dashboard shows **Insurance Campaign 1**.
 
 - **Sample-list requests:** the staffing sample employer list never fires for an insurance lead. The routing step still
-  puts the lead on hold and creates the human follow-up task; the sample-list pass records one hand-off
-  (`insurance_campaign_1_manual_list`) and notifies the owner to build the list by hand. No employer list, GetLeads call
-  or Gmail draft is made.
+  puts the lead on hold and creates the human follow-up task. With `INSURANCE_SAMPLE_LIST_ENABLED=true` the insurance
+  PDF sample is built and drafted (next section). With it off, the sample-list pass records one hand-off
+  (`insurance_campaign_1_manual_list`) and notifies the owner to build the list by hand.
 - **Reply drafts:** an insurance reply gets a placeholder draft (`[FILL: Insurance Campaign 1 reply]`, which blocks
   Send until replaced). The staffing drafting engine and staffing product facts are never used for it.
+
+## Sample list (PDF + Gmail draft)
+
+A clear yes to the Email 2/3 offer ("Want me to send it?") gets a one-page landscape PDF and a Gmail DRAFT reply in the
+same thread, from the inbox that received the reply. The owner reviews and sends it from Gmail. Nothing here sends.
+
+**Data by hook** (company level only; no employer staff names, emails or phones; 10 to 15 rows; the area is widened once
+if under 8; never padded):
+
+| Hook | Source | Rule |
+|---|---|---|
+| `renewal_list_tx` | Texas Department of Insurance workers' comp coverage (`data.texas.gov`, dataset `c4xz-httr`) | Policies expiring 60 to 120 days out (business clock); the agency's city, then its county; contractor, manufacturing, trucking and industrial classes first |
+| `renewal_list_or` | State of Oregon workers' comp coverage (`data.oregon.gov`, dataset `q9zj-c8r2`) | Same rules; the agency's city, then its county |
+| `hiring_growth` | GetLeads `search_jobs` (free jobs quota) + one `search_companies` call (paid) | Employers hiring now in the agency's metro, then its state; each employer's own postings checked live first; the paid growth lookup only covers live-confirmed employers (at most 15 credits per sample) |
+
+Insurance agencies and brokers, staffing agencies, government and companies over 1,000 staff are excluded. The state
+data is fetched on demand (SoQL) and its freshness comes from the dataset's own "rows updated" date, cached 6 hours. A
+sample under 8 rows is a failure, not a short list.
+
+**PDF** (`pdf-lib`, standard fonts, no browser, no external API): "ScaleLab AI" header, "[Area] employers renewing
+soon | hiring and growing", "Prepared for [Agency]", the columns, the source footer ("Source: Texas Department of
+Insurance / State of Oregon public workers' comp coverage data, pulled [date]. Not endorsed or supplied by the state.
+Confirm policy dates with the employer." or "Postings checked live on [date].") and the signature line.
+
+**Draft body:** "Here you go, [first name]: [N] [area] employers [renewing in the next few months | hiring right now].
+Which of these look like the kind of accounts you want more of?" + the standard staffing compliance footer.
+
+**Automatic trigger** (`INSURANCE_SAMPLE_LIST_ENABLED=true`, inside the existing ScaleLab reply cycle, so it also needs
+`SCALELAB_REPLY_ROUTING_MODE=apply`): classify (`sample_list_request`) → route (hold + follow-up task) → the fast-reply
+queue holds the owner alert up to 10 minutes for the sample → `runSampleListPass` hands the insurance lead to
+`draftInsuranceSampleForAction` → build, store, draft, timeline → the alert text becomes "Sample list ready for
+[Agency]. Draft in Gmail." (or "Sample request from [Agency]: couldn't build the list, [reason]" with no draft) → the
+2-minute fast-reply probe sends one SMS, quiet hours 21:00 to 06:00 Pacific respected. Suppressed, opted-out, stale
+(over 72 hours) or already-drafted requests are refused; a claim is never re-run on uncertainty.
+
+**Timing:** the fast-reply probe runs every 2 minutes 06:00 to 21:00 Pacific; a new reply starts a check-only pass,
+the build takes 1 to 2 seconds for a renewal list (live state data) and the SMS goes out on the next probe. Expect 2 to
+5 minutes from reply to draft and SMS. A reply that lands in the 5 minutes before a send window (:00/:30) waits for
+that send run to finish first.
+
+**Dashboard button** (phone fallback): the Insurance Campaign 1 lead's drawer has a "Generate sample" button (full width
+on a phone). It builds the same PDF and the same draft (in the lead's latest reply thread from the receiving inbox; else
+a new thread from the lead's own inbox; with no inbox, the PDF is built and stored but not drafted), and shows a
+"Download the PDF" link plus the lead's recent samples. The button is an owner action and works with the trigger off.
+Routes: `POST /api/insurance/campaign-1/leads/:leadId/sample`, `GET /api/insurance/campaign-1/leads/:leadId/samples`,
+`GET /api/insurance/campaign-1/samples/:sampleId/pdf` (dashboard auth, checksum-verified, `private, no-store`).
+
+**Record:** every sample is a row in `insurance_sample_lists` (migration
+`supabase/migrations/20261203120000_insurance_sample_lists.sql`; RLS on, service role only): rows, freshness, pulled
+date, the PDF (base64 + SHA-256), the draft id, credits used. The lead timeline gets an
+`insurance_sample_list_generated` event ("Sample list generated") with the date, row count, data freshness and the
+sample id (the file reference).
+
+**Code:** `integrations/insurance-sample-sources.js` (data), `insurance-sample-pdf.js` (PDF), `insurance-sample-list.js`
+(build, wording), `insurance-sample-list-flow.js` (trigger + button flow), `insurance-sample-draft.js` (the one Gmail
+`drafts.create`), `insurance-sample-store.js` (storage), `insurance-sample-route.js` (button + download),
+`scalelab-reply-alerts.js` (`setSampleAlert`, the alert hold). Tests: `test/insurance-sample-list.test.js`.
+
+**First test run (2026-12-03, owner inbox only):** San Antonio TX renewal list, 15 rows (city scope), TDI data dated
+2026-11-02; Salem OR renewal list, 15 rows (Marion County scope), Oregon data dated 2026-11-03; both built in under
+1.5 seconds with 0 credits. A simulated "Yes, send it over." reply ran classification → hold → build → draft → SMS
+(Telnyx stubbed) in about 1 second of processing. The hiring sample was not completed: the 30-credit test cap was used
+up (20 credits lost to a GetLeads response-shape bug, since fixed and covered by a test; 10 on a capped retry).
 
 ## How to turn it on later
 
@@ -285,3 +348,10 @@ catch-all ordering, and a fingerprint proving Campaign 3 and Campaign 4 renders 
 byte-identical to production `041e6d8`.
 
 One registry pin was widened to name exactly this campaign (`test/jole-v3-copy.test.js`).
+
+`test/insurance-sample-list.test.js` (25 tests) covers the sample list: wording, the renewal window, TX and OR selection
+and widening, the hiring flow and its credit bound, the GetLeads response shapes, the PDF (one landscape page, text,
+links, long rows), build failures, classification, the trigger (store before draft, in-thread, compliant footer,
+timeline, one SMS, idempotent, quiet hours, refusals), the button routes and the download. The drafts pin in
+`test/same-touch-recovery.test.js` was narrowed to allow exactly one more `drafts.create` site
+(`integrations/insurance-sample-draft.js`).

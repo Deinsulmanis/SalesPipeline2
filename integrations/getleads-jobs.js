@@ -79,16 +79,22 @@ function createGetLeadsJobsClient({ env = process.env, fetchImpl = global.fetch,
         String(content || `${tool} failed`).slice(0, 200));
     }
     const parsed = JSON.parse(content || 'null');
-    if (!parsed || !Array.isArray(parsed.data)) throw codedError('getleads_invalid_response', `${tool} returned no data array`);
-    return parsed;
+    // search_jobs answers { data: [...] }; search_companies answers { companies: [...] }.
+    const rows = Array.isArray(parsed?.data) ? parsed.data
+      : tool === 'search_companies' && Array.isArray(parsed?.companies) ? parsed.companies : null;
+    if (!rows) throw codedError('getleads_invalid_response', `${tool} returned no rows array`);
+    return { ...parsed, data: rows };
   }
 
   async function withBackoff(args, tool) {
+    // A paid company search is retried only when GetLeads refused it outright
+    // (busy): a timeout or 5xx may already have been charged.
+    const canRetry = tool === 'search_companies' ? error => error.code === 'getleads_busy' : retryable;
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await callOnce(args, tool);
       } catch (error) {
-        if (!retryable(error) || attempt >= backoff.length) throw error;
+        if (!canRetry(error) || attempt >= backoff.length) throw error;
         await sleep(backoff[attempt]);
       }
     }
