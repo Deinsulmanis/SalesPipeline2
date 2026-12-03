@@ -16,7 +16,7 @@ const { STATUSES, emailStop, excludedCampaign, nextEmailDay, pushVerdict, planDa
 const { planLoad, normalizeArm } = require('../integrations/linkedin-list');
 const { createLinkedInStore } = require('../integrations/linkedin-outreach-store');
 const { createHeyReachStore } = require('../integrations/heyreach-store');
-const { loadList, runDailyPush, runSweep, trackEvent, markInmailSent, markStoppedByHand, buildSummary, MAX_STOP_ATTEMPTS, testAdd, testStop, testEvents } = require('../integrations/linkedin-runner');
+const { loadList, runDailyPush, runAutoPush, runSweep, trackEvent, markInmailSent, markStoppedByHand, buildSummary, MAX_STOP_ATTEMPTS, testAdd, testStop, testEvents } = require('../integrations/linkedin-runner');
 const { registerLinkedInOutreachRoutes } = require('../integrations/linkedin-routes');
 const { receiveHeyReachEvent, retryUnfinishedEvents, createLeadActions } = require('../integrations/heyreach-webhook');
 const { HeyReachError, createHeyReachClient } = require('../integrations/heyreach-client');
@@ -57,16 +57,17 @@ const BASE_ENV = { HEYREACH_ENABLED: 'true', HEYREACH_CAMPAIGN_ID_SIDE_BY_SIDE: 
 function harness({ leads = [], env = {}, now = at(TUESDAY) } = {}) {
   const db = createHeyReachPostgrestDouble();
   const h = { db, now, env: { ...BASE_ENV, ...env }, leads: new Map(leads.map(item => [item.id, item])), suppressed: new Set(),
-    activities: new Map(), calls: { add: [], stop: [], stopTried: 0, lookups: [], list: 0 }, addError: null, stopError: null, lookupError: null, memberIds: {}, log: [], sms: [], smsResult: null };
+    activities: new Map(), calls: { add: [], stop: [], stopTried: 0, lookups: [], list: 0 }, addError: null, stopError: null, lookupError: null, memberIds: {}, log: [], sms: [], smsResult: null,
+    status: {}, addResult: null, listError: null, sleeps: [] };
   h.store = createLinkedInStore({ env: db.env, fetchImpl: db.fetchImpl });
   h.leadMapStore = createHeyReachStore({ env: db.env, fetchImpl: db.fetchImpl });
   h.client = {
-    listCampaigns: async () => { h.calls.list += 1; return [{ id: '101', name: 'Side by side', status: 'IN_PROGRESS' }, { id: '102', name: 'Re-engage', status: 'IN_PROGRESS' },
+    listCampaigns: async () => { h.calls.list += 1; if (h.listError) throw h.listError; return [{ id: '101', name: 'Side by side', status: h.status['101'] || 'IN_PROGRESS' }, { id: '102', name: 'Re-engage', status: h.status['102'] || 'IN_PROGRESS' },
       { id: '999', name: 'API test', status: 'IN_PROGRESS' }]; },
     addLeadsToCampaign: async (campaignId, list, options) => {
       if (h.addError) throw h.addError;
       h.calls.add.push({ campaignId, leads: list, options });
-      return { added: list.length, updated: 0, failed: 0, requests: 1 };
+      return h.addResult ? { requests: 1, ...h.addResult(campaignId, list) } : { added: list.length, updated: 0, failed: 0, requests: 1 };
     },
     // HeyReach's own record of a profile: where the member id a stop needs comes from.
     getLead: async url => { h.calls.lookups.push(url); if (h.lookupError) throw h.lookupError; return { memberId: url in h.memberIds ? h.memberIds[url] : `member-${url.split('/').pop()}` }; },
@@ -78,6 +79,7 @@ function harness({ leads = [], env = {}, now = at(TUESDAY) } = {}) {
     readLeadStates: async ids => new Map(ids.filter(id => h.leads.has(id)).map(id => [id, { ...h.leads.get(id) }])),
     readSuppressedStrict: async () => h.suppressed,
     sendSms: async text => { h.sms.push(text); return h.smsResult || { sent: true, id: 'sms-1' }; }, notify: async () => ({ sent: false }),
+    sleep: async ms => { h.sleeps.push(ms); },
   };
   h.rows = () => [...db.rows.linkedin_outreach.values()];
   h.rowOf = id => db.rows.linkedin_outreach.get(id);
@@ -411,6 +413,135 @@ test('pool move: a side_by_side lead whose email sequence ended without a push j
   const summary = await buildSummary({ deps: h.deps });
   assert.deepEqual(summary.byArm.map(group => [group.key, group.pushed, group.sent, group.accepted]),
     [['re_engage', 1, 0, 0], ['re_engage_from_side_by_side', 2, 1, 1], ['side_by_side', 1, 0, 0]]);
+});
+
+// ── the unattended push: what a person checked by hand on the first day ─────
+
+test('a campaign that is not running is never pushed to: its leads wait and its slots go to the other arm', async () => {
+  const emailed = { stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', lastEmailedAt: '2026-11-30T18:00:00.000Z' };
+  const side = Array.from({ length: 12 }, (_, i) => lead(`S${i}`, emailed));
+  const back = Array.from({ length: 12 }, (_, i) => lead(`B${i}`));
+  const h = harness({ leads: [...side, ...back] });
+  await h.store.insertQueued([...side.map(item => queuedRow(item.id, { arm: 'side_by_side' })), ...back.map(item => queuedRow(item.id))]);
+  for (const status of ['PAUSED', 'DRAFT', 'FINISHED', 'CANCELED', 'FAILED', 'STARTING', 'SCHEDULED']) {
+    h.status = { 102: status };
+    const dry = await runDailyPush({ deps: h.deps });
+    assert.deepEqual([dry.summary.byArm, dry.summary.waitingReasons.campaign_not_active], [{ side_by_side: 12, re_engage: 0 }, 12], status);
+    assert.ok(dry.notes.includes(`campaign 102 (re_engage) is ${status}: nothing is pushed to it until it is running`), status);
+    assert.ok(dry.waiting.filter(item => item.reason === 'campaign_not_active').every(item => item.arm === 're_engage' && item.detail === status));
+  }
+  // The real push: nothing reaches the paused campaign.
+  h.status = { 102: 'PAUSED' };
+  await h.push();
+  assert.deepEqual(h.calls.add.map(call => [call.campaignId, call.leads.length]), [['101', 12]], 'side_by_side takes the paused arm\'s slots (12 eligible, 15 allowed)');
+  assert.equal(h.rows().filter(item => item.arm === 're_engage' && item.status === 'pushed').length, 0);
+  // Both campaigns running again: back to normal.
+  h.status = {};
+  h.now = at('2026-12-02');
+  for (const item of side) item.lastEmailedAt = '2026-12-01T18:00:00.000Z';
+  assert.deepEqual((await runDailyPush({ deps: h.deps })).summary.byArm, { side_by_side: 0, re_engage: 12 }, 'side_by_side used its leads; re_engage is pushable again');
+});
+
+test('HeyReach answering "OK, 0 added" sends the leads back to the queue; a short count is kept and reported', async () => {
+  const h = harness({ leads: Array.from({ length: 6 }, (_, i) => lead(`R${i}`)) });
+  await h.store.insertQueued(Array.from({ length: 6 }, (_, i) => queuedRow(`R${i}`, { score: 90 - i })));
+  // What the paused test campaign answered on the first day: 200 with nothing added.
+  h.addResult = () => ({ added: 0, updated: 0, failed: 0 });
+  let result = await h.push();
+  assert.deepEqual([result.pushed, result.totals.returnedToQueue, result.totals.shortfall], [0, 6, 0]);
+  assert.deepEqual(result.errors, ['campaign 102: HeyReach accepted the request but added none of 6 lead(s)']);
+  assert.ok(h.rows().every(item => item.status === 'queued' && item.pushed_at === null));
+  assert.equal(h.ledger(TUESDAY).requests_pushed, 0, 'the quota is returned');
+  // HeyReach adds some and fails some: it does not say which, so they stay pushed (never resent blind) and it is reported.
+  h.addResult = (_id, list) => ({ added: list.length - 2, updated: 0, failed: 2 });
+  result = await h.push();
+  assert.deepEqual([result.pushed, result.totals.added, result.totals.failed, result.totals.shortfall], [6, 4, 2, 2]);
+  assert.deepEqual(result.errors, ['campaign 102: HeyReach added 4, updated 0, failed 2 of 6']);
+  assert.equal(h.rows().filter(item => item.status === 'pushed').length, 6);
+  assert.equal(h.ledger(TUESDAY).requests_pushed, 6);
+  // Updated counts as taken: a lead HeyReach already had is not a shortfall.
+  const g = harness({ leads: [lead('U1'), lead('U2')] });
+  await g.store.insertQueued([queuedRow('U1'), queuedRow('U2')]);
+  g.addResult = () => ({ added: 1, updated: 1, failed: 0 });
+  result = await g.push();
+  assert.deepEqual([result.pushed, result.errors], [2, []]);
+});
+
+test('the unattended push: a clean day sends no text; any problem texts the owner with counts, never a person', async () => {
+  const setup = async (env = {}) => {
+    const leads = Array.from({ length: 20 }, (_, i) => lead(`A${i}`, { contactName: `Annabel Person${i}`, company: `Secret Co ${i}` }));
+    const h = harness({ leads, env });
+    await h.store.insertQueued(leads.map(item => queuedRow(item.id)));
+    return h;
+  };
+  // A clean day: the day's quota, no text.
+  let h = await setup();
+  let outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.result.pushed, outcome.problems, outcome.alert, h.sms.length], [15, [], null, 0]);
+  // Run again the same day (a restart, a manual push first): nothing owed, nothing pushed, no text.
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.result.pushed, outcome.problems, h.sms.length], [0, [], 0]);
+  // A weekend or blackout day: no text either.
+  h.now = at('2026-12-05');
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.result.quota.block, outcome.problems, h.sms.length], ['weekend', [], 0]);
+
+  // A campaign that is not running: its slots go to the other arm (here there is none), and the owner is told.
+  h = await setup();
+  h.status = { 102: 'PAUSED' };
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.result.pushed, outcome.problems], [0, ['campaign 102 (re_engage) is PAUSED']]);
+  assert.deepEqual(h.sms, ['ScaleLab LinkedIn auto push 2026-12-01: pushed 0 of 15. campaign 102 (re_engage) is PAUSED Open: https://crm.example.test/#linkedin']);
+
+  // HeyReach adds none, or fewer than it was sent.
+  h = await setup();
+  h.addResult = (_id, list) => ({ added: list.length - 3, updated: 0, failed: 3 });
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual(outcome.problems, ['campaign 102: HeyReach added 12, updated 0, failed 3 of 15']);
+  assert.match(h.sms[0], /^ScaleLab LinkedIn auto push 2026-12-01: pushed 15 of 15\. campaign 102: HeyReach added 12, updated 0, failed 3 of 15 Open: /);
+
+  // A passing failure (a storage blip, HeyReach unreachable) is tried once more two minutes later.
+  h = await setup();
+  h.listError = new HeyReachError('HeyReach request timed out', { retryable: true, code: 'TIMEOUT' });
+  const realList = h.client.listCampaigns;
+  let calls = 0;
+  h.client.listCampaigns = async () => { calls += 1; if (calls === 1) throw h.listError; h.listError = null; return realList(); };
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.result.pushed, outcome.problems, h.sleeps, h.sms.length], [15, [], [120000], 0], 'the retry pushed the day: no text');
+  assert.ok(h.log.some(line => /auto push failed \(TIMEOUT\); trying once more in 120s/.test(line)));
+  // Still failing on the retry: nothing pushed, and the owner is told it did not run.
+  h = await setup();
+  h.client.listCampaigns = async () => { throw new HeyReachError('HeyReach request failed (503)', { status: 503, retryable: true, code: 'REQUEST_ERROR' }); };
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.result, outcome.failure, h.sleeps.length, h.calls.add.length], [null, 'REQUEST_ERROR', 1, 0]);
+  assert.deepEqual(h.sms, ['ScaleLab LinkedIn auto push 2026-12-01: pushed 0. did not run: REQUEST_ERROR Open: https://crm.example.test/#linkedin']);
+  // A configuration error is not retried: it cannot change in two minutes.
+  h = await setup({ LINKEDIN_DAILY_CAP: 'twenty' });
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.failure, h.sleeps.length], ['configuration', 0]);
+  assert.match(h.sms[0], /did not run: configuration/);
+  // Nothing ready on a push day (the queue ran out): the owner is told once that day.
+  h = harness({ leads: [] });
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual(outcome.problems, ['no lead was ready to push today']);
+  // The owner SMS switch is off: nothing is sent, the problem is still returned and logged.
+  h = await setup({ SCALELAB_REPLY_SMS_ENABLED: 'false' });
+  h.status = { 102: 'PAUSED' };
+  outcome = await runAutoPush({ deps: h.deps });
+  assert.deepEqual([outcome.alert.sent, outcome.alert.sms, h.sms.length], [false, 'sms_disabled', 0]);
+  // No text ever names a person or a company, or carries an address.
+  for (const text of h.sms) assert.equal(/Annabel|Person|Secret Co|@/.test(text), false, text);
+});
+
+test('test mode refuses a campaign that is not running instead of reporting "added 0"', async () => {
+  const h = harness({ env: { HEYREACH_CAMPAIGN_ID_TEST: '999' } });
+  const realList = h.client.listCampaigns;
+  h.client.listCampaigns = async () => (await realList()).map(item => (item.id === '999' ? { ...item, status: 'PAUSED' } : item));
+  await assert.rejects(() => testAdd({ deps: h.deps, linkedinUrl: 'https://www.linkedin.com/in/owner-test', apply: true }),
+    error => error.code === 'test_campaign_not_active' && /The test campaign is PAUSED/.test(error.message));
+  assert.equal(h.calls.add.length, 0);
+  // The stop is not affected: HeyReach stops a lead in a paused campaign.
+  assert.equal((await testStop({ deps: h.deps, linkedinUrl: 'https://www.linkedin.com/in/owner-test', apply: true })).stopped, true);
 });
 
 // ── who is pushed, and when ─────────────────────────────────────────────────
@@ -1474,6 +1605,7 @@ test('wiring: both jobs are off by default, tracking tolerates missing tables, a
   assert.match(server, /cron\.schedule\('35 6 \* \* 1-5', \(\) => \{ runLinkedInAutoPush\(\); \}, \{ timezone: BUSINESS_TIMEZONE \}\);/);
   assert.match(server, /async function runLinkedInSweep\(\) \{\s*if \(!heyreachConfig\(\)\.enabled \|\| linkedinSweepRunning\) return;/);
   assert.match(server, /async function runLinkedInAutoPush\(\) \{\s*if \(!heyreachConfig\(\)\.enabled \|\| !linkedinConfig\(\)\.autoPushEnabled\) return;/, 'two switches, both off by default');
+  assert.match(server, /await runLinkedInSweep\(\);[^\n]*\n\s*const outcome = await linkedinRunner\.runAutoPush\(\{ deps: linkedinDeps\(\) \}\);/, 'the weekday job is the guarded unattended push, after a sweep');
   assert.match(server, /if \(\/returned 404\/\.test\(String\(error\.message\)\)\) return 'not_installed'; throw error;/, 'tracking before the tables exist is a no-op, not a failed event');
   assert.match(server, /linkedin: await linkedinDigestBlock\(day\),/);
   assert.match(server, /if \(!heyreachConfig\(\)\.enabled \|\| day !== vanDay\(\)\) return null;/, 'the owner digest carries LinkedIn only while HeyReach is on');

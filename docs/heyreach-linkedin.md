@@ -129,6 +129,18 @@ node scripts/heyreach-push-linkedin-list.js push
 
 A dry run: it prints the quota, who would be pushed and why the rest wait, and a digest. The real run is `push --apply --confirm <digest>` and is refused if the plan has changed. It needs `HEYREACH_ENABLED=true`. Nothing here starts, resumes or edits a HeyReach campaign; HeyReach refuses leads for a campaign that is not active.
 
+## Automatic weekday push
+
+With `LINKEDIN_AUTO_PUSH_ENABLED=true` (and `HEYREACH_ENABLED=true`) the server pushes the day's quota at 06:35 Pacific, Monday to Friday, before the first send window. It is the same push as the manual one (caps, arm shares, notes, claims), after a sweep, without a digest to confirm. What a person checked by hand on the first day, it checks itself:
+
+- **Only running campaigns.** A campaign that is not IN_PROGRESS (paused, draft, finished, scheduled...) gets nothing; its leads wait (`campaign_not_active`) and its slots go to the other arm. The manual dry run lists the same note.
+- **HeyReach's count.** A batch HeyReach answers with "0 added" (what a paused campaign does) goes back to the queue and its quota is returned. If HeyReach adds fewer than it was sent, the leads stay pushed (HeyReach does not say which, so nothing is resent blind) and it is reported.
+- **One retry.** A run that fails (a storage blip, HeyReach unreachable) is tried once more two minutes later. Quota and claims are durable, so a second try pushes only what is still owed. A configuration error is not retried.
+- **A text when it needs you.** The owner gets one SMS (same switches as reply alerts) when the run did not run, a campaign is not running, HeyReach came up short, or nothing was ready to push on a push day. A clean day, a weekend or a blackout day sends nothing. The text carries counts and campaign ids only, never a person.
+- The log line is `[linkedin] auto push <day>: pushed=… waiting=… quotaBlock=… problems=…`.
+
+Turning it off is `LINKEDIN_AUTO_PUSH_ENABLED=false`; the manual push keeps working either way.
+
 ## Notes
 
 `integrations/linkedin-note-variants.json` holds two connection-note variants per arm (A1 and A2 for side_by_side, B1 and B2 for re_engage). Each lead gets one of its arm's variants, chosen from its lead id so it never changes. The variables `{first_name}` and `{company}` are filled in here, per lead, before anything reaches HeyReach: the first name is the first word of the contact name after any title, and the company is written as the emails write it (cut at a `|` or a spaced dash). The variant and the rendered text are stored on the lead's row (`note_variant`, `note_text`) and the text is sent to HeyReach as the lead's custom field `linkedin_note`.

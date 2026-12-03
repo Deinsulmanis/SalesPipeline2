@@ -5,6 +5,7 @@
  *
  *   loadList        queue a reviewed list (never pushes)
  *   runDailyPush    push today's quota to HeyReach: caps first, then leads
+ *   runAutoPush     the unattended weekday push: one retry, owner text on any problem
  *   runSweep        email-side stops (take the lead out of its HeyReach
  *                   campaign), requests not accepted after 14 days, and the
  *                   InMail recommendations
@@ -33,7 +34,7 @@ const { profileKey, profileUrlFromKey } = require('./heyreach-events');
 const { vancouverDayStart } = require('./sequence-timing');
 const { planLoad } = require('./linkedin-list');
 const { ACTIVE_STATUSES, MAX_STOP_ATTEMPTS, emailStop, planDailyPush, heyreachLead, eventPatch, agingPlan, inmailPlan, summarize,
-  stopOwed, needsManualStop, manualStopText } = require('./linkedin-outreach');
+  stopOwed, needsManualStop, manualStopText, campaignAcceptsLeads } = require('./linkedin-outreach');
 const { fastReplyConfig, nextAlertTime, smsLeaksPersonal } = require('./scalelab-fast-reply');
 
 // Owner alerts for manual stops in one pass: a long HeyReach outage must not become a burst of texts.
@@ -71,6 +72,7 @@ async function resolveCampaigns({ config, deps, enabled }) {
     const found = all.find(item => String(item.id) === String(id));
     if (found) campaigns[arm] = { id: found.id, name: found.name, status: found.status };
     else notes.push(`HeyReach has no campaign ${id} (${arm})`);
+    if (found && !campaignAcceptsLeads(campaigns[arm])) notes.push(`campaign ${id} (${arm}) is ${found.status || 'not running'}: nothing is pushed to it until it is running`);
   }
   return { campaigns, notes, verified: true };
 }
@@ -122,7 +124,7 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
   if (pushRunning) throw refusal('a LinkedIn push is already running', 'push_running');
   pushRunning = true;
   const stamp = state.now.toISOString();
-  const totals = { suppressed: 0, moved: 0, reserved: 0, claimed: 0, pushed: 0, added: 0, updated: 0, failed: 0, returnedToQueue: 0, uncertain: 0, requests: 0 };
+  const totals = { suppressed: 0, moved: 0, reserved: 0, claimed: 0, pushed: 0, added: 0, updated: 0, failed: 0, returnedToQueue: 0, uncertain: 0, shortfall: 0, requests: 0 };
   const errors = [];
   try {
     // Queued leads that may never be pushed leave the queue. Nothing is sent for them.
@@ -162,11 +164,32 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
         }
         totals.claimed += claimed.length;
         if (!claimed.length) continue;
+        // Leads HeyReach certainly did not take go back to the queue, and their quota is returned.
+        const returnToQueue = async () => {
+          for (const item of claimed) {
+            const back = await deps.store.transition(item.leadId, { status: 'pushed', pushed_at: stamp },
+              { status: 'queued', pushed_at: null, heyreach_campaign_id: '', note_variant: '', note_text: '' }).catch(() => null);
+            if (back) { totals.returnedToQueue += 1; unused += 1; }
+          }
+        };
         try {
           const result = await deps.getClient().addLeadsToCampaign(campaignId, claimed.map(item => heyreachLead(item, noteField)),
             { linkedInAccountId: config.linkedInAccountId || null });
-          totals.pushed += claimed.length; totals.requests += result.requests;
+          totals.requests += result.requests;
+          const accounted = result.added + result.updated;
+          if (accounted === 0 && result.failed === 0) {
+            // "OK" with nothing added: what a campaign that is not running answers. Nothing reached it.
+            errors.push(`campaign ${campaignId}: HeyReach accepted the request but added none of ${claimed.length} lead(s)`);
+            await returnToQueue();
+            continue;
+          }
+          totals.pushed += claimed.length;
           totals.added += result.added; totals.updated += result.updated; totals.failed += result.failed;
+          if (accounted < claimed.length) {
+            // HeyReach does not say which ones; they stay pushed (never resent blind) and the owner is told.
+            totals.shortfall += claimed.length - accounted;
+            errors.push(`campaign ${campaignId}: HeyReach added ${result.added}, updated ${result.updated}, failed ${result.failed} of ${claimed.length}`);
+          }
           await deps.leadMapStore.upsertLeadMap(claimed.map(item => ({ profile_key: item.profileKey, lead_id: item.leadId, email: item.email,
             heyreach_campaign_id: campaignId, heyreach_campaign_name: item.campaignName, source: 'push', batch_id: `daily-${todayKey}` })))
             .catch(error => errors.push(`profile mapping not stored for ${claimed.length} lead(s): ${short(error)}; their events match by email`));
@@ -174,16 +197,12 @@ async function runDailyPush({ deps, apply = false, confirm = '', unattended = fa
           const definite = error instanceof HeyReachError && !error.retryable;
           errors.push(`campaign ${campaignId}: ${short(error)}`);
           if (!definite) { totals.uncertain += claimed.length; continue; }   // may have arrived: stays pushed, quota stays spent
-          for (const item of claimed) {
-            const back = await deps.store.transition(item.leadId, { status: 'pushed', pushed_at: stamp },
-              { status: 'queued', pushed_at: null, heyreach_campaign_id: '', note_variant: '', note_text: '' }).catch(() => null);
-            if (back) { totals.returnedToQueue += 1; unused += 1; }
-          }
+          await returnToQueue();
         }
       }
     }
     if (unused) await deps.store.releasePushes(todayKey, unused).catch(error => errors.push(`quota not returned: ${short(error)}`));
-    deps.log(`daily push ${todayKey}: reserved=${totals.reserved} pushed=${totals.pushed} returned=${totals.returnedToQueue} uncertain=${totals.uncertain} suppressed=${totals.suppressed} moved=${totals.moved}`);
+    deps.log(`daily push ${todayKey}: reserved=${totals.reserved} pushed=${totals.pushed} added=${totals.added} updated=${totals.updated} failed=${totals.failed} shortfall=${totals.shortfall} returned=${totals.returnedToQueue} uncertain=${totals.uncertain} suppressed=${totals.suppressed} moved=${totals.moved}`);
     return { dryRun: false, pushed: totals.pushed, totals, errors, ...report };
   } finally {
     pushRunning = false;
@@ -391,6 +410,74 @@ async function buildSummary({ deps }) {
       notePlaceholder: loadNoteConfig().placeholder, campaignIds: config.campaignIds, errors: config.errors } };
 }
 
+// ── The unattended weekday push ─────────────────────────────────────────────
+
+const AUTO_PUSH_RETRY_MS = 2 * 60 * 1000;
+// Refusals a retry cannot change: the configuration, the switch, another run in progress.
+const NO_RETRY = new Set(['configuration', 'INTEGRATION_DISABLED', 'push_running']);
+
+/** What went wrong in an unattended push, in short lines with counts and campaign ids only: never a person. */
+function autoPushProblems({ result, failure }) {
+  if (!result) return [`did not run: ${short(failure)}`];
+  const problems = [...(result.errors || [])];
+  const inactive = {};
+  for (const item of result.waiting || []) if (item.reason === 'campaign_not_active') inactive[item.arm] = item.detail || 'not running';
+  for (const [arm, status] of Object.entries(inactive)) {
+    const id = result.campaigns && result.campaigns[arm] ? result.campaigns[arm].id : '';
+    problems.push(`campaign ${id} (${arm}) is ${status}`);
+  }
+  for (const note of result.notes || []) if (/^HeyReach has no campaign /.test(note)) problems.push(note);
+  const quota = result.quota || {};
+  if (!quota.block && quota.allowed > 0 && result.pushed === 0 && !problems.length) problems.push('no lead was ready to push today');
+  return problems;
+}
+
+/** One owner text for an unattended push that needs attention: the same SMS switch and push channel as reply alerts. */
+async function alertAutoPush({ deps, date, pushed, allowed, problems }) {
+  const config = fastReplyConfig(deps.env);
+  const head = `ScaleLab LinkedIn auto push ${date}: pushed ${pushed}${allowed ? ` of ${allowed}` : ''}.`;
+  let text = `${head} ${problems.join('; ')}`.replace(/\S+@\S+/g, '[email]').replace(/\s+/g, ' ');
+  const link = ` Open: ${config.dashboardUrl}/#linkedin`;
+  if (text.length + link.length > 320) text = `${text.slice(0, 320 - link.length - 1)}…`;
+  text += link;
+  let sms = { sent: false, reason: 'sms_disabled' };
+  if (config.smsEnabled && deps.sendSms) sms = await deps.sendSms(text).catch(error => ({ sent: false, reason: short(error) }));
+  const push = deps.env.OWNER_PUSH_URL && deps.notify
+    ? await deps.notify({ title: 'ScaleLab LinkedIn auto push', message: text }).catch(() => ({ sent: false })) : { sent: false };
+  return { text, sent: Boolean(sms.sent || push.sent), sms: sms.sent ? 'sent' : sms.reason };
+}
+
+/**
+ * The weekday job. The same push as the manual one (caps, campaigns, notes,
+ * claims), without a digest to confirm, plus what a person did by hand on the
+ * first day: a run that fails is tried once more two minutes later (quota and
+ * claims are durable, so a second try pushes only what is still owed), and the
+ * owner is texted whenever the run fails, is blocked, pushes into a campaign
+ * that is not running, or HeyReach adds fewer leads than it was sent.
+ */
+async function runAutoPush({ deps, retryMs = AUTO_PUSH_RETRY_MS }) {
+  const sleep = deps.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms)));
+  let result = null;
+  let failure = null;
+  for (let attempt = 1; attempt <= 2 && !result; attempt += 1) {
+    try {
+      result = await runDailyPush({ deps, apply: true, unattended: true });
+    } catch (error) {
+      failure = error;
+      if (attempt === 1 && !NO_RETRY.has(error.code)) {
+        deps.log(`auto push failed (${short(error)}); trying once more in ${Math.round(retryMs / 1000)}s`);
+        await sleep(retryMs);
+      } else break;
+    }
+  }
+  const problems = autoPushProblems({ result, failure });
+  const date = result ? result.date : dayKeyOf(deps.now().getTime());
+  const alert = problems.length
+    ? await alertAutoPush({ deps, date, pushed: result ? result.pushed : 0, allowed: result ? result.quota.allowed : 0, problems })
+    : null;
+  return { result, failure: result ? null : short(failure), problems, alert };
+}
+
 // ── Test mode ────────────────────────────────────────────────────────────────
 // One named LinkedIn profile, added to (or stopped in) the test campaign
 // (HEYREACH_CAMPAIGN_ID_TEST), to prove the real API calls and the webhooks.
@@ -436,6 +523,9 @@ async function testAdd({ deps, linkedinUrl, firstName = '', lastName = '', compa
   const client = deps.getClient();
   const campaign = (await client.listCampaigns()).find(item => String(item.id) === ctx.campaignId);
   if (!campaign) throw refusal(`HeyReach has no campaign ${ctx.campaignId}.`, 'test_campaign_missing');
+  if (!campaignAcceptsLeads(campaign)) {
+    throw refusal(`The test campaign is ${campaign.status || 'not running'}: HeyReach adds no leads to a campaign that is not running. Start it in HeyReach, then try again. Nothing was sent.`, 'test_campaign_not_active');
+  }
   const result = await client.addLeadsToCampaign(ctx.campaignId, [lead], { linkedInAccountId: ctx.config.linkedInAccountId || null });
   deps.log(`test mode: one profile added to the test campaign (added=${result.added} updated=${result.updated} failed=${result.failed})`);
   return { dryRun: false, ...plan, campaign: { name: campaign.name, status: campaign.status }, added: result.added, updated: result.updated, failed: result.failed };
@@ -462,5 +552,5 @@ async function testEvents({ deps, limit = 50 }) {
     profileUrl: profileUrlFromKey(row.profile_key) || '', status: row.status, recordedAs: row.orphan_reason || (row.lead_id ? 'matched_a_lead' : ''), touchedALead: Boolean(row.lead_id) })) };
 }
 
-module.exports = { MAX_STOP_ATTEMPTS, loadList, resolveCampaigns, runDailyPush, trackEvent, markInmailSent, markStoppedByHand, runSweep, buildSummary,
-  stopInHeyReach, testAdd, testStop, testEvents };
+module.exports = { MAX_STOP_ATTEMPTS, AUTO_PUSH_RETRY_MS, loadList, resolveCampaigns, runDailyPush, runAutoPush, autoPushProblems, trackEvent, markInmailSent,
+  markStoppedByHand, runSweep, buildSummary, stopInHeyReach, testAdd, testStop, testEvents };

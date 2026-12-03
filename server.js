@@ -8878,8 +8878,11 @@ async function runLinkedInAutoPush() {
   if (!heyreachConfig().enabled || !linkedinConfig().autoPushEnabled) return;
   try {
     await runLinkedInSweep();          // take stopped leads out before adding new ones
-    const result = await linkedinRunner.runDailyPush({ deps: linkedinDeps(), apply: true, unattended: true });
-    console.log(`[linkedin] auto push ${result.date}: pushed=${result.pushed} waiting=${result.summary.waiting} quotaBlock=${result.quota.block || 'none'}`);
+    const outcome = await linkedinRunner.runAutoPush({ deps: linkedinDeps() });
+    const result = outcome.result;
+    console.log(`[linkedin] auto push ${result ? result.date : 'failed'}: pushed=${result ? result.pushed : 0}`
+      + ` waiting=${result ? result.summary.waiting : '-'} quotaBlock=${result ? (result.quota.block || 'none') : '-'}`
+      + ` problems=${outcome.problems.length}${outcome.alert ? ` ownerAlert=${outcome.alert.sent ? 'sent' : outcome.alert.sms}` : ''}`);
   } catch (error) {
     console.warn('[linkedin] auto push did not run:', String(error.message || error).slice(0, 200));
   }

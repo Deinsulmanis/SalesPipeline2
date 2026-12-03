@@ -158,6 +158,12 @@ function pushVerdict(row, lead, { suppressedEmails, activities = [], now = Date.
 // day with more follow-ups due than can be sent, the request goes to the leads
 // who are emailed first. Then lead id, so the same state gives the same list.
 // Arm B has no email day and falls through to lead id.
+// HeyReach adds leads only to a running campaign: a paused, draft or finished one
+// answers "OK, 0 added". 'unverified' is the dry-run placeholder while the
+// integration is off (a real push refuses before it gets here).
+const CAMPAIGN_RUNNING = 'IN_PROGRESS';
+const campaignAcceptsLeads = campaign => Boolean(campaign) && [CAMPAIGN_RUNNING, 'unverified'].includes(String(campaign.status || ''));
+
 const byScore = (a, b) => (Number(b.row.score) || 0) - (Number(a.row.score) || 0)
   || String((a.verdict && a.verdict.emailDay) || '').localeCompare(String((b.verdict && b.verdict.emailDay) || ''))
   || (Number(a.verdict && a.verdict.emailDueAt) || 0) - (Number(b.verdict && b.verdict.emailDueAt) || 0)
@@ -204,6 +210,7 @@ function planDailyPush({ rows, leadsById, activitiesByLead = new Map(), suppress
       const { row, lead } = item;
       const campaign = campaigns[arm];
       if (!campaign) { waiting.push({ leadId: row.lead_id, arm, reason: 'campaign_not_configured', detail: '' }); continue; }
+      if (!campaignAcceptsLeads(campaign)) { waiting.push({ leadId: row.lead_id, arm, reason: 'campaign_not_active', detail: String(campaign.status || '') }); continue; }
       const note = noteFor({ leadId: row.lead_id, arm, contactName: lead.contactName, company: lead.company }, { enabled: config.notesEnabled, config: noteConfig });
       if (note.problem) { waiting.push({ leadId: row.lead_id, arm, reason: note.problem, detail: note.variant || '' }); continue; }
       const [contactFirst = '', ...contactRest] = String(lead.contactName || '').trim().split(/\s+/);
@@ -422,7 +429,7 @@ function summarize({ rows, ledger = [], quota, credits, leadsById = new Map(), t
 
 module.exports = {
   STATUSES, ACTIVE_STATUSES, SIDE_BY_SIDE_WINDOW_BUSINESS_DAYS, NOT_ACCEPTED_AFTER_DAYS, INMAIL_AFTER_DAYS, INMAIL_TOP_SHARE,
-  MAX_STOP_ATTEMPTS, STOP_REASON_LABEL, stopOwed, needsManualStop, manualStopText,
+  MAX_STOP_ATTEMPTS, STOP_REASON_LABEL, stopOwed, needsManualStop, manualStopText, CAMPAIGN_RUNNING, campaignAcceptsLeads,
   armGroup,
   emailStop, excludedCampaign, nextEmailDay, pushVerdict, planDailyPush, heyreachLead, eventPatch, agingPlan,
   topQuarterScore, inmailPlan, summarize,
