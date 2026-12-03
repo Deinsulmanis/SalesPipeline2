@@ -4526,8 +4526,8 @@ async function runBounceCheckPass(leads, activities = []) {
   const describe = plan => `${plan.leadId} ${plan.tag} via ${plan.senderInboxId || 'unknown inbox'} `
     + `(${plan.deliveryClass}${plan.enhancedCode ? ` ${plan.enhancedCode}` : ''}) `
     + `${plan.from.stage || '-'}/${plan.from.emailStatus || '-'} -> ${plan.to.stage || '-'}/${plan.to.emailStatus || '-'}`;
-  for (const plan of batch) console.log(`  ⚠ ${DRY_RUN ? '[dry-run] ' : ''}${describe(plan)}`);
   if (DRY_RUN) {
+    for (const plan of batch) console.log(`  ⚠ [dry-run] ${describe(plan)}`);
     console.log(`[BounceCheck] [dry-run] ${batch.length} of ${plans.length} lead write(s) planned; nothing written\n`);
     return;
   }
@@ -4563,10 +4563,18 @@ async function runBounceCheckPass(leads, activities = []) {
     const lead = byLead.get(plan.leadId);
     if (lead) Object.assign(lead, plan.patch);
   }
+  // A recorded lead is printed once (it is never planned again). A lead that
+  // could not be written is retried every pass, so failures are summarised.
+  for (const plan of landed) console.log(`  ⚠ ${describe(plan)}`);
   const failed = batch.filter(plan => !landed.includes(plan));
+  const failedBy = new Map();
   for (const plan of failed) {
     const result = statusOf.get(plan.leadId) || {};
-    console.warn(`[BounceCheck] not written ${plan.leadId}: ${result.status || 'failed'} — ${result.reason || 'no result'}`);
+    const key = `${result.status || 'failed'} — ${result.reason || 'no result'}`;
+    failedBy.set(key, [...(failedBy.get(key) || []), plan.leadId]);
+  }
+  for (const [reason, ids] of failedBy) {
+    console.warn(`[BounceCheck] ${ids.length} not written (${reason}): ${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', …' : ''}`);
   }
   const count = (list, outcome) => list.filter(plan => plan.outcome === outcome).length;
   console.log(`[BounceCheck] ${count(landed, 'bounced')} bounce(s) and ${count(landed, 'delivery_blocked')} delivery block(s) `

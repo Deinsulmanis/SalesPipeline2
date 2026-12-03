@@ -132,3 +132,9 @@ test('agent: the log line counts what was recorded, not "0 bounces found"', () =
 test('agent: an offboarded client\'s lead takes the note alone', () => {
   assert.match(agentSrc, /return !owner\.ok \|\| OFFBOARDED_CLIENT_IDS\.has\(owner\.clientId\);/);
 });
+
+test('agent: a lead that keeps failing to write is summarised, not printed every pass', () => {
+  assert.match(passSrc, /for \(const plan of landed\) console\.log\(`  ⚠ \$\{describe\(plan\)\}`\);/);
+  assert.match(passSrc, /console\.warn\(`\[BounceCheck\] \$\{ids\.length\} not written \(\$\{reason\}\): /);
+  assert.doesNotMatch(passSrc, /for \(const plan of failed\) \{\n\s+const result = statusOf\.get\(plan\.leadId\) \|\| \{\};\n\s+console\.warn/);
+});
