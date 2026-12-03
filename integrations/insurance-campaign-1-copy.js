@@ -266,6 +266,49 @@ function properCaseAgency(name) {
   });
 }
 
+// ── Agency name tails ────────────────────────────────────────────────────────
+// A partner, division or tagline tail is not part of the name a reader knows
+// the agency by: the email prints the name before it. The stored value is not
+// changed, and a name with no recognised tail prints as it is stored.
+const LEGAL_FORM = '(?:inc|incorporated|llc|pllc|llp|lp|ltd|corp|corporation)';
+const LEGAL_END = new RegExp(`\\b${LEGAL_FORM}\\.?$`, 'i');
+const NAME_WORDS = /[A-Za-z0-9][\w'.]*/g;
+// Each mark matches from the first character that is not printed.
+const TAIL_MARKS = Object.freeze([
+  /\s*[™®©℠]/,                                                                     // "Fixture One™ Insurance"
+  // "a division of", "Div of", "a proud member of", "a wholly owned subsidiary of"
+  /,?\s+(?:an?\s+(?:(?:proud|independent|wholly|owned|wholly-owned)\s+){0,2})?(?:div(?:ision)?\.?|subsidiary|affiliate|member)\s+of\b/i,
+  /,?\s+(?:powered|backed)\s+by\b/i,                                               // "powered by"
+  // "an Integra Partner", "a Hub company", at the end of the name. Without a
+  // comma the article must be in lower case: "John A Fixture Company" is a name.
+  /,\s*an?\s+(?:[\w&.'-]+\s+){1,4}(?:partner|company|affiliate|member)\.?$/i,
+  /\s+an?\s+(?:[\w&.'-]+\s+){1,4}(?:[Pp]artner|[Cc]ompany|[Aa]ffiliate|[Mm]ember)\.?$/,
+  // Words after a legal form and a comma: "Fixture, Inc., independent agency".
+  new RegExp(`(?<=\\b${LEGAL_FORM}\\.?),\\s*(?!${LEGAL_FORM}\\b)(?=\\S)`, 'i'),
+]);
+// A hyphen with a space on either side, or a spaced slash, and a tagline after it.
+const TAIL_SEPARATOR = /\s+[-/]\s+|\s+-(?=\S)|(?<=\S)-\s+/g;
+
+/** An agency name without its partner, division or tagline tail. Pure. */
+function withoutNameTail(name) {
+  const cuts = [];
+  for (const mark of TAIL_MARKS) {
+    const found = mark.exec(name);
+    if (found && found.index > 0) cuts.push(found.index);
+  }
+  // "Jordan - Fixture & Associates, Inc" is one name: a single word before the
+  // separator is half of a double-barrelled name, and a legal form closes the
+  // name it belongs to.
+  for (const found of name.matchAll(TAIL_SEPARATOR)) {
+    const head = name.slice(0, found.index);
+    const tail = name.slice(found.index + found[0].length);
+    if ((head.match(NAME_WORDS) || []).length >= 2 && tail && !LEGAL_END.test(tail)) { cuts.push(found.index); break; }
+  }
+  if (!cuts.length) return name;
+  const head = name.slice(0, Math.min(...cuts)).replace(/[\s,;:/-]+$/, '');
+  return (head.match(NAME_WORDS) || []).length ? head : name;
+}
+
 // A city value that is an address fragment or not a place: refused, never repaired.
 const STREET_WORDS = /\b(?:suite|ste|avenue|ave|street|drive|dr|road|rd|blvd|boulevard|hwy|highway|floor|unit|box|lane|ln|pkwy|parkway)\b/i;
 // "St" is a street after another word ("S. Main St Keller") or glued to the
@@ -292,6 +335,8 @@ function mergeValue(name, raw) {
   if (!text) return { problem: `${name} is blank` };
   if (UNSAFE.test(text) || DASHES.test(text)) return { problem: `${name} contains an unsafe character` };
   if (/\b(?:undefined|null|n\/a|unknown|test)\b/i.test(text)) return { problem: `${name} is a placeholder` };
+  // The limit is on what the email prints: an agency name is measured without its tail.
+  if (name === 'agency') text = withoutNameTail(text);
   if (text.length > VARIABLE_LIMITS[name]) return { problem: `${name} is longer than ${VARIABLE_LIMITS[name]} characters` };
   if (name === 'first_name') {
     const initial = /^(.{2,}?) [A-Za-z]\.?$/.exec(text);
@@ -406,6 +451,6 @@ function insuranceCopyProblem({ subject = '', body = '', step } = {}) {
 module.exports = {
   INSURANCE_C1_HOOKS, LOCKED_PHRASE, REF_LINE, VARIABLE_NAMES,
   isInsuranceHook, slotProblems, currentCopyVersion, slotCopy, hookHasCopy, filledHooks,
-  variableProblem, mergeValue, hookFitProblem, insuranceCopyRenderProblem, STATE_NAMES, HOOK_STATE,
+  variableProblem, mergeValue, withoutNameTail, hookFitProblem, insuranceCopyRenderProblem, STATE_NAMES, HOOK_STATE,
   renderInsuranceCopy, insuranceCopyProblem, setInsuranceCopyForTests,
 };

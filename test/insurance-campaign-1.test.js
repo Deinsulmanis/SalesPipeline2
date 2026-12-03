@@ -1018,8 +1018,9 @@ test('I23. a lead whose values cannot fill the copy renders nothing and cannot b
   failsWith(long80, /variable refused: agency is longer than 80 characters/, [1, 3]);
   assert.equal(insurance.insuranceRenderProblem(long80), 'agency is longer than 80 characters');
   // Long names and punctuation the list really holds are merged as written.
-  const long = ownerAssigned(hookLead.renewal_list_tx({ agency: 'Fixture Benefits Group, PLLC Insurance Services an Integra Partner', city: 'North Richland Hills' }));
-  assert.match(renderInsuranceEmail(long, 3, OPTIONS).body, /If renewals aren't something Fixture Benefits Group, PLLC Insurance Services an Integra Partner goes after/);
+  // (A partner, division or tagline tail is not printed: I27.)
+  const long = ownerAssigned(hookLead.renewal_list_tx({ agency: 'Fixture, Harley, Harper & Associates Insurance and Risk Advisors, Ltd.', city: 'North Richland Hills' }));
+  assert.match(renderInsuranceEmail(long, 3, OPTIONS).body, /If renewals aren't something Fixture, Harley, Harper & Associates Insurance and Risk Advisors, Ltd\. goes after/);
   assert.match(renderInsuranceEmail(long, 2, OPTIONS).body, /a short sample of North Richland Hills employers with workers' comp renewals coming up/);
   // A lead awaiting copy is checked against the copy its hook would get; an empty slot has nothing to check.
   assert.equal(insurance.insuranceRenderProblem(hookLead.renewal_list_tx({ city: '' })), 'city is blank');
@@ -1044,8 +1045,8 @@ test('I24. merge rules: a value is tidied the way a person would type it, and th
     'DFW FIXTURE AGENCY': 'DFW Fixture Agency', 'TWFG-FIXTURE FAMILY INSURANCE': 'TWFG-Fixture Family Insurance',
     // Not all capitals: only the spacing and the legal form are tidied.
     'Fixture,  Llc': 'Fixture, LLC', 'Fixture Insurance Agency, Pllc': 'Fixture Insurance Agency, PLLC', 'Fixture Partners Llp': 'Fixture Partners LLP',
-    'Tans Fixture-  Independent Insurance Agency': 'Tans Fixture- Independent Insurance Agency', 'TWFG-Fixture Family Insurance': 'TWFG-Fixture Family Insurance',
-    'BIG / Fixture Insurance Group': 'BIG / Fixture Insurance Group', 'McFixture & Co - Insurance Services': 'McFixture & Co - Insurance Services',
+    'Fixture  Family   Insurance': 'Fixture Family Insurance', 'TWFG-Fixture Family Insurance': 'TWFG-Fixture Family Insurance',
+    'BIG / Fixture Insurance Group': 'BIG / Fixture Insurance Group',
     'Sgrc Fixture Service Inc': 'Sgrc Fixture Service Inc', 'Fixture Insurance, Inc.': 'Fixture Insurance, Inc.',
   };
   for (const [raw, expected] of Object.entries(agencies)) assert.equal(value('agency', raw), expected, raw);
@@ -1081,6 +1082,94 @@ test('I24. merge rules: a value is tidied the way a person would type it, and th
   assert.equal(profile.readInsuranceProfile(inc).vars.agency, 'FIXTURE WORTH INSURANCE AGENCY, INC.');
   assert.equal(profile.readInsuranceProfile(inc).vars.first_name, 'William C.');
   assert.equal(profile.readInsuranceProfile(hiring).vars.state, 'LA');
+});
+
+test('I27. an agency name prints without its partner, division or tagline tail; the legal form stays; the stored name is never changed', () => {
+  const printed = raw => copy.mergeValue('agency', raw).value;
+  const tails = {
+    // A partner or division phrase.
+    'Fixture Benefits Group, PLLC Insurance Services an Integra Partner': 'Fixture Benefits Group, PLLC Insurance Services',
+    'Fixture Insurance, An Alera Group Company': 'Fixture Insurance',
+    'Fixture Insurance, a division of Fixture Holdings Inc.': 'Fixture Insurance',
+    'Fixture Choice Insurance Agency Div of Fixture World Wide, Inc.': 'Fixture Choice Insurance Agency',
+    'Fixture Agency LLC, a wholly owned subsidiary of Fixture Corp': 'Fixture Agency LLC',
+    'Fixture Insurance A Proud Member of the Fixture Group': 'Fixture Insurance',
+    'Fixture Insurance Agency powered by Fixture Network': 'Fixture Insurance Agency',
+    // A separator and a tagline, a person or a place.
+    'Fixture Group - Insurance & Financial Services': 'Fixture Group',
+    'McFixture & Co - Insurance Services': 'McFixture & Co',
+    'Fixture Insurance Advisors - Betty Fixture, Agent': 'Fixture Insurance Advisors',
+    'Fixture Insurance Group LLC - Houston, TX': 'Fixture Insurance Group LLC',
+    'Fixture Insurance- Brownwood, TX': 'Fixture Insurance',
+    'Tans Fixture-  Independent Insurance Agency': 'Tans Fixture',
+    'Fixture Insurance Inc. -Summerville': 'Fixture Insurance Inc.',
+    'Fixture & Company Insurance - Since 1921': 'Fixture & Company Insurance',
+    'Fixture insurance - "The Intelligent Choice"': 'Fixture insurance',
+    "Top O' Fixture Insurance Solutions - TOFIA247": "Top O' Fixture Insurance Solutions",
+    'Fixture Agency / Business Insurance & Employee Benefits': 'Fixture Agency',
+    'Jordan - Fixture & Associates - Since 1950': 'Jordan - Fixture & Associates',
+    // A trade mark sign ends the name.
+    'Fixture One™ Insurance & Financial': 'Fixture One',
+    'Fixture & Associates RISK MANAGEMENT™': 'Fixture & Associates RISK MANAGEMENT',
+    'The Fixture’s Office®': 'The Fixture’s Office',
+    'Fixture Trust Insurance Agency LLC®': 'Fixture Trust Insurance Agency LLC',
+    // Words after a legal form and a comma.
+    'Fixture Risk Solutions, Inc., independent insurance agency and recruitment solutions firm': 'Fixture Risk Solutions, Inc.',
+    'Fixture Services LLC, DBA Fixture Insurance & Services': 'Fixture Services LLC',
+    // Capitals are tidied after the tail is gone.
+    'FIXTURE INSURANCE AGENCY - SINCE 1921': 'Fixture Insurance Agency',
+    'FIXTURE AGENCY LLC®': 'Fixture Agency LLC',
+  };
+  for (const [raw, expected] of Object.entries(tails)) assert.equal(printed(raw), expected, raw);
+  assert.deepEqual(Object.keys(tails).map(copy.withoutNameTail).filter((name, i) => name === Object.keys(tails)[i]), [], 'every one of these has a tail');
+
+  // Not a tail: the name prints as it is stored.
+  const whole = [
+    'TWFG-Fixture Family Insurance', 'Harding-Fixture-Drawert-Tinch Insurance Agency, Inc.', 'Insurance Agency of Mid-Fixture, Inc',
+    'Jordan - Fixture & Associates, Inc',           // one word before the hyphen: a double-barrelled name
+    'Fixture Insurance - Fixture Agency, LLC',      // the legal form closes the name it belongs to
+    'BIG / Fixture Insurance Group', 'J. Fixture Insurance Group/Fixture Commercial Insurance Group', 'Pathfinder/LL&D Fixture Group',
+    'A For The Fixture Insurance Agency, Inc.', 'John A Fixture Company', 'Fixture and Sons A Family Company',
+    'Fixture & Stults Co., Inc.', 'Fixture Murphy & Company, LLP', 'Fixture, Bastian and Cartwright, LP', 'Fixture, Gordon & Sands, Inc.',
+    'Fixture Insurance, Inc., LLC', 'Insure Fixture Group (IFG)', 'Fixture Insurance Agency Belton, TX',
+    'Division of Fixture Insurance', 'Fixture Insurance Service of Texas', 'Kinghorn Fixture Agency of Beaufort, LLC.',
+  ];
+  for (const name of whole) {
+    assert.equal(copy.withoutNameTail(name), name, name);
+    assert.equal(printed(name), name, name);
+  }
+
+  // The 80 characters are counted on what the email prints.
+  const longTail = 'Fixture Risk Solutions, Inc., independent insurance agency and recruitment solutions firm';
+  assert.ok(longTail.length > 80);
+  assert.equal(copy.variableProblem('agency', longTail), null);
+  assert.equal(copy.variableProblem('agency', `${'Fixture Insurance and Risk '.repeat(4)}- Since 1921`), 'agency is longer than 80 characters');
+  // A stored value that is unsafe or a placeholder is still refused whole: a tail does not launder it.
+  assert.equal(copy.variableProblem('agency', 'Fixture Agency — Since 1921'), 'agency contains an unsafe character');
+  assert.equal(copy.variableProblem('agency', 'Fixture Agency | Since 1921'), 'agency contains an unsafe character');
+  assert.equal(copy.variableProblem('agency', 'Fixture Agency - <b>Since 1921</b>'), 'agency contains an unsafe character');
+  assert.equal(copy.variableProblem('agency', 'Fixture Agency - test'), 'agency is a placeholder');
+  // Only the agency name has tails.
+  assert.equal(copy.mergeValue('city', 'Winston - Salem').value, 'Winston - Salem');
+
+  // In the email: the name without its tail, one period, and the stored value untouched.
+  const tailed = ownerAssigned(hookLead.renewal_list_tx({ agency: 'Fixture Worth Insurance, Inc., an independent agency in Fort Worth', city: 'Fort Worth' }));
+  const first = renderInsuranceEmail(tailed, 1, OPTIONS);
+  assert.match(first.body, /your role at Fixture Worth Insurance, Inc\. You'd know better than most/);
+  assert.doesNotMatch(first.body, /independent agency|\.\./);
+  assert.match(renderInsuranceEmail(tailed, 3, OPTIONS).body, /something Fixture Worth Insurance, Inc\. goes after/);
+  const partner = ownerAssigned(hookLead.hiring_growth({ agency: 'Fixture Benefits Group, PLLC Insurance Services an Integra Partner' }));
+  assert.match(renderInsuranceEmail(partner, 1, OPTIONS).body, /your role at Fixture Benefits Group, PLLC Insurance Services\. Curious whether/);
+  for (const lead of [tailed, partner]) {
+    for (const step of [1, 2, 3]) {
+      const email = renderInsuranceEmail(lead, step, OPTIONS);
+      assert.equal(validateInsuranceEmail(email, step), null);
+      assert.doesNotMatch(email.body, /Integra|independent agency/);
+    }
+    assert.equal(insurance.insuranceRenderProblem(lead), null);
+  }
+  assert.equal(profile.readInsuranceProfile(tailed).vars.agency, 'Fixture Worth Insurance, Inc., an independent agency in Fort Worth');
+  assert.equal(profile.readInsuranceProfile(partner).vars.agency, 'Fixture Benefits Group, PLLC Insurance Services an Integra Partner');
 });
 
 test('I25. assignment: a variant goes only to a lead it can render; the rest stay awaiting copy, and no later rule or approval sweeps them in', () => {

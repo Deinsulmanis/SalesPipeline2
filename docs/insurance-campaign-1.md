@@ -75,6 +75,7 @@ rewritten; the rules prepare the value at merge time (`mergeValue` in `integrati
 |---|---|---|
 | `first_name` | spacing collapsed; a trailing initial dropped; a name typed all in lower case or all in capitals gets a capital | `William C.` to `William`; `john` to `John`; `RONNY` to `Ronny`; `T.J.` and `Juan Camilo` stay |
 | `agency` | spacing collapsed; a name typed all in capitals gets proper case, keeping short letter groups and legal forms; `Llc` / `Pllc` / `Llp` written in capitals | `FORT WORTH INSURANCE AGENCY, INC.` to `Fort Worth Insurance Agency, Inc.`; `ABT INSURANCE SERVICES` to `ABT Insurance Services`; `Willcoxon,  Llc` to `Willcoxon, LLC` |
+| `agency`, tail | a partner, division or tagline tail is not printed (below) | `Fixture Group - Insurance & Financial Services` to `Fixture Group` |
 | `state` | the two-letter code is printed as the state's name | `OK` to `Oklahoma` ("employers in Oklahoma") |
 | `city` | spacing collapsed; nothing else. A value that is not a city name is refused, never repaired | `S. Main St Keller`, `Texas`, `Corpus Corpus Christi` are refused |
 | a value ending in a period, before the sentence's own period | one period, not two | "your role at Ashland Insurance, Inc. You'd know" |
@@ -82,12 +83,42 @@ rewritten; the rules prepare the value at merge time (`mergeValue` in `integrati
 A mixed-case name is left as typed. These rules belong to the copy as much as its words do: once a version has sent,
 change them only together with a new copy version, so a follow-up never reads differently from the email it follows.
 
+### Agency name display rule (owner decision 2026-12-02)
+
+An agency name that carries a partner, division or tagline tail prints only the part before the tail
+(`withoutNameTail`). The legal form (LLC, Inc.) stays. The stored name is never changed, and a name with no recognised
+tail prints as stored. The examples are invented.
+
+| Tail | Printed | Not printed |
+|---|---|---|
+| a trade mark sign (™ ® © ℠) and anything after it | `Fixture One` | `™ Insurance & Financial` |
+| "a division of", "Div of", "a subsidiary of", "an affiliate of", "a (proud) member of", "powered by", "backed by" | `Fixture Choice Insurance Agency` | `Div of Fixture World Wide, Inc.` |
+| "an X Partner", "a X company" at the end of the name (after a comma, or with the article in lower case) | `Fixture Benefits Group, PLLC Insurance Services` | `an Integra Partner` |
+| a hyphen with a space on either side, or a spaced slash, and what follows: a tagline, a person, a place | `Fixture Insurance Group LLC` | `- Houston, TX` |
+| words after a legal form and a comma | `Fixture Risk Solutions, Inc.` | `, independent insurance agency` |
+
+Guards, so that a name is never cut in half:
+
+- **one word before a hyphen or slash is not a name:** `Jordan - Fixture & Associates, Inc` and
+  `BIG / Fixture Insurance Group` print whole;
+- **a legal form closes the name it belongs to:** `Fixture Insurance - Fixture Agency, LLC` prints whole;
+- **a hyphen or slash with no space is part of the name:** `TWFG-Fixture`, `Pathfinder/LL&D Fixture Group`;
+- **"A" as a word or an initial is not a tail:** `John A Fixture Company`, `A For The Fixture Insurance Agency, Inc.`;
+- **"Agency of", "Service of" are names:** `Insurance Agency of Mid-Fixture, Inc`.
+
+Not handled, printed as stored: a bracketed abbreviation (`Insure Fixture Group (IFG)`), a place with no separator
+(`Fixture Insurance Agency Belton, TX`), two names joined by an unspaced slash.
+
+The safety checks (unsafe characters, en and em dashes, placeholders) still read the whole stored value, so a tail does
+not make an unsafe value printable. The 80-character limit is counted on what the email prints. Capitals are tidied
+after the tail is gone.
+
 ### A lead the copy cannot be rendered for
 
 `insuranceCopyRenderProblem` answers whether a lead's own values can fill a variant's subject and all three emails:
 
 - **a value cannot be merged:** a blank city (the Texas and Oregon copy names the city in every email), a city field
-  that is not a city name, a blank state (the hiring copy), an agency name longer than 80 characters;
+  that is not a city name, a blank state (the hiring copy), an agency name that prints longer than 80 characters;
 - **the hook is not for this lead:** `renewal_list_tx` is only for a lead whose state is Texas, `renewal_list_or` only
   for Oregon. Their copy offers "a short sample of {{city}} employers" from that state's renewal data.
 
