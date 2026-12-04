@@ -9,7 +9,12 @@ company HQ, has_email=true, title include Owner / CEO / President / Founder, exc
   C  industry_linkedin = "Security and Investigations"
 Union, one contact per company domain (Owner > CEO > President > Founder), each firm tagged with its sources.
 
-Writes (private, names inside): <run>/qe_raw_<A|B|C>.json, <run>/firms.json. Prints counts only.
+Profile "grow" (--profile grow, 2026-12-04 grow run): titles add General Manager / Managing Partner / Principal /
+Managing Director, NO has_email filter (each contact keeps its has_email flag; a firm prefers a contact with an email),
+and query D = new guard phrases in bio_li. Buyer order: Owner > CEO > President > Founder > Managing Partner >
+Managing Director > General Manager > Principal.
+
+Writes (private, names inside): <run>/qe_raw_<tag>.json, <run>/firms.json. Prints counts only.
 The API key comes from QUICK_ENRICH_API_KEY and is never printed or written.
 """
 import collections
@@ -22,6 +27,7 @@ import urllib.error
 import urllib.request
 
 RUN = sys.argv[1]
+PROFILE = sys.argv[sys.argv.index("--profile") + 1] if "--profile" in sys.argv else "test"
 URL = "https://app.quickenrich.io/api/employees/contact-finder"
 BASE = {
     "title": {"include": ["Owner", "CEO", "President", "Founder"], "exclude": ["Vice"]},
@@ -37,6 +43,17 @@ QUERIES = {
 }
 RANK = [("owner", re.compile(r"(?i)\bowner\b")), ("ceo", re.compile(r"(?i)\bceo\b|chief executive")),
         ("president", re.compile(r"(?i)\bpresident\b")), ("founder", re.compile(r"(?i)founder"))]
+if PROFILE == "grow":
+    BASE = {
+        "title": {"include": ["Owner", "CEO", "President", "Founder", "General Manager", "Managing Partner", "Principal",
+                              "Managing Director"], "exclude": ["Vice"]},
+        "country_code": {"include": ["US"], "exclude": []},
+        "number_of_employees": {"include": [], "exclude": ["< 5"]},
+    }
+    QUERIES = dict(QUERIES, D={"bio_li": {"include": ["security services company", "patrol services", "fire watch",
+                                                      "loss prevention officers", "uniformed security"], "exclude": []}})
+    RANK += [("managing_partner", re.compile(r"(?i)managing partner")), ("managing_director", re.compile(r"(?i)managing director")),
+             ("general_manager", re.compile(r"(?i)general manager")), ("principal", re.compile(r"(?i)\bprincipal\b"))]
 
 
 def post(body):
@@ -135,7 +152,7 @@ def main():
         stats[tag] = {"rows": len(rows), "api_total": total, "unique_firms": len(doms)}
         for r in rows:
             d = domain(r.get("company_url"))
-            if not d or not r.get("has_email"):
+            if not d or (PROFILE != "grow" and not r.get("has_email")):
                 continue
             f = firms.setdefault(d, {"domain": d, "sources": set(), "contacts": []})
             f["sources"].add(tag)
@@ -143,11 +160,12 @@ def main():
                 f["contacts"].append(r)
     out = []
     for d, f in firms.items():
-        best = sorted(f["contacts"], key=lambda c: (rank(c.get("title")), (c.get("title") or "").lower()))[0]
+        best = sorted(f["contacts"], key=lambda c: (not c.get("has_email"), rank(c.get("title")), (c.get("title") or "").lower()))[0]
         out.append({"domain": d, "sources": "".join(sorted(f["sources"])), "company_name": best.get("company_name"),
                     "company_url": best.get("company_url"), "employee_count": best.get("employee_count") or "Not Available",
                     "industry": best.get("industry"), "region_code": best.get("region_code"), "city": best.get("city"),
-                    "company_linked": best.get("company_linked"), "buyer_rank": RANK[rank(best.get("title"))][0] if rank(best.get("title")) < 4 else "other",
+                    "company_linked": best.get("company_linked"), "buyer_rank": RANK[rank(best.get("title"))][0] if rank(best.get("title")) < len(RANK) else "other",
+                    "has_email": bool(best.get("has_email")),
                     "contact": {k: best.get(k) for k in ("emp_id", "first_name", "last_name", "title", "employee_linkedin", "email_domain")},
                     "n_contacts": len(f["contacts"])})
     json.dump(log, open(os.path.join(RUN, "pull_slices.json"), "w"), indent=1)
@@ -156,7 +174,8 @@ def main():
                       "by_source_combo": collections.Counter(f["sources"] for f in out).most_common(),
                       "truncated_slices": [x for x in log if x["truncated"]],
                       "size_mix": collections.Counter(f["employee_count"] for f in out).most_common(),
-                      "buyer_rank": collections.Counter(f["buyer_rank"] for f in out).most_common()}, indent=1))
+                      "buyer_rank": collections.Counter(f["buyer_rank"] for f in out).most_common(),
+                      "firms_without_email_contact": sum(1 for f in out if not f["has_email"])}, indent=1))
 
 
 if __name__ == "__main__":
