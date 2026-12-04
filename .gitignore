@@ -8,3 +8,6 @@ public/*.json
 .vscode/
 enrich-output.txt
 leads-*.txt
+
+# private lead data (names, emails) - never commit
+runs-private/
