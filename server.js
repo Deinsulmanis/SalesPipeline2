@@ -53,7 +53,8 @@ const { notifyOwner } = require('./integrations/owner-notify');
 const { actionOwnership: fastReplyActionOwnership } = require('./integrations/clients/ownership');
 const { withGmailProviderSend: fastReplyProviderSend } = require('./integrations/send-lock');
 const { mailboxLeadScope } = require('./integrations/mailbox-conversation-ownership');
-const { capacityFromEnv, DEFAULT_INBOX_PER_RUN_LIMIT, MAX_INBOX_PER_RUN_LIMIT } = require('./integrations/gmail-sender-capacity');
+const { capacityFromEnv, DEFAULT_INBOX_PER_RUN_LIMIT, MAX_INBOX_PER_RUN_LIMIT, SCALELAB_MAX_DAILY } = require('./integrations/gmail-sender-capacity');
+const { rotationConfig, planRotation, rotationNotices, noticeSms } = require('./integrations/inbox-rotation');
 const { appendLeadsRow } = require('./integrations/leads-sheet-append');
 const { scaleLabOwner } = require('./integrations/scalelab-response-classification');
 const { routingConfig: scaleLabRoutingConfig } = require('./integrations/scalelab-reply-router');
@@ -7225,6 +7226,41 @@ app.get('/api/integrations/supabase/stage3-parity', requireAuth, (_req, res) => 
 // Inbox status for every configured sender (all clients). Shared by the
 // Settings route below and the managed-client Settings view, which scopes it
 // to one client on the server.
+// Inbox rotation (owner rule 2026-12-04): each ScaleLab inbox is rotated out
+// 60 days after its first cold send. Display and owner alerts only: no send
+// gate reads this, and an inbox past 100% keeps sending until the owner
+// retires it. The target is ScaleLab's daily ceiling (170 today).
+function inboxRotationPlan(inboxes = [], activities = [], { now = Date.now(), env = process.env } = {}) {
+  const own = (inboxes || []).filter(inbox => (inbox.clientId || DEFAULT_CLIENT_ID) === DEFAULT_CLIENT_ID && !inbox.coldHold);
+  const ceiling = Number(capacityFromEnv(configuredSenders()).dailyCeiling) || SCALELAB_MAX_DAILY;
+  return planRotation({ inboxes: own, activities, now,
+    config: rotationConfig(env, { targetDaily: Math.min(SCALELAB_MAX_DAILY, ceiling) }) });
+}
+
+async function inboxRotationStatus({ now = Date.now() } = {}) {
+  const holds = coldSenderHolds();
+  const inboxes = listedSenders(gmailInboxOptions()).map(inbox => (holds.get(inbox.id) ? { ...inbox, coldHold: holds.get(inbox.id) } : inbox));
+  const dataset = await getOutreachDataset();
+  return inboxRotationPlan(inboxes, dataset.activities || [], { now });
+}
+
+// Once a day at 12:25 Pacific, after the last send window: one owner SMS
+// (plus the optional push) with the rotation notices that start today. Each
+// notice fires on the day its condition starts (see rotationNotices), so a
+// restart or a skipped day never repeats one. INBOX_ROTATION_SMS=false mutes it.
+async function runInboxRotationNotices({ now = new Date() } = {}) {
+  if (!rotationConfig().smsEnabled) return { sent: false, reason: 'muted' };
+  const plan = await inboxRotationStatus({ now: now.getTime() });
+  const notices = rotationNotices(plan, { now: now.getTime() });
+  if (!notices.length) { console.log('[inbox-rotation] no notice due today'); return { sent: false, reason: 'none_due' }; }
+  const text = noticeSms(notices, fastReplyConfig().dashboardUrl);
+  let sms = await sendOwnerSms(text);
+  if (!sms.sent && !/^sms_unconfigured/.test(sms.reason || '')) sms = await sendOwnerSms(text);
+  const push = process.env.OWNER_PUSH_URL ? await notifyOwner({ title: 'Inbox rotation', message: text }).catch(() => ({ sent: false })) : { sent: false, reason: 'push_unconfigured' };
+  console.log(`[inbox-rotation] ${notices.length} notice(s); sms ${sms.sent ? 'sent' : sms.reason}; push ${push.sent ? 'sent' : (push.reason || 'failed')}`);
+  return { sent: sms.sent || push.sent, notices: notices.length };
+}
+
 async function gmailInboxStatus() {
   const inboxes = gmailInboxOptions();
   const senders = configuredSenders();
@@ -7232,8 +7268,10 @@ async function gmailInboxStatus() {
   let observers = [];
   let sentToday = new Map();
   let inboundHealth = null;
+  let activities = null;
   try {
     const dataset = await getOutreachDataset();
+    activities = dataset.activities || [];
     const dayKey = new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
     sentToday = senderCountsToday(dataset.activities || [], dayKey);
     observers = observerHealth(dataset.mailboxObservationState || [], {
@@ -7250,6 +7288,13 @@ async function gmailInboxStatus() {
   // the status shows it as not sending: no eligibility, no remaining capacity,
   // and the hold reason. Display only — the send gates read the holds directly.
   const holds = coldSenderHolds();
+  // The meter is display only: if it cannot be computed the inbox list still loads.
+  let rotation = null;
+  try {
+    rotation = activities ? inboxRotationPlan(listedSenders(inboxes)
+      .map(inbox => (holds.get(inbox.id) ? { ...inbox, coldHold: holds.get(inbox.id) } : inbox)), activities) : null;
+  } catch (error) { console.warn('[inbox-rotation] meter unavailable:', error.message); }
+  const lifetimeById = new Map((rotation?.inboxes || []).map(row => [row.id, row]));
   return {
     // Owner-archived mailboxes are not listed (see archived-mailboxes.js).
     inboxes: listedSenders(inboxes).map(rawInbox => {
@@ -7282,6 +7327,7 @@ async function gmailInboxStatus() {
         observer,
         sentToday: sent,
         remainingToday: remaining,
+        ...(lifetimeById.has(inbox.id) ? { lifetime: lifetimeById.get(inbox.id) } : {}),
         controls: {
           canMarkReady: inbox.status === 'warming',
           canActivate: (inbox.status === 'ready' || inbox.status === 'paused') && blockers.length === 0,
@@ -7300,6 +7346,7 @@ async function gmailInboxStatus() {
       clientLimits: capacity.clientLimits,
     },
     inboundHealth,
+    rotation,
   };
 }
 
@@ -7315,10 +7362,20 @@ app.get('/api/integrations/gmail-inboxes', requireAuth, async (req, res) => {
       return res.json({ inboxes, capacity: { activeSenders: inboxes.filter(item => item.sendEligible).length,
         globalDailyLimit: limits.daily, globalPerRunLimit: limits.perRun,
         clientLimits: { [client.clientId]: limits } },
-        inboundHealth: status.inboundHealth?.[client.clientId] ? { [client.clientId]: status.inboundHealth[client.clientId] } : {} });
+        inboundHealth: status.inboundHealth?.[client.clientId] ? { [client.clientId]: status.inboundHealth[client.clientId] } : {},
+        ...(client.clientId === DEFAULT_CLIENT_ID && status.rotation ? { rotation: status.rotation } : {}) });
     }
     res.json(status);
   } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+// Inbox rotation meter and buy plan (read-only; the dashboard banner reads it).
+app.get('/api/ops/inbox-rotation', requireAuth, async (_req, res) => {
+  try { res.json(await inboxRotationStatus()); }
+  catch (error) {
+    if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    res.status(500).json({ error: 'inbox rotation could not be computed' });
+  }
 });
 
 // On-demand, authenticated reconciliation. It runs in a short-lived process so
@@ -9256,6 +9313,11 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   }, {
     timezone: OWNER_TIMEZONE,
   });
+  // Inbox rotation notices: daily at 12:25 Pacific, after the last send window.
+  cron.schedule('25 12 * * *', () => {
+    runInboxRotationNotices().catch(error => console.error('[inbox-rotation] notice run failed:', error.message));
+  }, { timezone: BUSINESS_TIMEZONE });
+  console.log('[cron] Inbox rotation notices scheduled: 12:25 Pacific daily');
   // Webhooks are primary; this repairs missed/stale Smartlead state hourly.
   cron.schedule('12 * * * *', () => {
     reconcileSmartlead().catch(e => console.error('[Smartlead reconcile]', e.message));
