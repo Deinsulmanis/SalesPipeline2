@@ -11,3 +11,5 @@ leads-*.txt
 
 # private lead data (names, emails) - never commit
 runs-private/
+__pycache__/
+*.pyc
