@@ -149,3 +149,70 @@ These are the new (not-in-sweep) HOLDs from 2026-12-04. Each group got new evide
 | `qe_cf_sample.py` | Company-finder cluster sample with a hard credit cap (refuses to pull twice) |
 | `qe_domain_contacts.py` | Free domain lookup for emailable contacts at PASS firms (stops if any credit is charged) |
 | `qe_grow_stats.py` | Recomputes every count in this report from the run directories |
+
+---
+
+## Update (same day): reveals and verification (owner approved: QuickEnrich cap 3,600; GetLeads validation about $0.30)
+
+**Result: 507 send-ready** (the 212 sweep leads plus **295 new GetLeads VALID**), plus **200 more VALID on catch-all domains**, kept in a separate file for the owner to decide. With those, the total is 707. The strict gap to 1,000 is 493 (293 if catch-all is accepted).
+
+**Buyer pick** (`qe_reveal_targets.py`, free; contact finder by company domain, `has_email = true`). The sweep's owner rules: one buyer per firm, highest tier, no randomization.
+
+| | Firms | Buyer found | No qualifying contact with an email |
+|---|---|---|---|
+| Step 1 (not yet revealed) | 484 | 480 | 4 |
+| Step 2 | 45 | 45 | 0 |
+| Step 3 | 486 | 58 | 428 |
+| Step 4 sample | 18 | 5 | 13 |
+| **Total** | **1,033** | **588** (tier 1: 566, tier 2: 3, tier 3: 19) | **445** |
+
+**Reveals** (`qe_reveal_bulk.py`):
+- Checkpoint: the first 100, a seeded random sample, found 100 of 100 against a 94% projection, so the run continued.
+- All 588 attempted, 584 found, **584 credits**.
+- QuickEnrich credits this run: 100 company finder + 584 reveals = **684** (cap 3,600).
+
+**Verification** (GetLeads bulk email validation, wallet):
+- 625 unique new emails: the 584 plus 43 found on 2026-12-04, less 2 duplicates.
+- Cost: **$0.3065** for 613 billed; the 12 temporary errors were not billed.
+
+| GetLeads result | Emails |
+|---|---|
+| valid, not catch-all | 308 |
+| valid, catch-all domain | 205 |
+| ambiguous | 99 |
+| temporary error (re-submitted, $0.006, still queued at report time) | 12 |
+| invalid | 1 |
+
+**Contact QC** (`qe_send_ready_build.py`), from 627 found to the final split:
+
+| Outcome | Rows |
+|---|---|
+| **Send-ready (VALID, not catch-all, domain checks passed)** | **295** |
+| VALID on a catch-all domain (`catchall_valid.csv`) | 200 |
+| Held: ambiguous | 99 |
+| Held: email domain is not the firm's domain, with no free proof (8 share the firm's name stem) | 17 |
+| Held: temporary error | 12 |
+| Held: duplicate email | 2 |
+| Held: free-mail address not shown on the firm's site | 1 |
+| Held: invalid | 1 |
+
+New send-ready by source:
+- 2026-12-04 test reveals: 17
+- Step 1: 226
+- Step 2: 21
+- Step 3: 29
+- Step 4 sample: 2
+
+By tier: tier 1: 284, tier 2: 2, tier 3: 9. Seven are free-mail addresses; the exact address is shown on each firm's own site.
+
+**Other checks:**
+- **Production:** read-only Supabase check of the new emails and email domains (hash prefixes sent, full hashes compared locally). 0 exact email matches; the only domain hits were 3 free-mail domains.
+- **Measured VALID rate:** 295 / 627 = **47% strict**, or 79% with catch-all. The 60–90% assumption in the projection above was too high on the strict standard.
+
+**Files** (private, `runs-private/security-qe-grow-2026-12-04/`):
+- `send_ready_combined.csv` (507)
+- `catchall_valid.csv` (200)
+- `held.csv` (132, with reasons)
+- `reveal/` (targets, results, validation)
+
+No import, queue, send, cap change or deploy.
