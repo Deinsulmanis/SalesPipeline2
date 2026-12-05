@@ -167,7 +167,7 @@ def main():
         with open(os.path.join(RUN, name), "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=(cols or list(rows[0].keys())) + [e for e in extra if e not in cols], extrasaction="ignore")
             w.writeheader()
-            w.writerows(rows)
+            w.writerows([{k: re.sub(r"\s+", " ", v).strip() if isinstance(v, str) else v for k, v in x.items()} for x in rows])
     summ = {"pass_firms": len(seen_dom), "send_ready": len(send),
             "send_ready_by_focus": {k: sum(1 for x in send if x["focus_tag"] == k) for k in ("COMMERCIAL_CORE", "MIXED_COMMERCIAL_RESIDENTIAL")},
             "send_ready_by_status": {k: sum(1 for x in send if x["email_status"] == k) for k in ("valid", "catch_all")},
