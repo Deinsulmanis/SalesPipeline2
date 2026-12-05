@@ -1,5 +1,7 @@
 # Security segment: final checks and tagging (2026-12-05)
 
+> **Superseded in part:** the owner approved a second Adyntel pass (cap 550) for the 409 NOT_CHECKED firms. The sections below the update at the end describe the first pass; the **current numbers are in "Update: Adyntel extension"**.
+
 This run covers the 707 contact-ready security leads from the 2026-12-04 grow run: 507 VALID plus 200 VALID_CATCHALL, which the owner accepted. Each lead is a different firm.
 
 The run made these checks:
@@ -124,5 +126,47 @@ Scripts in `docs/scalelab-sourcing/tools/security/`:
 ## Next steps (owner)
 
 1. Decide on the 4 ownership HOLDs.
-2. Optionally extend Adyntel to the 409 NOT_CHECKED firms. At the measured rate of about 1.3 credits per firm (Google lookup plus text for current advertisers), that is roughly 530 credits.
-3. Write the security copy. Then the copy tier can be set, followed by an approved import and queue.
+2. Write the security copy. Then the copy tier can be set, followed by an approved import and queue.
+
+## Update: Adyntel extension (owner cap 550 credits)
+
+The owner approved checking the 409 NOT_CHECKED firms, with a cap of 550 credits (balance floor 2,600).
+
+**Checkpoint:** the first 100 credits covered 78 firms, which is 1.28 credits per firm against 1.3 projected. That is within the ±25% rule, so the run continued.
+
+**Full run:** all 409 firms got a Google lookup, and 44 current advertisers had their ad text extracted.
+- Spent **497 credits** (100 + 397), within the 550 cap.
+- Balance went from 3,150 to **2,653**, read from `credits_check`.
+- Adyntel total for this run: 897 credits (400 + 497).
+
+**Jev:** 43 more ad classifications. The run total is now 98 requests, **$0.0071**.
+
+**Coverage:** Google ads are now checked for **707 of 707** firms. No lead is INSUFFICIENT_EVIDENCE any more.
+
+| Ad class (firms) | Count |
+|---|---|
+| CLIENT_ACQUISITION | 69 |
+| MIXED | 6 |
+| GUARD_RECRUITMENT | 3 |
+| STALE_ADS_TEXT_NOT_EXTRACTED | 47 |
+| NO_ADS_OBSERVED | 582 |
+
+**Ad points:**
+- 61 firms earned the 40 ad points.
+- 41 of them also earned the 10 sustained-ads points.
+
+13 CLIENT_ACQUISITION firms earned no ad points, for one of two reasons:
+- attribution p < 0.7: the ads may be another business with a similar name;
+- none of their client-facing ads is current.
+
+| Bucket (PASS leads) | VALID | VALID_CATCHALL | Total |
+|---|---|---|---|
+| HIGH_PRIORITY (≥ 60) | 4 | 1 | 5 |
+| STANDARD (20–59) | 52 | 15 | 67 |
+| LOW_SIGNAL (< 20) | 447 | 184 | 631 |
+| **PASS total** | 503 | 200 | **703** |
+| HOLD (ownership unclear) | | | 4 |
+
+**Evidence coverage is still PARTIAL:** expansion (15 points) and other growth (10 points) were not checked.
+
+**Personalization:** 73 leads now carry a signal hook (a current client-facing ad, or an in-house sales hire).
