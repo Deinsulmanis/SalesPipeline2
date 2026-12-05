@@ -10,7 +10,7 @@ A **US-based, independent commercial roofing contractor**: a firm that installs,
 | Field | Rule |
 |---|---|
 | Country | United States, headquarters and operations |
-| Size | About 10-1,000 staff. The source bands are 5-19 / 20-99 / 100-249 / 250-499 / 500-999. Bands of 1,000+ are pre-rejected (OUT_OF_SIZE). The 5-19 band straddles the 10-staff floor and cannot be split with the free data, so **it is excluded from the send list** (owner note 2026-12-05); in practice the floor is the 20-99 band |
+| Size | About 10-1,000 staff. The source bands are 5-19 / 20-99 / 100-249 / 250-499 / 500-999. Bands of 1,000+ are pre-rejected (OUT_OF_SIZE). The 5-19 band straddles the 10-staff floor and cannot be split with the free data |
 | Business type | Roofing contractor, the firm that does the work (not a supplier, manufacturer, consultant, inspector or general contractor) |
 | Focus | **Commercial core** (the site leads with commercial, industrial or institutional roofing: single-ply TPO/EPDM/PVC, modified bitumen, BUR, metal, coatings, service agreements) **or MIXED** (commercial is a real line next to residential; accepted 2026-12-05 and tagged) |
 | Ownership | Independent: owner-operated, family-owned or employee-owned. Not owned by a PE roll-up platform, not a franchise unit |
@@ -90,6 +90,6 @@ Measure every pool on its own. Do not blend pass rates.
 ## 7. Open owner decisions
 
 1. ~~MIXED_FOCUS~~: **decided 2026-12-05: accepted, tagged `MIXED_COMMERCIAL_RESIDENTIAL`.**
-2. ~~Size floor~~: **decided 2026-12-05: sub-10 firms are out. Because the 5-19 band cannot be split, the whole band is excluded; filter it out before the reveal step in future runs.**
+2. **Size floor**: keep the 5-19 band (it holds about 69% of P1) or require 20+?
 3. **Buyer**: Owner/CEO/President/Founder only, or add VP Sales / Commercial Sales Manager / Estimating Manager for larger firms?
 4. **Second email source**: allow GetLeads-only firms (623, 1 credit per row) or Maps "Roofing contractor" listings?
