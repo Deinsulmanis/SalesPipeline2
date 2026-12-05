@@ -1,6 +1,6 @@
 # Commercial roofing: ICP draft (pilot, 2026-12-04)
 
-Status: **DRAFT**, made for the roofing data pilot. Not approved. The owner decides on the open points in section 7 before any production use.
+Status: **DRAFT**, made for the roofing data pilot. Owner decision 2026-12-05: half-commercial (MIXED) firms are **accepted and tagged** (section 4a). Other open points are in section 7.
 This is a separate segment from Industrial Staffing V4. It must not share data, suppressions, senders or copy with V4 or with Jole BTX.
 
 ## 1. Who the client is
@@ -12,7 +12,7 @@ A **US-based, independent commercial roofing contractor**: a firm that installs,
 | Country | United States, headquarters and operations |
 | Size | About 10-1,000 staff. The source bands are 5-19 / 20-99 / 100-249 / 250-499 / 500-999. Bands of 1,000+ are pre-rejected (OUT_OF_SIZE). The 5-19 band straddles the 10-staff floor and cannot be split with the free data |
 | Business type | Roofing contractor, the firm that does the work (not a supplier, manufacturer, consultant, inspector or general contractor) |
-| Focus | **Commercial core**: the site leads with commercial, industrial or institutional roofing (single-ply TPO/EPDM/PVC, modified bitumen, BUR, metal, coatings, service agreements) |
+| Focus | **Commercial core** (the site leads with commercial, industrial or institutional roofing: single-ply TPO/EPDM/PVC, modified bitumen, BUR, metal, coatings, service agreements) **or MIXED** (commercial is a real line next to residential; accepted 2026-12-05 and tagged) |
 | Ownership | Independent: owner-operated, family-owned or employee-owned. Not owned by a PE roll-up platform, not a franchise unit |
 | Buyer | Owner > CEO > President > Founder (playbook order, no randomization), one per firm |
 
@@ -57,6 +57,17 @@ Questions (all scored as probability p 0-1):
 | **REJECT** | one exclusion in section 2 at p≥0.8 |
 | **HOLD** | UNVERIFIED (thin or unclear site), MIXED_FOCUS, IDENTITY_CONFLICT, POSSIBLE_PLATFORM, POSSIBLE_FRANCHISE, NOT_JUDGED |
 
+### 4a. Focus tag (owner decision 2026-12-05)
+
+Every PASS carries `focus_tag`, so copy and reporting can treat the two groups separately:
+
+| focus_tag | reason_code | Rule |
+|---|---|---|
+| `COMMERCIAL_CORE` | VERIFIED_COMMERCIAL_ROOFER | commercial_focus = commercial_core, p ≥ 0.7 |
+| `MIXED_COMMERCIAL_RESIDENTIAL` | VERIFIED_MIXED_ROOFER | the only open point is focus: commercial_focus is commercial_core or mixed and p(core) + p(mixed) ≥ 0.7 (`roof_gate.py --accept-mixed`) |
+
+All other PASS rules (identity, commercial roofing contractor, not platform, not franchise) are the same for both tags. Residential-led firms are still rejected.
+
 An ownership hold is cleared only by a recorded human review (`ownership_review.json`, runs-private).
 
 ## 5. Sources and pools (as measured in the pilot)
@@ -78,7 +89,7 @@ Measure every pool on its own. Do not blend pass rates.
 
 ## 7. Open owner decisions
 
-1. **MIXED_FOCUS**: accept firms that do commercial and residential about equally? This is the biggest volume lever: strict 1,186 projected PASS firms vs 2,531 with MIXED included.
+1. ~~MIXED_FOCUS~~: **decided 2026-12-05: accepted, tagged `MIXED_COMMERCIAL_RESIDENTIAL`.**
 2. **Size floor**: keep the 5-19 band (it holds about 69% of P1) or require 20+?
 3. **Buyer**: Owner/CEO/President/Founder only, or add VP Sales / Commercial Sales Manager / Estimating Manager for larger firms?
 4. **Second email source**: allow GetLeads-only firms (623, 1 credit per row) or Maps "Roofing contractor" listings?

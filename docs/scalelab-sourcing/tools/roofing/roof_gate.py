@@ -10,6 +10,10 @@ Cache: <run>/jev_icp/<domain>.json. Writes <run>/icp_decisions.json and prints c
 
 PASS = identity >= 0.7, business_type commercial_roofing_contractor (p >= 0.7), commercial_focus commercial_core
 (p >= 0.7), platform_owned < 0.5, franchise < 0.5. Everything else is HOLD or REJECT with a reason code.
+
+--accept-mixed (owner decision 2026-12-05): a firm whose only open point is the commercial focus also PASSES when
+commercial_focus is commercial_core or mixed and p(commercial_core) + p(mixed) >= 0.7. It is tagged
+focus_tag MIXED_COMMERCIAL_RESIDENTIAL with reason_code VERIFIED_MIXED_ROOFER; strict passes are tagged COMMERCIAL_CORE.
 """
 import collections
 import concurrent.futures as cf
@@ -32,6 +36,7 @@ RUN = sys.argv[1]
 # and "independent" also clears a platform / franchise hit that came only from site text (never a name or domain hit).
 _OR = os.path.join(RUN, "ownership_review.json")
 OWN_REVIEW = json.load(open(_OR)) if os.path.exists(_OR) else {}
+ACCEPT_MIXED = "--accept-mixed" in sys.argv
 LIMIT = int(sys.argv[sys.argv.index("--limit") + 1]) if "--limit" in sys.argv else None
 RESERVE = 9000  # tokens reserved per request (corrected from the response's usage)
 T = {"identity": 0.7, "identity_conflict": 0.5, "type": 0.7, "commercial": 0.7, "reject": 0.8, "hold": 0.5, "svc": 0.6}
@@ -150,6 +155,7 @@ def decide(c, ev, res):
     j = {"identity": round(p(a, "identity_match"), 3), "type": a["business_type"]["choice"],
          "type_p": round(max(a["business_type"]["probabilities"].values()), 3), "commercial": a["commercial_focus"]["choice"],
          "commercial_p": round(max(a["commercial_focus"]["probabilities"].values()), 3),
+         "core_p": round(p(a, "commercial_focus", "commercial_core"), 3), "mixed_p": round(p(a, "commercial_focus", "mixed"), 3),
          "storm_only": round(p(a, "storm_insurance_only"), 3), "franchise": round(p(a, "franchise"), 3),
          "platform": round(p(a, "platform_owned"), 3), "acquirer": round(p(a, "acquires_others"), 3),
          "multi_location": round(p(a, "multi_location"), 3)}
@@ -173,12 +179,15 @@ def decide(c, ev, res):
         return "REJECT", "FRANCHISE", f"franchise unit or franchisor (p={j['franchise']})", j
     if j["platform"] >= T["reject"]:
         return "REJECT", "PE_PLATFORM", f"site reads as a platform / PE-owned brand (p={j['platform']}); {'; '.join(ev['ownership_phrases'][:2])}", j
-    why, code = [], "UNVERIFIED"
+    why, code, focus = [], "UNVERIFIED", "COMMERCIAL_CORE"
     if j["identity"] < T["identity"]:
         why.append(f"identity weak (p={j['identity']})")
     if not (j["type"] == "commercial_roofing_contractor" and j["type_p"] >= T["type"]):
         why.append(f"commercial roofing contractor not shown ({j['type']}, p={j['type_p']})")
-    if not (j["commercial"] == "commercial_core" and j["commercial_p"] >= T["commercial"]):
+    mixed_ok = j["commercial"] in ("commercial_core", "mixed") and j["core_p"] + j["mixed_p"] >= T["commercial"]
+    if not (j["commercial"] == "commercial_core" and j["commercial_p"] >= T["commercial"]) and ACCEPT_MIXED and mixed_ok:
+        focus = "MIXED_COMMERCIAL_RESIDENTIAL"
+    elif not (j["commercial"] == "commercial_core" and j["commercial_p"] >= T["commercial"]):
         why.append(f"commercial not core ({j['commercial']}, p={j['commercial_p']})")
         if j["commercial"] == "mixed" and len(why) == 1:
             code = "MIXED_FOCUS"
@@ -205,6 +214,9 @@ def decide(c, ev, res):
             return "HOLD", code, "; ".join(why), j
     svc = [k[4:] for k in j if k.startswith("svc_") and j[k] >= T["svc"]]
     vert = [k[2:] for k in j if k.startswith("v_") and j[k] >= T["svc"]]
+    j["focus_tag"] = focus
+    if focus != "COMMERCIAL_CORE":
+        return "PASS", "VERIFIED_MIXED_ROOFER", f"independent US roofing contractor, commercial and residential ({', '.join(svc) or 'services unnamed'}; {', '.join(vert) or 'verticals unnamed'})", j
     return "PASS", "VERIFIED_COMMERCIAL_ROOFER", f"independent US commercial roofing contractor ({', '.join(svc) or 'services unnamed'}; {', '.join(vert) or 'verticals unnamed'})", j
 
 
@@ -243,7 +255,7 @@ def main():
         budget.settle(RESERVE, res.get("usage"), "roof_gate", c["domain"], res.get("model"))
         json.dump(res, open(cache, "w"), indent=1)
 
-    with cf.ThreadPoolExecutor(6) as ex:
+    with cf.ThreadPoolExecutor(int(os.environ.get("ROOF_GATE_THREADS", "6"))) as ex:
         list(ex.map(ask_one, todo))
     if failures:
         print("JEV FAILURE - fail closed:", failures[:3])
@@ -269,7 +281,7 @@ def main():
             dec, code, reason = mr["decision"], mr.get("code", "MANUAL_REVIEW"), "manual review: " + mr.get("reason", "")
         stats[c["pool"]][(dec, code)] += 1
         out.append({"domain": c["domain"], "pool": c["pool"], "company_name": c["company_name"], "decision": dec, "reason_code": code,
-                    "reason": reason, "jev": j, "jev_model": (res or {}).get("model"), "site_chars": ev["chars"],
+                    "reason": reason, "focus_tag": j.get("focus_tag") if dec == "PASS" else None, "jev": j, "jev_model": (res or {}).get("model"), "site_chars": ev["chars"],
                     "decided_by": "code (platform / franchise list)" if (ev["platform_hits"] or ev["franchise_code"]) else "Jev answers + code thresholds",
                     "platform_hits": ev["platform_hits"], "ownership_phrases": ev["ownership_phrases"],
                     "acquisition_mentions": ev["acquisition_mentions"], "franchise_hits": ev["franchise_hits"],

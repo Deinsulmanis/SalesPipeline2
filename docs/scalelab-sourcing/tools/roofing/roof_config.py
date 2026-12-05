@@ -57,6 +57,8 @@ PLATFORMS = {
     "Stronghouse Solutions (O2)": r"stronghouse",
     "EM Exteriors (LB Capital)": r"\bem exteriors\b",
     "Canopy Services": r"canopy services",
+    "Stonegrove Roofing Partners": r"stonegrove roofing",  # added 2026-12-05 (full run ownership review)
+    "ReRoof Partners": r"reroof partners",  # added 2026-12-05 (full run ownership review)
 }
 PLATFORM_DOMAINS = {"centimark.com": "CentiMark", "tectaamerica.com": "Tecta America (Altas Partners)",
                     "nationsroof.com": "Nations Roof (AEA Investors)", "bakerroofing.com": "Baker Roofing"}
