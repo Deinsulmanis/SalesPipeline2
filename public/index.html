@@ -6552,7 +6552,9 @@ function renderCeTable() {
     const chips = [];
     // Insurance Campaign 1 leads show their own state ("Awaiting copy" until a variant is assigned).
     if (l.insuranceCopyState) chips.push(`<span class="ce-row-chip" data-tone="${l.insuranceCopyState === 'Send ready' ? 'ok' : 'warn'}" title="${escAttr('Insurance Campaign 1' + (l.insuranceFinalHook ? ' · hook: ' + l.insuranceFinalHook : '') + (l.insuranceCatchAll ? ' · catch-all, queued last' : ''))}">${esc(l.insuranceCopyState)}</span>`);
-    if (l.stage === 'Import' && vis && !l.insuranceCopyState) {
+    // Commercial Roofing leads likewise ("Awaiting copy" until copy is assigned).
+    if (l.commercialRoofingCopyState) chips.push(`<span class="ce-row-chip" data-tone="${l.commercialRoofingCopyState === 'Send ready' ? 'ok' : 'warn'}" title="${escAttr('Commercial Roofing' + (l.commercialRoofingFocusTag ? ' · ' + l.commercialRoofingFocusTag : '') + (l.commercialRoofingCatchAll ? ' · catch-all, queued last' : ''))}">${esc(l.commercialRoofingCopyState)}</span>`);
+    if (l.stage === 'Import' && vis && !l.insuranceCopyState && !l.commercialRoofingCopyState) {
       chips.push(`<span class="ce-row-chip" data-tone="${vis.personalized ? 'ok' : 'warn'}">${vis.personalized ? 'Personalized' : 'Needs personalization'}</span>`);
       chips.push(`<span class="ce-row-chip" data-tone="${vis.sent ? 'ok' : 'warn'}">${vis.sent ? 'Sent before' : 'Never sent'}</span>`);
       if (vis.blockers.length) chips.push(`<span class="ce-row-chip" data-tone="warn">${esc(vis.blockers[0])}</span>`);

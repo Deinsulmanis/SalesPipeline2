@@ -70,6 +70,7 @@ const { resolveClientId, DEFAULT_CLIENT_ID } = require('./clients/registry');
 const { ARCHIVE_MARKER_PREFIX, ARCHIVED_STAGE, archiveReasonFromNotes } = require('./lead-archive');
 const { staffingV2CampaignNotesRefusal } = require('./staffing-campaign');
 const { insuranceQueueRefusal } = require('./insurance-campaign');
+const { commercialRoofingQueueRefusal } = require('./commercial-roofing-campaign');
 
 const TABLE = 'outreach_leads';
 const REQUEST_TIMEOUT_MS = 5000;
@@ -1070,6 +1071,12 @@ async function applyCanonicalChange(id, patch, {
     if (queueRefusal) {
       logger.warn(`[outreach-state] lead ${id}: queue move REFUSED — ${queueRefusal}. No write was made.`);
       return { ok: false, refused: true, conflicts, reason: queueRefusal };
+    }
+    // A Commercial Roofing lead with no assigned copy likewise never enters the queue.
+    const roofingQueueRefusal = commercialRoofingQueueRefusal(current.lead, patch);
+    if (roofingQueueRefusal) {
+      logger.warn(`[outreach-state] lead ${id}: queue move REFUSED — ${roofingQueueRefusal}. No write was made.`);
+      return { ok: false, refused: true, conflicts, reason: roofingQueueRefusal };
     }
 
     // Every attempt, not only retries: a notes value built from an older read

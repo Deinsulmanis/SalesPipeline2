@@ -22,6 +22,8 @@ const { renderC4Copy } = require('./campaign-4-copy');
 // write guard is chained here, because this module owns that guard.
 const { INS_SCHEMA_MARKER } = require('./insurance-campaign-1-profile');
 const { insuranceCampaignNotesRefusal } = require('./insurance-campaign');
+const { CR_SCHEMA_MARKER } = require('./commercial-roofing-profile');
+const { commercialRoofingCampaignNotesRefusal } = require('./commercial-roofing-campaign');
 
 // Approved locked copy. Readiness permits queueing; staffing-launch-gate separately controls delivery.
 const STAFFING_CAMPAIGN = Object.freeze({
@@ -389,6 +391,9 @@ function staffingV2CampaignNotesRefusal(current = {}, nextNotes) {
   // And Insurance Campaign 1 profiles, except a copy assignment's re-seal.
   const insurance = insuranceCampaignNotesRefusal(current, nextNotes);
   if (insurance) return insurance;
+  // And Commercial Roofing profiles: only its import writes them.
+  const roofing = commercialRoofingCampaignNotesRefusal(current, nextNotes);
+  if (roofing) return roofing;
   if (isStaffingV2Marked(current) || hasStaffingV2ProfileMarker(current)) {
     return `${STAFFING_V2_PROFILE_READ_ONLY}: a staffing V2 lead's campaign_notes is its imported profile; only the V2 import writes it`;
   }
@@ -503,6 +508,7 @@ function replaceStaffingReviewTag(campaignNotes, { fit, personalization, routing
   if (String(campaignNotes || '').includes(STAFFING_V4_PROFILE_MARKER)) throw new Error('a staffing V4 profile is not a V1 review record');
   if (String(campaignNotes || '').includes(C4_SCHEMA_MARKER)) throw new Error('a Campaign 4 profile is not a V1 review record');
   if (String(campaignNotes || '').includes(INS_SCHEMA_MARKER)) throw new Error('an Insurance Campaign 1 profile is not a V1 review record');
+  if (String(campaignNotes || '').includes(CR_SCHEMA_MARKER)) throw new Error('a Commercial Roofing profile is not a V1 review record');
   if (!['ICP_CONFIRMED', 'ICP_REJECT', 'ICP_UNRESOLVED'].includes(fit)) throw new Error('invalid staffing review fit');
   if (!REVIEW_PERSONALIZATION.includes(personalization)) throw new Error('invalid staffing review personalization');
   const tag = `[STAFFING_REVIEW_V1 fit=${fit};personalization=${personalization};routing_ready=${routingReady ? 'true' : 'false'}]`;

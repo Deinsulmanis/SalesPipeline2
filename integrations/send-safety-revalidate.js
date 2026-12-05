@@ -4,6 +4,7 @@ const { sendSuppressionReason } = require('./pipeline-state');
 const { sendCalendarVerdict } = require('./send-calendar');
 const { staffingSendBlockReason } = require('./staffing-launch-gate');
 const { insuranceSendBlock } = require('./insurance-campaign');
+const { commercialRoofingSendBlock } = require('./commercial-roofing-campaign');
 const { NON_COLD_STAGES } = require('./automation-ownership');
 const { sendAuthorization } = require('./send-authorization');
 const { checkClientConsistency, resolveLeadClient } = require('./clients/ownership');
@@ -68,6 +69,9 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
   // assigned copy, paused or not SEND_READY refuses every purpose.
   const insurance = insuranceSendBlock(lead);
   if (insurance) return { allowed: false, code: 'insurance_campaign_1_held', reason: insurance };
+  // Commercial Roofing likewise: awaiting copy or paused refuses every purpose.
+  const roofing = commercialRoofingSendBlock(lead);
+  if (roofing) return { allowed: false, code: 'commercial_roofing_held', reason: roofing };
 
   if (!current) {
     return { allowed: false, code: 'identity_changed', reason: 'lead is no longer in durable state' };
@@ -80,6 +84,8 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
   if (staffingNow) return { allowed: false, code: 'staffing_launch_paused', reason: staffingNow };
   const insuranceNow = insuranceSendBlock(current);
   if (insuranceNow) return { allowed: false, code: 'insurance_campaign_1_held', reason: insuranceNow };
+  const roofingNow = commercialRoofingSendBlock(current);
+  if (roofingNow) return { allowed: false, code: 'commercial_roofing_held', reason: roofingNow };
 
   // Client isolation on the row as it is NOW, plus the sender about to send:
   // lead == campaign == template == sender, or no send. Never repaired here.
