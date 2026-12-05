@@ -18,10 +18,11 @@ Not authorized and not done: no import, queueing, sending, cap change or deploy.
 | Firms gated (all pools, every firm, no sampling) | 7,084 rows / 7,054 unique sites |
 | PASS firms (unique domains) | **2,648**: COMMERCIAL_CORE 1,053 · MIXED_COMMERCIAL_RESIDENTIAL 1,595 |
 | Owner emails found | 2,544 of 2,648 PASS firms (96.1%); 2,496 new reveals + 48 from the pilot |
-| **Send-ready contacts** | **2,109** (79.6% of PASS firms): COMMERCIAL_CORE 837 · MIXED 1,272 |
-| Send-ready by email status | valid 1,167 (priority 1) · catch-all 942 (priority 2, queue last) |
+| **Send-ready contacts (20+ staff)** | **881**: COMMERCIAL_CORE 464 · MIXED 417 |
+| Send-ready by email status | valid 557 (priority 1) · catch-all 324 (priority 2, queue last) |
+| Below the 10-staff floor (band 5-19, kept apart) | 1,228: COMMERCIAL_CORE 373 · MIXED 855; valid 610 · catch-all 618. Otherwise send-quality; not in the send list |
 | Held (not in the send list, with reason) | 539 |
-| Pilot projection vs actual | PASS+MIXED projected 2,531, actual 2,648 (+4.6%); contact-ready projected ~1,450-2,180, actual 2,109 |
+| Pilot projection vs actual | PASS+MIXED projected 2,531, actual 2,648 (+4.6%); contact-ready projected ~1,450-2,180, actual 2,109 before the size floor (881 after) |
 
 ## Spend (caps from the owner, all hard stops)
 
@@ -33,7 +34,7 @@ Not authorized and not done: no import, queueing, sending, cap change or deploy.
 | GetLeads plan credits | 0 | 0 | |
 | Adyntel | none this run | 0 (pilot results reused for the 63 pilot PASS firms) | |
 
-Cost per send-ready contact: 1.18 QuickEnrich credits + $0.0005 Jev + $0.0006 verification.
+Cost per send-ready contact: 1.18 QuickEnrich credits before the size floor; **2.83 credits per 20+ staff contact** (2,496 / 881), because the 5-19 firms were revealed before the floor was applied. A future run should drop the 5-19 band before the reveal step.
 
 Paid-step checkpoints:
 - **Jev:** 50 requests cost $0.0094, 4% over projection.
@@ -97,14 +98,14 @@ Held, by reason:
 | IN_PRODUCTION (domain already in `outreach_leads`) | 1 |
 | DISPOSABLE | 1 |
 
-## Send-ready list profile (2,109 rows)
+## Send-ready list profile (881 rows, 20+ staff)
 
 | Field | Breakdown |
 |---|---|
-| Size band | 5-19: 1,228 · 20-99: 639 · 100-249: 215 · 250-499: 21 · 500-999: 6 |
+| Size band | 20-99: 639 · 100-249: 215 · 250-499: 21 · 500-999: 6 |
 | Buyer title | all owner-level (Owner / President / CEO / Founder / Principal / Partner) |
-| Top states | TX 290 · FL 233 · CA 152 · CO 94 · OH 88 · GA 81 · IL 69 · MO 68 |
-| Signals | hiring sales/estimators in the last 90 days (pilot jobs data) Y on 60; Google ads (pilot Adyntel, 46 firms checked) current on 6 |
+| Top states | TX 118 · FL 85 · CA 69 · CO 46 · GA 36 · OH 33 |
+| Signals | hiring sales/estimators in the last 90 days (pilot jobs data) Y on 58; Google ads (pilot Adyntel, 22 firms checked) current on 2; multi-location Y on 158 |
 
 CSV columns:
 - **Contact:** email, first/last name, title, company, website, domain, city, state, employee_band
@@ -117,8 +118,8 @@ CSV columns:
 
 - **Suppression list:** this run did not check the Suppression sheet (Google Sheets). The send gate checks it at admission; check again before import (playbook: re-check suppression, dedupe, contact state at admission).
 - **Copy:** the owner writes the roofing copy. COMMERCIAL_CORE and MIXED firms are tagged so they can get different copy.
-- **Catch-all addresses:** 942 rows have catch-all status. Queue them last and watch bounces (never treat catch-all as assured delivery).
-- **Size floor:** 1,228 send-ready firms are in the 5-19 band. Some are under the 10-staff floor; the owner has not decided on the floor yet.
+- **Catch-all addresses:** 324 rows have catch-all status. Queue them last and watch bounces (never treat catch-all as assured delivery).
+- **Size floor (applied 2026-12-05 after the owner's note):** the 1,228 contacts in QuickEnrich band 5-19 are out of `send_ready.csv` and in `below_size_floor.csv` (hold reason `SIZE_BAND_BELOW_FLOOR`). The band cannot show which firms have 10+ staff: QuickEnrich gives only bands (revenue is "1-2.5M" or blank for these firms), and a free GetLeads company-size check by domain covered about 29% of 401 domains tested and returned several conflicting size records per domain, so it cannot split them either.
 
 ## Caveats
 

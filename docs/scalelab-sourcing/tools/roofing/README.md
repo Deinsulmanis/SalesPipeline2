@@ -18,7 +18,7 @@ Run from the repo root with `python3 -I`. All output goes to `runs-private/<run>
 | 12 | `roof_stats.py` | free | Per-pool projection with Wilson CIs → stats.json |
 | 13 | `roof_reveal_full.py` | QuickEnrich, 1/email found | Full reveal for every PASS firm (core + mixed): ledger/resume, hard `--cap`, `--max` checkpoint, 25% cost stop, fail closed |
 | 14 | `roof_verify_ingest.py` | free (verification is paid at upload, $0.0005/address, GetLeads wallet) | Reads finished GetLeads validation jobs into verification.json |
-| 15 | `roof_build_csv.py` | free | Send-ready CSV + held CSV (email status, company association, title, production, duplicates) |
+| 15 | `roof_build_csv.py` | free | Send-ready CSV + held CSV (email status, company association, title, production, duplicates) + below_size_floor.csv (bands 1-4 / 5-19, under the 10-staff floor; `--keep-small` turns this off) |
 
 Full run (2026-12-05): `roof_sample.py --n 100000` (whole pools) → `roof_fetch.py` + `../pw_fetch.js` → `roof_gate.py --accept-mixed`
 (MIXED firms pass with focus_tag MIXED_COMMERCIAL_RESIDENTIAL) → `roof_reveal_full.py` → GetLeads CSV validation →

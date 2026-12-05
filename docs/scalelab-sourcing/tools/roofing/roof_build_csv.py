@@ -1,6 +1,6 @@
 """Commercial roofing: build the send-ready CSV (private) from the full run. Free; no API calls.
 
-Usage: python3 -I roof_build_csv.py <run> [--prod-sql]
+Usage: python3 -I roof_build_csv.py <run> [--prod-sql] [--keep-small]
 
 Inputs (all in <run>, private): icp_decisions.json (roof_gate.py --accept-mixed), firms_P*_deduped.json,
 reveal/results_full.json (roof_reveal_full.py), verification.json ({email: {validity, is_domain_catchall, is_disposable,
@@ -12,7 +12,11 @@ Email rules (owner decision 2026-11-24 mapping): valid -> send; catch-all / acce
 invalid / unknown / ambiguous (not catch-all) / temp_error / disposable / not verified -> held.
 Company association (playbook Stage 6.5): the address must be on the firm's own domain (or a host the site redirects to),
 or appear on the firm's own pages; otherwise held as OFF_DOMAIN_UNTIED / FREE_MAILBOX_UNTIED.
-A contact whose title is an assistant / intern / former role is held as TITLE_NOT_BUYER. One row per email and per firm. Writes <run>/send_ready.csv, <run>/held.csv and <run>/build_summary.json (counts only).
+A contact whose title is an assistant / intern / former role is held as TITLE_NOT_BUYER. One row per email and per firm.
+Size floor (ICP: 10+ staff, owner note 2026-12-05): QuickEnrich only gives bands, and "1 - 4" / "5 - 19" cannot show
+10+ staff (GetLeads size by domain is too sparse and duplicated to split them), so those rows leave send_ready.csv and
+go to <run>/below_size_floor.csv (hold_reason SIZE_BAND_BELOW_FLOOR), otherwise send-quality. --keep-small turns this off.
+Writes <run>/send_ready.csv, <run>/held.csv, <run>/below_size_floor.csv and <run>/build_summary.json (counts only).
 """
 import csv
 import json
@@ -21,6 +25,7 @@ import re
 import sys
 
 RUN = sys.argv[1]
+SMALL_BANDS = {"1 - 4", "5 - 19"}
 SRC = {"P1": "firms_P1_deduped.json", "P2": "firms_P2_deduped.json", "P3x": "firms_P3_deduped.json"}
 FREE = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com", "icloud.com", "live.com", "msn.com", "comcast.net",
         "att.net", "sbcglobal.net", "bellsouth.net", "verizon.net", "me.com", "ymail.com", "protonmail.com", "cox.net",
@@ -149,8 +154,15 @@ def main():
                 hold = "EMAIL_" + (val.upper() or "UNKNOWN")
         seen_email.add(el)
         (held.append(dict(base, hold_reason=hold)) if hold else send.append(base))
+    small = []
+    if "--keep-small" not in sys.argv:
+        small = [dict(x, hold_reason="SIZE_BAND_BELOW_FLOOR") for x in send if x["employee_band"] in SMALL_BANDS]
+        send = [x for x in send if x["employee_band"] not in SMALL_BANDS]
     cols = list(send[0].keys()) if send else []
-    for name, rows, extra in (("send_ready.csv", send, []), ("held.csv", held, ["hold_reason"])):
+    for name, rows, extra in (("send_ready.csv", send, []), ("held.csv", held, ["hold_reason"]),
+                              ("below_size_floor.csv", small, ["hold_reason"])):
+        if not rows:
+            continue
         rows = sorted(rows, key=lambda x: (x.get("send_priority") or "9", x["focus_tag"] != "COMMERCIAL_CORE", x["domain"]))
         with open(os.path.join(RUN, name), "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=(cols or list(rows[0].keys())) + [e for e in extra if e not in cols], extrasaction="ignore")
@@ -160,6 +172,10 @@ def main():
             "send_ready_by_focus": {k: sum(1 for x in send if x["focus_tag"] == k) for k in ("COMMERCIAL_CORE", "MIXED_COMMERCIAL_RESIDENTIAL")},
             "send_ready_by_status": {k: sum(1 for x in send if x["email_status"] == k) for k in ("valid", "catch_all")},
             "send_ready_by_pool": {k: sum(1 for x in send if x["source_pool"] == k) for k in SRC},
+            "send_ready_by_band": {b: sum(1 for x in send if x["employee_band"] == b) for b in sorted({x["employee_band"] for x in send})},
+            "below_size_floor": len(small),
+            "below_size_floor_by_focus": {k: sum(1 for x in small if x["focus_tag"] == k) for k in ("COMMERCIAL_CORE", "MIXED_COMMERCIAL_RESIDENTIAL")},
+            "below_size_floor_by_status": {k: sum(1 for x in small if x["email_status"] == k) for k in ("valid", "catch_all")},
             "held": len(held), "held_by_reason": {}}
     for x in held:
         summ["held_by_reason"][x["hold_reason"]] = summ["held_by_reason"].get(x["hold_reason"], 0) + 1
