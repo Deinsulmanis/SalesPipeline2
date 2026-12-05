@@ -1,6 +1,6 @@
 """Commercial roofing: build the send-ready CSV (private) from the full run. Free; no API calls.
 
-Usage: python3 -I roof_build_csv.py <run> [--prod-sql]
+Usage: python3 -I roof_build_csv.py <run> [--prod-sql] [--qe-raw <dir>] [--archive-small-no-revenue]
 
 Inputs (all in <run>, private): icp_decisions.json (roof_gate.py --accept-mixed), firms_P*_deduped.json,
 reveal/results_full.json (roof_reveal_full.py), verification.json ({email: {validity, is_domain_catchall, is_disposable,
@@ -12,7 +12,11 @@ Email rules (owner decision 2026-11-24 mapping): valid -> send; catch-all / acce
 invalid / unknown / ambiguous (not catch-all) / temp_error / disposable / not verified -> held.
 Company association (playbook Stage 6.5): the address must be on the firm's own domain (or a host the site redirects to),
 or appear on the firm's own pages; otherwise held as OFF_DOMAIN_UNTIED / FREE_MAILBOX_UNTIED.
-A contact whose title is an assistant / intern / former role is held as TITLE_NOT_BUYER. One row per email and per firm. Writes <run>/send_ready.csv, <run>/held.csv and <run>/build_summary.json (counts only).
+A contact whose title is an assistant / intern / former role is held as TITLE_NOT_BUYER. One row per email and per firm.
+--qe-raw <dir>: read qe_raw_P*.json (QuickEnrich contact-finder rows) from <dir> and add a revenue_band column.
+--archive-small-no-revenue (owner decision 2026-12-05, needs --qe-raw): send-quality rows in band "1 - 4" / "5 - 19"
+whose QuickEnrich revenue is not available go to <run>/archive_5_19_no_revenue.csv (hold_reason SMALL_BAND_NO_REVENUE)
+instead of send_ready.csv; small-band rows with a revenue figure stay in the send list. Writes <run>/send_ready.csv, <run>/held.csv and <run>/build_summary.json (counts only).
 """
 import csv
 import json
@@ -21,6 +25,31 @@ import re
 import sys
 
 RUN = sys.argv[1]
+SMALL_BANDS = {"1 - 4", "5 - 19"}
+NO_REV = {"", "Not Available", "N/A", None}
+
+
+def arg(flag):
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else None
+
+
+def host(u):
+    return re.sub(r"^www\.", "", re.sub(r"^https?://", "", (u or "").lower())).split("/")[0]
+
+
+def qe_revenue(qdir):
+    rev = {}
+    for name in sorted(os.listdir(qdir)):
+        if not re.match(r"qe_raw_P\w*\.json$", name):
+            continue
+        d = json.load(open(os.path.join(qdir, name)))
+        rows = d if isinstance(d, list) else [x for v in d.values() for x in (v if isinstance(v, list) else [v])]
+        for r in rows:
+            if isinstance(r, dict) and host(r.get("company_url")):
+                k, v = host(r.get("company_url")), r.get("revenue")
+                if k not in rev or rev[k] in NO_REV:
+                    rev[k] = v
+    return rev
 SRC = {"P1": "firms_P1_deduped.json", "P2": "firms_P2_deduped.json", "P3x": "firms_P3_deduped.json"}
 FREE = {"gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "aol.com", "icloud.com", "live.com", "msn.com", "comcast.net",
         "att.net", "sbcglobal.net", "bellsouth.net", "verizon.net", "me.com", "ymail.com", "protonmail.com", "cox.net",
@@ -86,6 +115,10 @@ def main():
               f"select coalesce(json_agg(distinct v),'[]') hits from unnest(array[{arr}]) v where exists (select 1 from x where "
               "x.w = v or x.em = v or split_part(x.em,'@',2) = v)")
         return
+    qdir = arg("--qe-raw")
+    revenue = qe_revenue(qdir) if qdir else {}
+    if "--archive-small-no-revenue" in sys.argv and not qdir:
+        sys.exit("--archive-small-no-revenue needs --qe-raw <dir>")
     send, held, seen_email, seen_dom = [], [], set(), set()
     for (pool, d), dd in sorted(dec.items(), key=lambda kv: (kv[0][1], kv[0][0])):  # P1 < P2 < P3x for a shared domain
         if d in seen_dom:
@@ -98,6 +131,7 @@ def main():
         base = {"email": "", "first_name": (c.get("first_name") or "").strip(), "last_name": (c.get("last_name") or "").strip(),
                 "title": (c.get("title") or "").strip(), "company_name": f.get("company_name"), "website": f.get("company_url") or d,
                 "domain": d, "city": f.get("city"), "state": f.get("region_code"), "employee_band": f.get("employee_count"),
+                **({"revenue_band": revenue.get(d) or "Not Available"} if qdir else {}),
                 "segment": "COMMERCIAL_ROOFING", "focus_tag": dd.get("focus_tag"), "icp_reason_code": dd.get("reason_code"),
                 "source_pool": pool, "services": ";".join(v for k, v in SVC.items() if (j.get(k) or 0) >= 0.6),
                 "verticals": ";".join(v for k, v in VERT.items() if (j.get(k) or 0) >= 0.6),
@@ -149,8 +183,17 @@ def main():
                 hold = "EMAIL_" + (val.upper() or "UNKNOWN")
         seen_email.add(el)
         (held.append(dict(base, hold_reason=hold)) if hold else send.append(base))
+    archive = []
+    if "--archive-small-no-revenue" in sys.argv:
+        archive = [dict(x, hold_reason="SMALL_BAND_NO_REVENUE") for x in send
+                   if x["employee_band"] in SMALL_BANDS and x["revenue_band"] in NO_REV | {"Not Available"}]
+        keep = {id(x) for x in send if not (x["employee_band"] in SMALL_BANDS and x["revenue_band"] in NO_REV | {"Not Available"})}
+        send = [x for x in send if id(x) in keep]
     cols = list(send[0].keys()) if send else []
-    for name, rows, extra in (("send_ready.csv", send, []), ("held.csv", held, ["hold_reason"])):
+    for name, rows, extra in (("send_ready.csv", send, []), ("held.csv", held, ["hold_reason"]),
+                              ("archive_5_19_no_revenue.csv", archive, ["hold_reason"])):
+        if not rows:
+            continue
         rows = sorted(rows, key=lambda x: (x.get("send_priority") or "9", x["focus_tag"] != "COMMERCIAL_CORE", x["domain"]))
         with open(os.path.join(RUN, name), "w", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=(cols or list(rows[0].keys())) + [e for e in extra if e not in cols], extrasaction="ignore")
@@ -160,6 +203,10 @@ def main():
             "send_ready_by_focus": {k: sum(1 for x in send if x["focus_tag"] == k) for k in ("COMMERCIAL_CORE", "MIXED_COMMERCIAL_RESIDENTIAL")},
             "send_ready_by_status": {k: sum(1 for x in send if x["email_status"] == k) for k in ("valid", "catch_all")},
             "send_ready_by_pool": {k: sum(1 for x in send if x["source_pool"] == k) for k in SRC},
+            "send_ready_by_band": {b: sum(1 for x in send if x["employee_band"] == b) for b in sorted({x["employee_band"] for x in send})},
+            "send_ready_small_band_by_revenue": {v: sum(1 for x in send if x["employee_band"] in SMALL_BANDS and x.get("revenue_band") == v)
+                                                 for v in sorted({x.get("revenue_band") or "" for x in send if x["employee_band"] in SMALL_BANDS})},
+            "archived_small_no_revenue": len(archive),
             "held": len(held), "held_by_reason": {}}
     for x in held:
         summ["held_by_reason"][x["hold_reason"]] = summ["held_by_reason"].get(x["hold_reason"], 0) + 1

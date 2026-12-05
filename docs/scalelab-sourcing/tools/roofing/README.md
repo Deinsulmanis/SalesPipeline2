@@ -18,10 +18,10 @@ Run from the repo root with `python3 -I`. All output goes to `runs-private/<run>
 | 12 | `roof_stats.py` | free | Per-pool projection with Wilson CIs → stats.json |
 | 13 | `roof_reveal_full.py` | QuickEnrich, 1/email found | Full reveal for every PASS firm (core + mixed): ledger/resume, hard `--cap`, `--max` checkpoint, 25% cost stop, fail closed |
 | 14 | `roof_verify_ingest.py` | free (verification is paid at upload, $0.0005/address, GetLeads wallet) | Reads finished GetLeads validation jobs into verification.json |
-| 15 | `roof_build_csv.py` | free | Send-ready CSV + held CSV (email status, company association, title, production, duplicates) |
+| 15 | `roof_build_csv.py` | free | Send-ready CSV + held CSV (email status, company association, title, production, duplicates); `--qe-raw <dir>` adds revenue_band, `--archive-small-no-revenue` moves 5-19 band rows with no revenue figure to archive_5_19_no_revenue.csv |
 
 Full run (2026-12-05): `roof_sample.py --n 100000` (whole pools) → `roof_fetch.py` + `../pw_fetch.js` → `roof_gate.py --accept-mixed`
 (MIXED firms pass with focus_tag MIXED_COMMERCIAL_RESIDENTIAL) → `roof_reveal_full.py` → GetLeads CSV validation →
-`roof_verify_ingest.py` → `roof_build_csv.py --prod-sql` (read-only production check) → `roof_build_csv.py`.
+`roof_verify_ingest.py` → `roof_build_csv.py --prod-sql` (read-only production check) → `roof_build_csv.py --qe-raw <pilot run> --archive-small-no-revenue`.
 
 Platform, franchise and ownership rules: `roof_config.py`. Never run a paid step without a dry run and an explicit cap.

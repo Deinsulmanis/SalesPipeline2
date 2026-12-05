@@ -18,10 +18,11 @@ Not authorized and not done: no import, queueing, sending, cap change or deploy.
 | Firms gated (all pools, every firm, no sampling) | 7,084 rows / 7,054 unique sites |
 | PASS firms (unique domains) | **2,648**: COMMERCIAL_CORE 1,053 · MIXED_COMMERCIAL_RESIDENTIAL 1,595 |
 | Owner emails found | 2,544 of 2,648 PASS firms (96.1%); 2,496 new reveals + 48 from the pilot |
-| **Send-ready contacts** | **2,109** (79.6% of PASS firms): COMMERCIAL_CORE 837 · MIXED 1,272 |
-| Send-ready by email status | valid 1,167 (priority 1) · catch-all 942 (priority 2, queue last) |
+| **Send-ready contacts (final)** | **1,268**: COMMERCIAL_CORE 600 · MIXED 668 |
+| Send-ready by email status | valid 749 (priority 1) · catch-all 519 (priority 2, queue last) |
+| Archived (band 5-19, no QuickEnrich revenue figure) | 841: COMMERCIAL_CORE 237 · MIXED 604; valid 418 · catch-all 423. Send-quality, kept apart for now |
 | Held (not in the send list, with reason) | 539 |
-| Pilot projection vs actual | PASS+MIXED projected 2,531, actual 2,648 (+4.6%); contact-ready projected ~1,450-2,180, actual 2,109 |
+| Pilot projection vs actual | PASS+MIXED projected 2,531, actual 2,648 (+4.6%); contact-ready projected ~1,450-2,180, actual 2,109 (1,268 send-ready after the 841 archive) |
 
 ## Spend (caps from the owner, all hard stops)
 
@@ -78,8 +79,8 @@ Crawl and review:
 | Reveal not found | 104 |
 | Emails found | 2,544 (on company domain 2,301) |
 | Verified (GetLeads) | all unique addresses; temp-error / greylisted addresses retried once |
-| Valid (not catch-all) | 1,167 in the send list |
-| Catch-all (valid or ambiguous on a catch-all domain) | 942 in the send list, flagged, queue last |
+| Valid (not catch-all) | 1,167 (749 in the send list, 418 archived) |
+| Catch-all (valid or ambiguous on a catch-all domain) | 942 (519 in the send list, flagged, queue last; 423 archived) |
 
 Held, by reason:
 
@@ -97,17 +98,17 @@ Held, by reason:
 | IN_PRODUCTION (domain already in `outreach_leads`) | 1 |
 | DISPOSABLE | 1 |
 
-## Send-ready list profile (2,109 rows)
+## Send-ready list profile (1,268 rows)
 
 | Field | Breakdown |
 |---|---|
-| Size band | 5-19: 1,228 · 20-99: 639 · 100-249: 215 · 250-499: 21 · 500-999: 6 |
+| Size band | 5-19: 387 (all with a revenue figure: $1-2.5M 371 · $2.5-5M 8 · $500k-1M 5 · under $500k 3) · 20-99: 639 · 100-249: 215 · 250-499: 21 · 500-999: 6 |
 | Buyer title | all owner-level (Owner / President / CEO / Founder / Principal / Partner) |
-| Top states | TX 290 · FL 233 · CA 152 · CO 94 · OH 88 · GA 81 · IL 69 · MO 68 |
-| Signals | hiring sales/estimators in the last 90 days (pilot jobs data) Y on 60; Google ads (pilot Adyntel, 46 firms checked) current on 6 |
+| Top states | TX 183 · FL 125 · CA 86 · CO 65 · GA 57 · MO 49 · OH 47 (49 with no state) |
+| Signals | hiring sales/estimators in the last 90 days (pilot jobs data) Y on 59; Google ads (pilot Adyntel, 30 firms checked) current on 4; multi-location Y on 187 |
 
 CSV columns:
-- **Contact:** email, first/last name, title, company, website, domain, city, state, employee_band
+- **Contact:** email, first/last name, title, company, website, domain, city, state, employee_band, revenue_band (QuickEnrich)
 - **Tags:** segment, focus_tag, icp_reason_code, source_pool, services, verticals, multi_location
 - **Signals:** hiring_sales_or_estimator_90d, google_ads_last_30d, linkedin_url
 - **Email:** email_status, send_priority, email_on_company_domain, verified_at
@@ -117,8 +118,8 @@ CSV columns:
 
 - **Suppression list:** this run did not check the Suppression sheet (Google Sheets). The send gate checks it at admission; check again before import (playbook: re-check suppression, dedupe, contact state at admission).
 - **Copy:** the owner writes the roofing copy. COMMERCIAL_CORE and MIXED firms are tagged so they can get different copy.
-- **Catch-all addresses:** 942 rows have catch-all status. Queue them last and watch bounces (never treat catch-all as assured delivery).
-- **Size floor:** 1,228 send-ready firms are in the 5-19 band. Some are under the 10-staff floor; the owner has not decided on the floor yet.
+- **Catch-all addresses:** 519 rows have catch-all status. Queue them last and watch bounces (never treat catch-all as assured delivery).
+- **5-19 band (owner decision 2026-12-05):** of the 1,228 send-quality contacts in QuickEnrich band 5-19, the 841 with no QuickEnrich revenue figure are archived in `archive_5_19_no_revenue.csv` (hold reason `SMALL_BAND_NO_REVENUE`); the 387 with a revenue figure stay in the send list. QuickEnrich gives no exact headcount, so how many of the 387 have under 10 staff is unknown. The revenue figures look modeled rather than reported: almost every 5-19 firm with a figure shows exactly $1-2.5M.
 
 ## Caveats
 

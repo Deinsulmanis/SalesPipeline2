@@ -90,6 +90,6 @@ Measure every pool on its own. Do not blend pass rates.
 ## 7. Open owner decisions
 
 1. ~~MIXED_FOCUS~~: **decided 2026-12-05: accepted, tagged `MIXED_COMMERCIAL_RESIDENTIAL`.**
-2. **Size floor**: keep the 5-19 band (it holds about 69% of P1) or require 20+?
+2. **Size floor**: partly decided 2026-12-05: 5-19 band firms with a QuickEnrich revenue figure stay in the send list; those with no revenue figure are archived for now. The 10-staff floor itself still cannot be checked with the free data.
 3. **Buyer**: Owner/CEO/President/Founder only, or add VP Sales / Commercial Sales Manager / Estimating Manager for larger firms?
 4. **Second email source**: allow GetLeads-only firms (623, 1 credit per row) or Maps "Roofing contractor" listings?
