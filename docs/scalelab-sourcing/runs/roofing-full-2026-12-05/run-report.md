@@ -116,6 +116,10 @@ CSV columns:
 
 ## Before any send (not done here)
 
+> **Update 2026-12-06:** the 1,268-row list was imported into the Commercial Roofing campaign. The import checked the
+> Suppression list, every existing lead and every ScaleLab company domain: 0 refused. All leads are paused in `Import`,
+> "Awaiting copy". State and next steps: [`docs/commercial-roofing-handoff.md`](../../../commercial-roofing-handoff.md).
+
 - **Suppression list:** this run did not check the Suppression sheet (Google Sheets). The send gate checks it at admission; check again before import (playbook: re-check suppression, dedupe, contact state at admission).
 - **Copy:** the owner writes the roofing copy. COMMERCIAL_CORE and MIXED firms are tagged so they can get different copy.
 - **Catch-all addresses:** 519 rows have catch-all status. Queue them last and watch bounces (never treat catch-all as assured delivery).
