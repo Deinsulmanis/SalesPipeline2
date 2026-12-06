@@ -18,6 +18,7 @@ const { readC4Profile } = require('./campaign-4-profile');
 const { INSURANCE_CAMPAIGN_1, insuranceC1Live, isInsuranceMarked } = require('./insurance-campaign');
 const { readInsuranceProfile } = require('./insurance-campaign-1-profile');
 const { COMMERCIAL_ROOFING, COMMERCIAL_ROOFING_IDENTITY_TEXTS, commercialRoofingLive, isCommercialRoofingMarked } = require('./commercial-roofing-campaign');
+const { SECURITY_FIRMS, SECURITY_FIRMS_IDENTITY_TEXTS, securityFirmsLive, isSecurityFirmsMarked } = require('./security-firms-campaign');
 const { resolveV4CopyVersion } = require('./staffing-v4-copy-version');
 function staffingCampaign2Status() {
   const launch = staffingLaunchState().status;
@@ -125,6 +126,21 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     activatedAt: null,
     meaning: 'Commercial Roofing: US commercial roofing contractors (commercial-led and mixed commercial/residential, tagged per lead). A three-email sequence, variant assigned per lead. Paused, with no copy written yet.',
   }),
+  // Security Firms Campaign (owner brief 2026-12-06): ScaleLab's outreach to
+  // independent US contract security guard and patrol firms. Its own family,
+  // lead type, template and sealed profile. Draft while the campaign is paused
+  // (security-firms-campaign.js SECURITY_FIRMS_LIVE) and has no copy, so no
+  // send can be attributed to it.
+  [SECURITY_FIRMS.id]: Object.freeze({
+    id: SECURITY_FIRMS.id, label: SECURITY_FIRMS.name, niche: SECURITY_FIRMS.niche,
+    emailTemplateId: SECURITY_FIRMS.emailTemplateId, family: SECURITY_FIRMS.family,
+    copyVersion: 'security_firms_e1', followUpCopyVersion: 'security_firms_follow_up',
+    personalizationStrategy: SECURITY_FIRMS.personalizationStrategy,
+    subjectStrategy: 'security_firms_subject', offerVersion: SECURITY_FIRMS.offerVersion,
+    get status() { return securityFirmsLive() ? 'active' : 'draft'; },
+    activatedAt: null,
+    meaning: 'Security Firms Campaign: independent US contract security guard and patrol firms with commercial clients, tagged per lead by buying signal (client-facing ads, in-house sales hiring). A three-email sequence, variant assigned per lead by signal. Paused, with no copy written yet.',
+  }),
   dental_v1_measured: Object.freeze({
     id: 'dental_v1_measured',
     label: 'Dental V1 — Measured',
@@ -210,6 +226,8 @@ function familyFromText(value) {
   // rules: its label contains "roofing" but it is not the retired roofing-survey
   // family. No other value changes family.
   if (COMMERCIAL_ROOFING_IDENTITY_TEXTS.includes(text.trim())) return COMMERCIAL_ROOFING.family;
+  // Security Firms Campaign's own identifiers likewise, compared whole.
+  if (SECURITY_FIRMS_IDENTITY_TEXTS.includes(text.trim())) return SECURITY_FIRMS.family;
   if (text.includes('staffing')) return CAMPAIGN_FAMILY.STAFFING;
   if (text.includes('roof')) return CAMPAIGN_FAMILY.ROOFING;
   if (text.includes('dent')) return CAMPAIGN_FAMILY.DENTAL;
@@ -331,6 +349,10 @@ function activeVersionForLead(lead = {}, { evidenceOnly = false } = {}) {
   // Commercial Roofing likewise.
   if (isCommercialRoofingMarked(lead) !== (version.id === COMMERCIAL_ROOFING.id)) {
     throw new Error(`campaign version ${COMMERCIAL_ROOFING.id} and Commercial Roofing leads go only together`);
+  }
+  // Security Firms Campaign likewise.
+  if (isSecurityFirmsMarked(lead) !== (version.id === SECURITY_FIRMS.id)) {
+    throw new Error(`campaign version ${SECURITY_FIRMS.id} and Security Firms Campaign leads go only together`);
   }
   return version;
 }

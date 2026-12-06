@@ -13,6 +13,7 @@ const { clientSendBlock, clientPreparationBlock } = require('./clients/send-poli
 const { outreachBlockForLead, RETIRED_OFFERS } = require('./lead-archive');
 const { INSURANCE_CAMPAIGN_1, insuranceSendBlock } = require('./insurance-campaign');
 const { COMMERCIAL_ROOFING, commercialRoofingSendBlock } = require('./commercial-roofing-campaign');
+const { SECURITY_FIRMS, securityFirmsSendBlock } = require('./security-firms-campaign');
 
 const EMAIL_TEMPLATES = Object.freeze([
   Object.freeze({ id: STAFFING_CAMPAIGN.emailTemplateId, name: STAFFING_CAMPAIGN.name,
@@ -48,6 +49,12 @@ const EMAIL_TEMPLATES = Object.freeze([
     niche: COMMERCIAL_ROOFING.niche, sequenceSteps: 3,
     get ready() { return COMMERCIAL_ROOFING.ready; },
     get reason() { return COMMERCIAL_ROOFING.ready ? '' : `${COMMERCIAL_ROOFING.name} is paused`; } }),
+  // Security Firms Campaign (security-firms-campaign.js): its own lead type.
+  // Not ready while the campaign is paused; it has no copy yet.
+  Object.freeze({ id: SECURITY_FIRMS.emailTemplateId, name: SECURITY_FIRMS.name,
+    niche: SECURITY_FIRMS.niche, sequenceSteps: 3,
+    get ready() { return SECURITY_FIRMS.ready; },
+    get reason() { return SECURITY_FIRMS.ready ? '' : `${SECURITY_FIRMS.name} is paused`; } }),
   // Retired with the dental offer (lead-archive RETIRED_OFFERS). Kept registered
   // so historical sends still resolve their copy; never ready again.
   Object.freeze({ id: 'dental-guarantee-v1', name: 'Dental guarantee pitch', niche: 'dental', ready: false, sequenceSteps: 3,
@@ -176,6 +183,9 @@ function validateRoute({ niche, senderInboxId, emailTemplateId, inboxes = [], re
   // A Commercial Roofing lead is routed only as itself, with assigned copy.
   const roofingBlock = lead ? commercialRoofingSendBlock({ ...lead, leadNiche: normalizedNiche, emailTemplateId, intendedCampaignVersion: campaignVersionId || lead.intendedCampaignVersion }) : null;
   if (roofingBlock) return { ok: false, code: 'commercial_roofing_held', reason: roofingBlock };
+  // A Security Firms Campaign lead is routed only as itself, with assigned copy.
+  const securityBlock = lead ? securityFirmsSendBlock({ ...lead, leadNiche: normalizedNiche, emailTemplateId, intendedCampaignVersion: campaignVersionId || lead.intendedCampaignVersion }) : null;
+  if (securityBlock) return { ok: false, code: 'security_firms_held', reason: securityBlock };
   if (!template) return { ok: false, reason: 'A registered email template is required' };
   if (template.niche !== normalizedNiche) return { ok: false, reason: `${template.name} cannot be used for ${normalizedNiche} leads` };
   if (requireReady && !template.ready) return { ok: false, reason: template.reason || `${template.name} is not ready` };
@@ -222,6 +232,9 @@ function routedLeadReady(lead, env = process.env, { preparation = false } = {}) 
   // paused, held, never sent as anything else.
   const roofingBlock = commercialRoofingSendBlock(lead);
   if (roofingBlock) return { ok: false, code: 'commercial_roofing_held', reason: roofingBlock };
+  // Security Firms Campaign likewise, before the legacy bypass.
+  const securityBlock = securityFirmsSendBlock(lead);
+  if (securityBlock) return { ok: false, code: 'security_firms_held', reason: securityBlock };
   // Client ownership first: a lead whose fields name two clients, or that
   // carries another client's sender, is refused before any legacy bypass.
   const ownerOfLead = resolveLeadClient(lead);
