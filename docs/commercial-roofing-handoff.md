@@ -133,6 +133,6 @@ can send.
 ## Branches
 
 - The campaign code is in production: `fix/send-throughput-20261020` at `c587e49`.
-- The sourcing tools, run reports, ICP and these docs are on `claude/gifted-dirac-3kgbal`, which also holds `c587e49`.
-  The original sourcing branch is `claude/roofing-pilot-2026-12-04`.
-- `main` gets them only when they are merged there. Merging into `main` deploys nothing.
+- `main` (since 2026-12-06) and `claude/gifted-dirac-3kgbal` hold that code plus the sourcing tools, run reports, ICP
+  and these docs. The original sourcing branch is `claude/roofing-pilot-2026-12-04`.
+- Docs-only commits on `main` are ahead of production. They need no deploy.
