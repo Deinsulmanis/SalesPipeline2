@@ -6,6 +6,31 @@ come from the 2026-12-05 sourcing run (`docs/scalelab-sourcing/runs/roofing-full
 `claude/roofing-pilot-2026-12-04`). **Imported and paused. No copy exists. Nothing is queued or sent, and no cap was
 changed.**
 
+## Deploy and import record (counts only)
+
+- **Deployed 2026-12-06 00:05 UTC** (Saturday 16:05 Pacific, outside every send window; no agent pass running).
+  Commit `c587e49`, fast-forwarded onto `1bb6eaa` on `fix/send-throughput-20261020`. The push did not start a
+  deployment on its own; one Railway deployment of that exact commit was started (`3427ee41`, SUCCESS). Boot clean:
+  every cron scheduled, send lock enabled, staffing-shadow authority all false, Calendar sync complete. No Railway
+  variable, sender, cap or window was changed.
+- **Imported 2026-12-06 ~00:07 UTC**, sourcing run `commercial-roofing-full-2026-12-05`, the owner-approved
+  send-ready list. Dry run first, then one real request:
+
+  | | Count |
+  |---|---|
+  | Received | 1,268 |
+  | Accepted and written | 1,268 |
+  | Refused (suppression, already in the database, company already has a ScaleLab lead, duplicate, unverified) | 0 |
+  | `COMMERCIAL_CORE` / `MIXED_COMMERCIAL_RESIDENTIAL` | 600 / 668 |
+  | Size band 5-19 / 20-99 / 100-249 / 250-499 / 500-999 | 387 / 639 / 215 / 21 / 6 |
+  | Catch-all addresses | 519 |
+
+- **Checked after import:** `GET /api/commercial-roofing/status` shows 1,268 leads, all `Import` and "Awaiting copy";
+  queued, with sender, contacted and sendable all 0. Supabase `outreach_leads` (read-only SQL): 1,268 rows with
+  campaign `Commercial Roofing`, lead type `commercial_roofing`, template `commercial-roofing-campaign-1`, version
+  `commercial_roofing_campaign_1`, client `scalelab`, stage `Import`, no sender, none contacted, 1,268 sealed profiles,
+  1,268 distinct addresses. Table total 7,133 → 8,401.
+
 ## What it is
 
 - **Identity:** campaign name `Commercial Roofing`; family and version id `commercial_roofing_campaign_1`; lead type
