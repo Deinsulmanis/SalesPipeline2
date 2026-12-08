@@ -173,6 +173,8 @@ const { importCampaign4Leads } = require('./integrations/campaign-4-import');
 const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQueueRefusal, insuranceSendBlock, insuranceC1Live, insuranceRenderProblem } = require('./integrations/insurance-campaign');
 const { importInsuranceLeads } = require('./integrations/insurance-campaign-1-import');
 const { assignInsuranceCopy } = require('./integrations/insurance-campaign-1-assign');
+const { assignInsuranceSequence } = require('./integrations/insurance-campaign-1-sequence-assign');
+const { SEQUENCE_VARIANT: INSURANCE_SEQUENCE_VARIANT, currentSequenceVersion: currentInsuranceSequenceVersion } = require('./integrations/insurance-campaign-1-sequence');
 const { INSURANCE_C1_HOOKS, currentCopyVersion } = require('./integrations/insurance-campaign-1-copy');
 const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integrations/insurance-campaign-1-share');
 // Commercial Roofing: its own import and status (paused, no copy yet).
@@ -3196,6 +3198,52 @@ app.post('/api/insurance/campaign-1/leads/assign', requireAuth, async (req, res)
   }
 });
 
+// Insurance Campaign 1 sequence (owner brief 2026-12-08,
+// integrations/insurance-campaign-1-sequence-assign.js): assigns the owner's
+// 3-email sequence with each lead's own copy values. Dry run by default; a real
+// run requires canonical (Supabase) reads and writes, checks the Suppression
+// list, and commits each lead through applyLeadChanges with its expected state.
+// It only ever sets REVIEW_READY; it never queues, routes or sends.
+app.post('/api/insurance/campaign-1/sequence/assign', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (!dryRun && (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase')) {
+    return res.status(409).json({ error: 'Insurance Campaign 1 sequence assignment requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => assignInsuranceSequence({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('insurance_campaign_1_sequence_assign'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Insurance Campaign 1 Sequence Assign]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Read-only status: how many Insurance Campaign 1 leads exist, where each
 // stands (awaiting copy, assigned, send ready), and how many are queued or in
 // sequence. Counts only; costs one canonical corpus read.
@@ -3213,13 +3261,21 @@ app.get('/api/insurance/campaign-1/status', requireAuth, async (_req, res) => {
       campaignId: INSURANCE_CAMPAIGN_1.id, campaign: INSURANCE_CAMPAIGN_1.name, live: insuranceC1Live(), paused: !insuranceC1Live(),
       dailyShare: { configured: share.share, allowanceToday: share.allowance, source: share.source, scalelabDailyCap: share.cap,
         protectedForCampaigns3And4: C3_C4_PROTECTED_DAILY_SENDS },
-      copy: Object.fromEntries(INSURANCE_C1_HOOKS.map(hook => [hook, currentCopyVersion(hook) || 'empty'])),
+      copy: { ...Object.fromEntries(INSURANCE_C1_HOOKS.map(hook => [hook, currentCopyVersion(hook) || 'empty'])),
+        [INSURANCE_SEQUENCE_VARIANT]: currentInsuranceSequenceVersion() },
       leads: leads.length,
       byStage: tally(lead => String(lead.stage || '').trim()),
       byCopyState: tally(lead => states.get(lead)?.state),
       byCohort: tally(lead => states.get(lead)?.cohort),
       byFinalHook: tally(lead => states.get(lead)?.finalHook),
       byHookSegment: tally(lead => states.get(lead)?.hookSegment),
+      byVariant: tally(lead => states.get(lead)?.variant || 'awaiting copy'),
+      // The owner's sequence (sequence_1): opener rule, Email 2 mechanism and tier of each lead assigned it.
+      sequence: (() => {
+        const seq = leads.filter(lead => states.get(lead)?.variant === INSURANCE_SEQUENCE_VARIANT);
+        const by = keyOf => seq.reduce((acc, lead) => { const key = keyOf(states.get(lead)) || '(blank)'; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+        return { leads: seq.length, byOpenerRule: by(state => state.openerRule), byMechanism: by(state => state.mechanism), byTier: by(state => state.tier) };
+      })(),
       catchAll: leads.filter(lead => states.get(lead)?.catchAll).length,
       // Leads whose own values cannot fill their copy (a blank city, an address in
       // the city field, a lead outside the hook's state): by hook and reason. A

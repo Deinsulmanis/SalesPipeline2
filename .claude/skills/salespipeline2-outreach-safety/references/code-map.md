@@ -46,6 +46,7 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Enforcement | `queueSelectedLeads` (first check), `applyCanonicalChange` in `outreach-state.js` (no move to Queued), `routedLeadReady` (before the legacy bypass) / `validateRoute`, `evaluateFreshSendSafety` (code `insurance_campaign_1_held`) |
 | Copy, merge rules and validator | `integrations/insurance-campaign-1-copy.js`: `SLOTS` (v1 for `renewal_list_tx`, `renewal_list_or`, `hiring_growth`; the rest `null`), `mergeValue` (how a stored value is printed), `withoutNameTail` (an agency name prints without its partner, division or tagline tail), `insuranceCopyRenderProblem` (can this lead's values fill this copy; a one-state hook needs a lead in that state). A lead that cannot render cannot be assigned or sent |
 | Sealed profile, import, copy assignment | `insurance-campaign-1-profile.js`, `-import.js`, `-assign.js`; `POST /api/insurance/campaign-1/leads/{import,assign}`, `GET /api/insurance/campaign-1/status` |
+| 3-email sequence with per-lead values (2026-12-08) | `integrations/insurance-campaign-1-sequence.js` (copy, opener rules, `cleanFirstName`, `sequenceVarsProblem`, `sequenceCopyProblem`, `renderInsuranceSequence`), `-sequence-assign.js`; `POST /api/insurance/campaign-1/sequence/assign` (REVIEW_READY only) |
 | Daily share (own bucket; 170 protected for Campaigns 3 and 4) | `integrations/insurance-campaign-1-share.js`; `[insurance-share]` log line per send run |
 | Design, assignment and turn-on steps | `docs/insurance-campaign-1.md` |
 

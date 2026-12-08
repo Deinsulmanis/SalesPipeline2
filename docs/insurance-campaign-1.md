@@ -1,8 +1,40 @@
 # Insurance Campaign 1: build notes, how to assign copy, how to turn it on
 
-Owner brief 2026-11-29; final copy locked 2026-12-02. ScaleLab's own outreach to independent commercial P&C insurance
-agencies (ScaleLab's client prospects). **Paused. Copy exists for three hooks and is assigned for review only. Nothing
-is queued or sent, and no cap was changed.**
+Owner brief 2026-11-29; final copy locked 2026-12-02; the 3-email sequence with per-lead values replaced it on
+2026-12-08 (below). ScaleLab's own outreach to independent commercial P&C insurance agencies (ScaleLab's client
+prospects). **Paused. Copy is assigned for review only. Nothing is queued or sent, and no cap was changed.**
+
+## The 3-email sequence (owner brief 2026-12-08, variant `sequence_1`)
+
+One sequence for every lead, with per-lead values instead of one copy per hook.
+
+- **Copy:** `integrations/insurance-campaign-1-sequence.js` (`SEQUENCE_COPY`, version `v1`). Subject "workers' comp
+  renewals in {{state}}"; Email 1 day 0, Emails 2 and 3 on days 3 and 7 in the same thread. The owner's wording is
+  pinned word for word by `test/insurance-campaign-1-sequence.test.js` (S1). Lower case is intentional.
+- **Per-lead values** (stored in the sealed profile as `copy_first_name`, `copy_state`, `copy_role`,
+  `copy_opener_rule`, `copy_ad_platform`, `copy_mechanism`, `copy_tier`; all or none, inside the digest):
+  - first name: cleaned (title case, trailing initial, bracketed nickname and emoji dropped); unusable gives "hey there";
+  - state: full name in lower case, or "your state" when the lead has no valid US state (opener rule 7 cannot fire);
+  - opener rule, first match wins: 1 hiring a producer (needs a current producer, sales or account posting title),
+    2 Google or Facebook ads confirmed active by Adyntel, 3 contractors, 4 trucking, 5 manufacturers, 6 workers' comp
+    focus, 7 a valid state, `none` (the opener line and its blank line are left out);
+  - mechanism: `tx` for Texas leads (state filings line), `other` for the rest;
+  - tier: T1 (score 4 or more), T2 (2 to 3), T3 (0 to 1), from the 2026-12-08 signal check without the +1 for an
+    unchecked Meta pixel. T1 is meant for email plus LinkedIn later; no LinkedIn step exists.
+- **Assign:** `POST /api/insurance/campaign-1/sequence/assign` (login required; dry run unless `dry_run: false`;
+  schema `insurance_campaign_1_sequence_assign_v1`). Records name a lead by email and carry its values. Every assigned
+  lead is REVIEW_READY; the route refuses `owner_approved_send_ready`, never touches stage, sender or step, refuses
+  suppressed addresses and only changes a never-contacted `Import` lead. A lead on the sequence is refused by the
+  per-hook assign route (`sequence_assigned`). `unassign: true` returns a lead to "Awaiting copy".
+- **Validation** (render and send gate): no unmerged placeholder, no empty value, no double blank line, Email 1
+  subject at most 45 characters, Email 3 identical apart from the greeting, no dash, the compliance footer appended at
+  render.
+- **Status:** `GET /api/insurance/campaign-1/status` adds `byVariant` and `sequence` (by opener rule, mechanism, tier).
+- **2026-12-08 dry run (counts only):** 1,001 leads matched to the signal check. Opener rules 1: 57, 2 (Google):
+  36, 2 (Facebook): 3, 3: 307, 4: 69, 5: 5, 6: 454, 7: 70, none: 0. Mechanism tx 515 / other 486. Tiers T1 97 / T2 416
+  / T3 488. Texas leads carry no `writes_*` tags, so rules 3 to 5 never fire for them.
+
+The per-hook slots below stay in the code for history; no lead uses them after the 2026-12-08 assignment.
 
 ## What it is
 
@@ -285,3 +317,9 @@ catch-all ordering, and a fingerprint proving Campaign 3 and Campaign 4 renders 
 byte-identical to production `041e6d8`.
 
 One registry pin was widened to name exactly this campaign (`test/jole-v3-copy.test.js`).
+
+`test/insurance-campaign-1-sequence.test.js` (12 tests): the sequence wording word for word (S1), every opener rule
+and `none`, the fallbacks, mechanism and Email 3, subject length and validator refusals, first-name cleaning, the
+all-or-none profile values and tamper check, assignment (REVIEW_READY only, suppression, SEND_READY refused, per-hook
+to sequence, unchanged, unassign), identity and stage refusals, the notes guard, the send block and queue refusal, the
+per-hook planner refusing sequence leads, and the route pins.

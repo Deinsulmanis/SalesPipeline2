@@ -40,6 +40,10 @@
  * assigned lead SEND_READY; without it a newly assigned lead is REVIEW_READY
  * and cannot be queued. Only a lead that was never contacted and is still in
  * Import can be changed. Nothing here queues, routes or sends.
+ *
+ * A lead assigned the owner's sequence (variant sequence_1, 2026-12-08) is
+ * refused here (`sequence_assigned`): it changes only through
+ * insurance-campaign-1-sequence-assign.js.
  */
 
 const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCampaignNotesRefusal } = require('./insurance-campaign');
@@ -125,6 +129,8 @@ function planInsuranceAssignment(payload, { leads = [] } = {}, { now = () => new
     const refuse = (code, reason) => refusals.push({ index, email, leadId: text(lead.id), code, reason });
     const read = readInsuranceProfile(lead, { campaignId: INSURANCE_CAMPAIGN_1.id });
     if (!read.ok) { refuse('profile_unreadable', read.detail || read.reason); continue; }
+    // A lead on the owner's sequence (sequence_1) changes only through the sequence assignment.
+    if (read.isSequence) { refuse('sequence_assigned', 'the lead has the sequence copy; use POST /api/insurance/campaign-1/sequence/assign'); continue; }
     const before = read.profile;
     // final_hook: the record's value, else a rule, else unchanged.
     let finalHook = before.final_hook;
