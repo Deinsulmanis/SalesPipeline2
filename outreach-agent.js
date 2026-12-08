@@ -1976,7 +1976,9 @@ function campaignSplitBucket(lead) {
   if (isInsuranceMarked(lead)) return INSURANCE_BUCKET;
   return isCampaign4Marked(lead) ? 'c4' : 'c3';
 }
-function campaignSplitSlot(lead, step) {
+// `senderId` is the inbox this attempt sends from: an inbox's own due
+// follow-ups keep their room in that inbox (campaign-4-share.js).
+function campaignSplitSlot(lead, step, senderId = '') {
   const bucket = campaignSplitBucket(lead);
   if (!bucket) return { ok: true };
   if (bucket === INSURANCE_BUCKET) {
@@ -1984,7 +1986,7 @@ function campaignSplitSlot(lead, step) {
     return activeInsuranceShare.reserve(lead, step);
   }
   if (!activeCampaignSplit) return { ok: false, reason: 'Campaign 3 / Campaign 4 daily split unavailable' };
-  return activeCampaignSplit.reserve(lead, step);
+  return activeCampaignSplit.reserve(lead, step, senderId);
 }
 
 async function deliverOrdinaryColdStep({
@@ -2002,7 +2004,7 @@ async function deliverOrdinaryColdStep({
   if (!window.allowed) return { delivered: false, reason: window.reason };
   const franchiseSlot = franchiseSendSlot(lead);
   if (!franchiseSlot.ok) return { delivered: false, reason: franchiseSlot.reason };
-  const splitSlot = campaignSplitSlot(lead, step);
+  const splitSlot = campaignSplitSlot(lead, step, sender?.id);
   if (!splitSlot.ok) return { delivered: false, reason: splitSlot.reason };
   // A proven, unrecovered delivery failure of an earlier touch blocks every
   // later one at send time too, not only in selection (same-touch-recovery.js).
@@ -6004,10 +6006,25 @@ async function runInner() {
     const endOfDay = addVancouverDays(vancouverDayStart(senderDayKey), 1) - 1;
     const dueToday = selectFollowUps(all, ownershipActivities, { now: endOfDay, quiet: true });
     const count = (list, bucket) => list.filter(lead => campaignSplitBucket(lead) === bucket).length;
+    // Per inbox (owner, 2026-12-07): a follow-up goes only from the inbox that
+    // sent Touch 1, so each inbox's due follow-ups hold at most the room it has
+    // left today. A follow-up whose inbox is not proven holds a slot in full.
+    const inboxRoom = Object.fromEntries(GMAIL_SENDERS.map(sender => [sender.id,
+      sender.sendEligible ? Math.max(0, Number(sender.dailyLimit) - (sendsBySender.get(sender.id) || 0)) : 0]));
+    const followUpsDueByInbox = {};
+    for (const lead of dueToday) {
+      const bucket = campaignSplitBucket(lead);
+      if (bucket !== 'c3' && bucket !== 'c4') continue;
+      let senderId = '';
+      try { senderId = pinnedSenderId(lead, ownershipActivities); } catch (_) { senderId = ''; }
+      if (!senderId) continue;
+      followUpsDueByInbox[senderId] = followUpsDueByInbox[senderId] || { c3: 0, c4: 0 };
+      followUpsDueByInbox[senderId][bucket] += 1;
+    }
     const plan = planDailySplit(split, {
       c3: { sent: sent.c3, email1Sent: sent.email1.c3, followUpsDue: count(dueToday, 'c3'), queuedEmail1: count(newBatch, 'c3') },
       c4: { sent: sent.c4, email1Sent: sent.email1.c4, followUpsDue: count(dueToday, 'c4'), queuedEmail1: count(newBatch, 'c4') },
-    });
+    }, { room: inboxRoom, followUpsDue: followUpsDueByInbox });
     activeCampaignSplit = createCampaignSplitThrottle({ plan, bucketOf: campaignSplitBucket });
     console.log(splitLogLine(plan, senderDayKey));
   }
