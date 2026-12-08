@@ -81,6 +81,25 @@ change fails closed as `commercial_roofing_profile_integrity_failed`. These are 
 `GET /api/commercial-roofing/status` is read-only: counts by stage, copy state, focus tag and size band; queued, with
 sender, contacted and sendable (all 0 today).
 
+## Lead-local send windows (2026-12-08, merged only after review; nothing sends yet)
+
+- Two groups, 50/50: MORNING 06:30-08:30 and EVENING 17:00-19:00 in the lead's own timezone. A lead is eligible
+  only when its local weekday AND the Pacific weekday are Mon-Fri, and the run can finish before the window ends;
+  nothing at or after 19:00 lead-local on a Friday, nothing on Saturday or Sunday.
+- The group, IANA timezone and seed are an optional all-or-none group in the sealed profile (digested when present;
+  older seals stay valid). Written by `POST /api/commercial-roofing/leads/windows` (dry run unless `dry_run: false`;
+  schema `commercial_roofing_windows_v1`, `seed`, `assigned_by`), uncontacted Import leads only, `campaign_notes`
+  only, never SEND_READY. Timezone from state / HQ state / city; no state means America/Chicago (flagged).
+  `GET /api/commercial-roofing/status` adds `byWindowGroup` and `byTimezone`.
+- Budget: `COMMERCIAL_ROOFING_DAILY_SENDS` (default 0), MORNING ceil(S/2), EVENING floor(S/2), and only cap above
+  Campaign 3 / 4's protected 170 and the insurance allowance (0 while ScaleLab's cap is 170).
+- The agent takes Commercial Roofing leads out of its pools before provider admission, ordering, routing and the
+  Campaign 3 / 4 split, and logs the ones whose window is open (`commercial_roofing_window_candidates`). There is
+  still no Commercial Roofing send path.
+- Cron `5,35 3-19 * * 1-5` Pacific, `SCHEDULED_CAMPAIGN_SCOPE=commercial_roofing`, 9-minute send deadline. It
+  returns before anything while the campaign is paused, and stays out of the ScaleLab run hours and out of the 25
+  minutes before any Jole tick, sender refill or the 12:15 late-reply pass.
+
 ## Turning it on (later, reviewed changes)
 
 1. Copy: a copy module with the owner's three-email sequence, one variant per rule, a validator, and the variant ids in

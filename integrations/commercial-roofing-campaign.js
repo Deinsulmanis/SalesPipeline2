@@ -168,7 +168,7 @@ function commercialRoofingCampaignNotesRefusal(current = {}, nextNotes) {
   if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
   if (isCommercialRoofingMarked(current)) {
     return commercialRoofingAssignmentAllowed(current, next) ? null
-      : `${COMMERCIAL_ROOFING_PROFILE_READ_ONLY}: a Commercial Roofing lead's campaign_notes is its sealed profile; only the import, or a copy assignment on an uncontacted Import lead, may write it`;
+      : `${COMMERCIAL_ROOFING_PROFILE_READ_ONLY}: a Commercial Roofing lead's campaign_notes is its sealed profile; only the import, or a copy or send-window assignment on an uncontacted Import lead, may write it`;
   }
   if (next.includes(CR_SCHEMA_MARKER)) {
     return `${COMMERCIAL_ROOFING_PROFILE_READ_ONLY}: a Commercial Roofing profile is written only by the Commercial Roofing import`;
