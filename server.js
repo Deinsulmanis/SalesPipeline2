@@ -178,6 +178,7 @@ const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integr
 // Commercial Roofing: its own import and status (paused, no copy yet).
 const { COMMERCIAL_ROOFING, isCommercialRoofingMarked, commercialRoofingCopyState, commercialRoofingQueueRefusal, commercialRoofingSendBlock, commercialRoofingLive } = require('./integrations/commercial-roofing-campaign');
 const { importCommercialRoofingLeads } = require('./integrations/commercial-roofing-import');
+const { assignCommercialRoofingCopy } = require('./integrations/commercial-roofing-assign');
 // Security Firms Campaign: its own import and status (paused, no copy yet).
 const { SECURITY_FIRMS, isSecurityFirmsMarked, securityFirmsCopyState, securityFirmsQueueRefusal, securityFirmsSendBlock, securityFirmsLive } = require('./integrations/security-firms-campaign');
 const { importSecurityFirmsLeads } = require('./integrations/security-firms-import');
@@ -3006,6 +3007,50 @@ app.post('/api/commercial-roofing/leads/import', requireAuth, async (req, res) =
   }
 });
 
+// Copy assignment: re-seal named uncontacted Import leads with the owner's
+// sequence and each lead's copy values, as REVIEW_READY (never SEND_READY).
+// Reads the canonical corpus and the Suppression list once. Dry run unless
+// dry_run is false. Never queues, routes or sends.
+app.post('/api/commercial-roofing/leads/assign', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (!dryRun && (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase')) {
+    return res.status(409).json({ error: 'Commercial Roofing assignment requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => assignCommercialRoofingCopy({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('commercial_roofing_assign'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Commercial Roofing Assign]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Read-only status: how many Commercial Roofing leads exist and where each
 // stands. Counts only; costs one canonical corpus read.
 app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
@@ -3023,6 +3068,8 @@ app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
       byCopyState: tally(lead => states.get(lead)?.state),
       byFocusTag: tally(lead => states.get(lead)?.focusTag),
       byEmployeeBand: tally(lead => states.get(lead)?.employeeBand),
+      byOpenerRule: tally(lead => states.get(lead)?.openerRule || (states.get(lead)?.awaitingCopy ? 'awaiting copy' : '')),
+      byReviewStatus: tally(lead => states.get(lead)?.reviewStatus),
       catchAll: leads.filter(lead => states.get(lead)?.catchAll).length,
       queued: leads.filter(lead => String(lead.stage || '').trim() === 'Queued').length,
       withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
