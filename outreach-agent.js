@@ -6004,7 +6004,23 @@ async function runInner() {
     const sent = campaignSendsToday(ownershipActivities, senderDayKey,
       id => (leadsById.has(id) ? campaignSplitBucket(leadsById.get(id)) : 'unknown'));
     const endOfDay = addVancouverDays(vancouverDayStart(senderDayKey), 1) - 1;
-    const dueToday = selectFollowUps(all, ownershipActivities, { now: endOfDay, quiet: true });
+    const dueByCadence = selectFollowUps(all, ownershipActivities, { now: endOfDay, quiet: true });
+    // A follow-up cold automation does not own this run (a person owns the
+    // reply, an out-of-office awaits its resume date) is refused by the final
+    // ownership gate on every attempt, so it holds no slot (owner, 2026-12-08:
+    // three OOO-review leads held 3 a day). Same gate, same context; only its
+    // observer-health branch is skipped, so a stale mailbox (transient) keeps
+    // its slot and nothing is recorded. A gate that fails closed for want of
+    // context gives no ownership verdict, and the follow-up keeps its slot.
+    const plannedGateContext = { ...ownershipContext, observationBySender: null };
+    const notColdOwned = dueByCadence.filter(lead => {
+      const gate = coldSendGate(lead, plannedGateContext);
+      return Boolean(gate.ownership) && !gate.verdict.allowed;
+    });
+    const dueToday = notColdOwned.length ? dueByCadence.filter(lead => !notColdOwned.includes(lead)) : dueByCadence;
+    if (notColdOwned.length) {
+      console.log(`[campaign-split] ${notColdOwned.length} follow-up(s) due today hold no slot: cold automation does not own them (${notColdOwned.map(lead => lead.id).join(', ')})`);
+    }
     const count = (list, bucket) => list.filter(lead => campaignSplitBucket(lead) === bucket).length;
     // Per inbox (owner, 2026-12-07): a follow-up goes only from the inbox that
     // sent Touch 1, so each inbox's due follow-ups hold at most the room it has

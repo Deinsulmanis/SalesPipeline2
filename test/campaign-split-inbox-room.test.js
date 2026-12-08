@@ -135,6 +135,30 @@ test('R6. the split stays inside the cap and every proven follow-up an inbox can
   }
 });
 
+test('R8. a follow-up cold automation does not own (OOO review, a person owns the reply) holds no slot', () => {
+  // Dec 7: three out-of-office leads with no return date (OOO review, owner
+  // "human") were refused by the ownership gate in every window and still held
+  // 3 slots of the reserve all day.
+  const src = fs.readFileSync(path.join(__dirname, '..', 'outreach-agent.js'), 'utf8').split('\r\n').join('\n');
+  const block = src.slice(src.indexOf('const dueByCadence = selectFollowUps('), src.indexOf('activeCampaignSplit = createCampaignSplitThrottle('));
+  assert.ok(block.length > 0);
+  assert.match(block, /const plannedGateContext = \{ \.\.\.ownershipContext, observationBySender: null \};/,
+    'the same gate and context the send path uses, minus the observer-health branch');
+  assert.match(block, /const gate = coldSendGate\(lead, plannedGateContext\);\n\s*return Boolean\(gate\.ownership\) && !gate\.verdict\.allowed;/,
+    'only an ownership refusal releases a slot; a gate that fails closed for want of context keeps it');
+  const at = needle => { const i = block.indexOf(needle); assert.ok(i >= 0, needle); return i; };
+  assert.ok(at('const dueToday = ') < at('for (const lead of dueToday)'), 'excluded before the per-inbox count');
+  assert.ok(at('const dueToday = ') < at("followUpsDue: count(dueToday, 'c3')"), 'excluded before the totals');
+  assert.match(block, /console\.log\(`\[campaign-split\] \$\{notColdOwned\.length\} follow-up\(s\) due today hold no slot/);
+  // Skipping the observer branch also skips the gate's only record call.
+  const gateStart = src.indexOf('function coldSendGate(');
+  const gate = src.slice(gateStart, src.indexOf('\n}\n', gateStart));
+  const observer = gate.slice(gate.indexOf('if (context?.observationBySender) {'), gate.indexOf("const leadId = String(lead.id || '');"));
+  assert.match(observer, /recordFollowUpBlocked\(/);
+  assert.equal(gate.split('recordFollowUpBlocked(').length - 1, observer.split('recordFollowUpBlocked(').length - 1);
+  assert.doesNotMatch(gate.slice(gate.indexOf("const leadId = String(lead.id || '');")), /record[A-Z]\w*\(|console\./, 'the ownership half is pure');
+});
+
 test('R7. the agent builds the inbox room from sender capacity and proven ownership, and reserves by sending inbox', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'outreach-agent.js'), 'utf8');
   assert.match(src, /sender\.sendEligible \? Math\.max\(0, Number\(sender\.dailyLimit\) - \(sendsBySender\.get\(sender\.id\) \|\| 0\)\) : 0/,
