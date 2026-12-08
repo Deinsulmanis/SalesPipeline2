@@ -67,7 +67,7 @@ test('CR1. Commercial Roofing has its own id, family, lead type and template, re
   assert.equal(version.family, COMMERCIAL_ROOFING.family);
   assert.equal(templateById(COMMERCIAL_ROOFING.emailTemplateId).ready, false);
   assert.equal(templateById(COMMERCIAL_ROOFING.emailTemplateId).niche, COMMERCIAL_ROOFING.niche);
-  assert.deepEqual(profile.COMMERCIAL_ROOFING_VARIANTS, [], 'no copy exists yet');
+  assert.deepEqual(profile.COMMERCIAL_ROOFING_VARIANTS, ['sequence_1'], 'one variant: the owner\'s 3-email sequence');
   assert.match(read('integrations/commercial-roofing-campaign.js'), /const COMMERCIAL_ROOFING_LIVE = false;/);
 });
 
@@ -249,4 +249,158 @@ test('CR8. the import writes Import-stage leads awaiting copy and never queues; 
   assert.match(server, /app\.post\('\/api\/commercial-roofing\/leads\/import', requireAuth/);
   assert.match(server, /app\.get\('\/api\/commercial-roofing\/status', requireAuth/);
   assert.equal((server.match(/code: 'use_commercial_roofing_import'/g) || []).length, 2, 'the flat import and lead creation both refuse it');
+});
+
+// ── Copy and copy assignment (owner brief 2026-12-08) ───────────────────────
+const copy = require('../integrations/commercial-roofing-copy');
+const crAssign = require('../integrations/commercial-roofing-assign');
+const { renderCommercialRoofingEmail, validateCommercialRoofingEmail } = require('../integrations/commercial-roofing-render');
+const IDENTITY_ENV = { STAFFING_SENDER_COMPANY: 'ScaleLab', COMMERCIAL_MAILING_ADDRESS: '1200 Fixture Ave, Suite 4, Vancouver BC V6B 1A1' };
+const vars = (extra = {}) => ({ first_name: 'Sam', metro: 'austin', role: '', opener_rule: '7', condo_keyword: '', ...extra });
+const record = (lead, extra = {}) => ({ lead_id: lead.id, email: lead.email, copy_first_name: 'Sam', copy_metro: 'austin', copy_role: '',
+  copy_opener_rule: '7', copy_condo_keyword: '', ...extra });
+const assignPayload = (records, extra = {}) => ({ schema: crAssign.CR_ASSIGN_SCHEMA, assigned_by: 'owner', records, ...extra });
+const assigned = (lead, extra = {}) => {
+  const plan = crAssign.planCommercialRoofingAssignment(assignPayload([record(lead, extra)]), { leads: [lead] }, { now: NOW });
+  assert.equal(plan.changes.length, 1, JSON.stringify(plan.refusals));
+  return { ...lead, ...plan.changes[0].patch };
+};
+
+test('CR9. the copy is the owner\'s wording exactly; the opener line, greeting fallback and "your area" render as specified', () => {
+  const e1 = copy.renderCommercialRoofingCopy({ copyVersion: 'v1', step: 1, vars: vars({ opener_rule: '4', metro: 'denver' }) });
+  assert.equal(e1.subject, 'commercial work in denver');
+  assert.equal(e1.body, 'hey Sam,\n\nbigger buildings in denver have to put on a cool roof every time they reroof.\n\n'
+    + 'we book commercial roofers meetings with property managers who are actively looking for bids on roof work.\n\n'
+    + "that's 20 of them over the next 90 days. if we don't hit 20, you're refunded for every one we miss.\n\n"
+    + "we're live within 2 weeks. we set it all up and handle every reply, you just show up and quote.\n\nopen to a quick chat?\n\nDeins");
+  // No opener: straight from the greeting to the offer, no double blank line. No first name: "hey there".
+  const bare = copy.renderCommercialRoofingCopy({ copyVersion: 'v1', step: 1, vars: vars({ first_name: '', metro: 'your area', opener_rule: 'none' }) });
+  assert.match(bare.body, /^hey there,\n\nwe book commercial roofers/);
+  assert.equal(bare.subject, 'commercial work in your area');
+  assert.doesNotMatch(bare.body, /\n\n\n/);
+  const e2 = copy.renderCommercialRoofingCopy({ copyVersion: 'v1', step: 2, vars: vars({ first_name: '' }) });
+  assert.match(e2.body, /^hey there, following up on this\.\n\n/);
+  assert.match(e2.body, /p\.s\. not sure if austin has enough demand\?/);
+  const e3 = copy.renderCommercialRoofingCopy({ copyVersion: 'v1', step: 3, vars: vars() });
+  assert.equal(e3.body, 'hey Sam, closing the loop.\n\nis more commercial work in 2027 a priority? a "yes" or "no" is all i need.\n\nDeins');
+  // Each opener rule prints its own line; rule 1 prints the role.
+  const r1 = copy.renderCommercialRoofingCopy({ copyVersion: 'v1', step: 1, vars: vars({ opener_rule: '1', role: 'commercial roofing estimator' }) });
+  assert.match(r1.body, /\n\nsaw the commercial roofing estimator posting\. sounds like you're gearing up for more commercial work\.\n\n/);
+  assert.match(copy.renderCommercialRoofingCopy({ copyVersion: 'v1', step: 1, vars: vars({ opener_rule: '3', condo_keyword: 'HOA' }) }).body,
+    /with the new condo reserve rules, roofs are the first thing associations have to fund\./);
+  assert.match(copy.renderCommercialRoofingCopy({ copyVersion: 'v1', step: 1, vars: vars({ opener_rule: '6' }) }).body,
+    /saw you guys do residential and commercial\. this is for the commercial side\./);
+});
+
+test('CR10. values that cannot fill the copy are refused: no placeholder or blank greeting can ever render', () => {
+  const problem = extra => copy.copyVarsProblem(vars(extra));
+  assert.equal(problem({}), null);
+  assert.equal(problem({ first_name: 'TJ' }), null, 'letter-pair nicknames are allowed');
+  assert.match(problem({ first_name: 'BRANDON' }), /all capitals/);
+  assert.match(problem({ first_name: 'J.' }), /clean first name|all capitals/);
+  assert.match(problem({ metro: 'Dallas' }), /lowercase/);
+  assert.match(problem({ metro: 'a much too long metro name here' }), /lowercase|subject/);
+  assert.match(problem({ opener_rule: '1' }), /role/);
+  assert.match(problem({ opener_rule: '7', role: 'estimator' }), /only for opener rule 1/);
+  assert.match(problem({ opener_rule: '7', metro: 'your area' }), /real metro/);
+  assert.match(problem({ opener_rule: '5', metro: 'your area' }), /real metro/);
+  assert.match(problem({ opener_rule: '3' }), /condo keyword/);
+  assert.match(problem({ opener_rule: '9' }), /unknown opener rule/);
+  assert.throws(() => copy.renderCommercialRoofingCopy({ copyVersion: 'v2', step: 1, vars: vars() }), /does not exist/);
+});
+
+test('CR11. imported seals stay valid; the assignment re-seals with the copy values as REVIEW_READY and renders with the compliance footer', () => {
+  const lead = crLead();
+  const before = profile.readCommercialRoofingProfile(lead);
+  assert.equal(before.ok, true);
+  assert.equal(before.vars, null, 'an imported profile carries no copy values');
+  const after = assigned(lead, { copy_opener_rule: '6' });
+  const read = profile.readCommercialRoofingProfile(after);
+  assert.equal(read.ok, true);
+  assert.equal(read.profile.copy_status, 'ASSIGNED');
+  assert.equal(read.profile.review_status, 'REVIEW_READY');
+  assert.equal(read.copyVersion, 'v1');
+  assert.deepEqual(read.vars, { first_name: 'Sam', metro: 'austin', role: '', opener_rule: '6', condo_keyword: '' });
+  for (const field of profile.IMPORTED_FIELDS) assert.equal(read.profile[field], before.profile[field], field);
+  assert.equal(commercialRoofingCopyState(after).state, 'Copy assigned, awaiting approval');
+  for (const step of [1, 2, 3]) {
+    const email = renderCommercialRoofingEmail(after, step, { env: IDENTITY_ENV });
+    assert.equal(validateCommercialRoofingEmail({ ...email, subject: email.approvedSubject, step }), null);
+    assert.ok(email.body.trim().endsWith('Ref: SA-48271'));
+    assert.doesNotMatch(email.body, /Fixture Roof Co/, 'never the prospect\'s company name');
+  }
+  // Tampering with a copy value, or dropping one, fails closed.
+  const parsed = JSON.parse(after.campaign_notes);
+  assert.equal(profile.readCommercialRoofingProfile({ campaign_notes: JSON.stringify({ ...parsed, copy_metro: 'dallas' }) }).reason,
+    profile.CR_PROFILE_INTEGRITY_FAILED);
+  const { copy_role: _dropped, ...partial } = parsed;
+  assert.equal(profile.readCommercialRoofingProfile({ campaign_notes: JSON.stringify(partial) }).reason, profile.CR_PROFILE_INTEGRITY_FAILED);
+});
+
+test('CR12. an assigned lead still cannot be queued, routed or sent, even if marked live', (t) => {
+  t.after(() => setCommercialRoofingLiveForTests(null));
+  const lead = assigned(crLead());
+  assert.match(commercialRoofingSendBlock(lead), /SEND_READY approval/);
+  assert.match(commercialRoofingQueueRefusal(lead, { stage: 'Queued' }), /^commercial_roofing_queue_refused: /);
+  // Even a SEND_READY lead on a live campaign has no send path.
+  const parsed = JSON.parse(lead.campaign_notes);
+  delete parsed.profile_digest;
+  const approved = { ...lead, campaign_notes: profile.serializeCommercialRoofingProfile({ ...parsed, review_status: 'SEND_READY' }) };
+  assert.match(commercialRoofingSendBlock(approved), /paused/);
+  setCommercialRoofingLiveForTests(true);
+  assert.match(commercialRoofingSendBlock(approved), /no send path yet/);
+  for (const candidate of [lead, approved]) {
+    for (const purpose of ['cold', 'sequence', 'warm', 'human_reply']) {
+      const verdict = evaluateFreshSendSafety(queued(candidate), queued(candidate), new Set(), { purpose, env: ACTIVATED });
+      assert.equal(verdict.allowed, false, purpose);
+      assert.equal(verdict.code, 'commercial_roofing_held', purpose);
+    }
+  }
+});
+
+test('CR13. campaign_notes: only an assignment re-seal on an uncontacted Import lead passes; never SEND_READY, never imported fields', () => {
+  const lead = crLead();
+  const next = assigned(lead).campaign_notes;
+  assert.equal(commercialRoofingCampaignNotesRefusal(lead, next), null);
+  assert.match(commercialRoofingCampaignNotesRefusal({ ...lead, stage: 'Queued' }, next), /commercial_roofing_profile_read_only/);
+  assert.match(commercialRoofingCampaignNotesRefusal({ ...lead, emailStep: '1' }, next), /commercial_roofing_profile_read_only/);
+  const parsed = JSON.parse(next);
+  delete parsed.profile_digest;
+  const reseal = changes => profile.serializeCommercialRoofingProfile({ ...parsed, ...changes });
+  assert.match(commercialRoofingCampaignNotesRefusal(lead, reseal({ review_status: 'SEND_READY' })), /read_only/);
+  assert.match(commercialRoofingCampaignNotesRefusal(lead, reseal({ city: 'Dallas' })), /read_only/);
+  assert.match(commercialRoofingCampaignNotesRefusal(lead, reseal({ copy_metro: 'Not A Metro' })), /read_only/);
+  // Back to awaiting copy is allowed (all copy values removed).
+  const awaiting = { ...parsed, copy_status: 'AWAITING_COPY', copy_variant: '', copy_version: '', review_status: 'AWAITING_COPY', assigned_at: '', assigned_by: '' };
+  for (const field of profile.COPY_VAR_FIELDS) delete awaiting[field];
+  assert.equal(commercialRoofingCampaignNotesRefusal(assigned(lead), profile.serializeCommercialRoofingProfile(awaiting)), null);
+});
+
+test('CR14. the assignment refuses mismatched, suppressed, contacted and unrenderable leads, never SEND_READY, and a dry run writes nothing', async () => {
+  const lead = crLead();
+  const plan = records => crAssign.planCommercialRoofingAssignment(assignPayload(records), { leads: [lead], suppressedEmails: new Set(['gone@fixtureroofco.com']) }, { now: NOW });
+  assert.equal(plan([record(lead, { email: 'other@fixtureroofco.com' })]).refusals[0].code, 'identity_mismatch');
+  assert.equal(plan([record(lead, { copy_opener_rule: '1' })]).refusals[0].code, 'cannot_render');
+  assert.equal(plan([record(lead), record(lead)]).refusals[0].code, 'duplicate_in_request');
+  assert.equal(plan([{ ...record(lead), lead_id: 'nope' }]).refusals[0].code, 'lead_not_found');
+  const contacted = { ...lead, emailStep: '1', lastEmailedAt: '2026-12-01T15:00:00Z' };
+  assert.equal(crAssign.planCommercialRoofingAssignment(assignPayload([record(contacted)]), { leads: [contacted] }).refusals[0].code, 'lead_not_editable');
+  const supp = crLead({ email: 'gone@fixtureroofco.com', domain: 'goneroof.com', website: 'https://goneroof.com', company_name: 'Gone Roof' });
+  assert.equal(crAssign.planCommercialRoofingAssignment(assignPayload([record(supp)]), { leads: [supp], suppressedEmails: new Set([supp.email]) }).refusals[0].code, 'suppressed');
+  assert.throws(() => crAssign.validateAssignPayload(assignPayload([record(lead)], { owner_approved_send_ready: true })), /never marks a lead SEND_READY/);
+  // Repeating the same assignment is a no-op.
+  const once = assigned(lead);
+  assert.equal(crAssign.planCommercialRoofingAssignment(assignPayload([record(once)]), { leads: [once] }).unchanged, 1);
+  let applied = 0;
+  const run = dryRun => crAssign.assignCommercialRoofingCopy({ payload: assignPayload([record(lead)]), dryRun, now: NOW,
+    readCorpus: async () => ({ leads: [lead], suppressedEmails: new Set() }),
+    applyChanges: async changes => { applied += changes.length; return changes.map(change => ({ leadId: change.leadId, status: 'succeeded' })); } });
+  const dry = await run(true);
+  assert.equal(dry.planned, 1); assert.equal(dry.written, 0); assert.equal(applied, 0);
+  const real = await run(false);
+  assert.equal(real.written, 1); assert.equal(applied, 1);
+  assert.deepEqual(real.byReviewStatus, { REVIEW_READY: 1 });
+  // The patch is campaign_notes only: stage, sender and step are never touched.
+  const { changes } = crAssign.planCommercialRoofingAssignment(assignPayload([record(lead)]), { leads: [lead] }, { now: NOW });
+  assert.deepEqual(Object.keys(changes[0].patch), ['campaign_notes']);
 });

@@ -25,6 +25,7 @@ const { leadHasReply } = require('./reply-analytics');
 const { isCampaign4Marked } = require('./staffing-campaign');
 const { isInsuranceMarked } = require('./insurance-campaign');
 const { isCommercialRoofingMarked } = require('./commercial-roofing-campaign');
+const { isSecurityFirmsMarked } = require('./security-firms-campaign');
 const { sendCalendarDay, vancouverDayKey } = require('./send-calendar');
 const { ARMS, pushDayBlock, businessDaysBetween, addDays, armAllocation } = require('./linkedin-config');
 const { noteFor, NO_NOTE } = require('./linkedin-notes');
@@ -78,6 +79,7 @@ function excludedCampaign(lead) {
   if (isCampaign4Marked(lead)) return 'hold_company_test';
   if (isInsuranceMarked(lead)) return 'insurance_campaign_1';
   if (isCommercialRoofingMarked(lead)) return 'commercial_roofing';
+  if (isSecurityFirmsMarked(lead)) return 'security_firms';
   return '';
 }
 
