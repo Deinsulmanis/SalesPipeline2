@@ -1,8 +1,9 @@
 # Commercial Roofing: start here (handoff for the next session)
 
-**As of 2026-12-06 00:15 UTC.** This is ScaleLab's own outreach to US commercial roofing contractors. The leads were
-sourced, the campaign was built, deployed and imported, and **it is waiting for the owner's copy**. Nothing has been
-queued or sent, and no sender is assigned.
+**As of 2026-12-08 07:45 UTC.** This is ScaleLab's own outreach to US commercial roofing contractors. The leads were
+sourced, the campaign was built, deployed and imported, and **the owner's copy is assigned to all 1,268 leads
+(`REVIEW_READY`)**. Nothing has been queued or sent, no lead is `SEND_READY`, and no sender is assigned. Next: the
+local-time send-window test (designed, awaiting the owner's approval), then `SEND_READY` and a send path.
 
 Counts only in this repository: it is public. Person names and emails are never committed (see "Where the lead data
 is").
@@ -34,10 +35,10 @@ Code:
 | Step | State |
 |---|---|
 | Sourcing | Done 2026-12-05. Gated 7,084 firms. 2,648 PASS. **1,268 send-ready** contacts; 841 archived; 539 held |
-| Campaign code | Built paused (`COMMERCIAL_ROOFING_LIVE = false`, no copy). In production since 2026-12-06 00:05 UTC, commit `c587e49` |
+| Campaign code | Built paused (`COMMERCIAL_ROOFING_LIVE = false`). Copy and assign route in production since 2026-12-08 07:34 UTC, commit `a70dfef` |
 | Import | Done 2026-12-06. 1,268 received, 1,268 written, 0 refused (the import checked the Suppression list, every existing lead and every ScaleLab company domain) |
-| Leads now | All 1,268 in stage `Import`, "Awaiting copy"; queued, with sender, contacted and sendable all 0 |
-| Copy | **None yet. The owner is writing a 3-email sequence with rules for which lead gets which copy ("based on buying demand etc.")** |
+| Leads now | All 1,268 in stage `Import`, "Copy assigned, awaiting approval"; queued, with sender, contacted and sendable all 0 |
+| Copy | The owner's 3-email sequence `v1`, opener rule per lead (see `commercial-roofing-campaign.md`, "Copy") |
 | Sending | Not wired: no agent render path or daily share yet; every send gate refuses these leads |
 
 Check the live state at any time (read-only): `GET https://receptionist.scalelabai.ca/api/commercial-roofing/status`.
@@ -97,13 +98,12 @@ Still open, from ICP section 7:
 - Buyer: owners only, or add sales and estimating leaders for larger firms?
 - A second email source: GetLeads-only firms at 1 credit per row, or Maps roofing listings?
 
-## Next step: the owner's copy
+## Next steps
 
-When the owner sends the 3-email sequence and the per-lead rules, follow steps 1–4 in
-`commercial-roofing-campaign.md` ("Turning it on"):
-1. A copy module and validator, with variant ids in `COMMERCIAL_ROOFING_VARIANTS`.
-2. An assignment path that applies the owner's rules to the profile fields, pins the copy version and re-seals the
-   profile on uncontacted Import leads. `commercialRoofingCampaignNotesRefusal` must allow exactly that re-seal.
+Copy (steps 1 and 2 of "Turning it on" in `commercial-roofing-campaign.md`) is done. Remaining:
+1. The local-time send windows (MORNING 6:30-8:30 vs EVENING 5:00-7:00 lead-local, 50/50): designed 2026-12-08, waiting
+   for the owner's "approved".
+2. Re-assigning copy is allowed (same route) until a lead is `SEND_READY`.
 3. The owner's `SEND_READY` approval per lead.
 4. The send path: agent render, a daily share that cannot draw on other campaigns' sends, catch-alls last and reply
    handling. Only then set `COMMERCIAL_ROOFING_LIVE = true`.

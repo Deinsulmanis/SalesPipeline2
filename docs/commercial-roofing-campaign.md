@@ -3,8 +3,8 @@
 Owner brief 2026-12-05. ScaleLab's own outreach to US commercial roofing contractors: commercial-led firms
 (`COMMERCIAL_CORE`) and mixed commercial/residential firms (`MIXED_COMMERCIAL_RESIDENTIAL`), tagged per lead. The leads
 come from the 2026-12-05 sourcing run (`docs/scalelab-sourcing/runs/roofing-full-2026-12-05/run-report.md`, branch
-`claude/roofing-pilot-2026-12-04`). **Imported and paused. No copy exists. Nothing is queued or sent, and no cap was
-changed.**
+`claude/roofing-pilot-2026-12-04`). **Imported, copy assigned (REVIEW_READY), paused. Nothing is queued or sent, no
+lead is SEND_READY, and no cap was changed.**
 
 ## Deploy and import record (counts only)
 
@@ -31,6 +31,46 @@ changed.**
   `commercial_roofing_campaign_1`, client `scalelab`, stage `Import`, no sender, none contacted, 1,268 sealed profiles,
   1,268 distinct addresses. Table total 7,133 → 8,401.
 
+- **Copy deployed 2026-12-08 07:34 UTC** (Monday 23:34 Pacific, outside every send window; no agent pass running).
+  Commit `a70dfef`, fast-forwarded onto `6927362` on `fix/send-throughput-20261020`. The push did not start a
+  deployment; one Railway deployment of that exact commit was started (`2bbb673b`, SUCCESS). Boot clean: every cron
+  scheduled, send lock enabled, staffing-shadow authority all false, Calendar sync complete. No Railway variable,
+  sender, cap or window was changed.
+- **Copy assigned 2026-12-08 ~07:35-07:41 UTC** through `POST /api/commercial-roofing/leads/assign`, dry run first
+  (1,268 planned, 0 refused, including the Suppression list), then one real request:
+
+  | Opener rule | 1 hiring role | 2 ads | 3 FL condo | 4 Denver cool roof | 5 storm | 6 mixed | 7 metro | none |
+  |---|---|---|---|---|---|---|---|---|
+  | Leads | 52 | 4 | 37 | 40 | 0 | 599 | 457 | 79 |
+
+  Metro: 1,124 real, 144 "your area". First name: 4 fall back to "there". All 1,268 `REVIEW_READY`, copy version
+  `v1`. The client's curl timed out at 300 s while the server finished; the write was confirmed in Supabase (1,268
+  assigned, none missing) and was not re-sent.
+- **Checked after the assignment:** status shows 1,268 "Copy assigned, awaiting approval", `REVIEW_READY` 1,268;
+  queued, with sender, contacted and sendable all 0. 20 random leads re-read from Supabase: seal verifies, stage
+  `Import`, no step, no sender, the three rendered emails match the dry run exactly, and the send gate holds each at
+  "awaiting the owner's SEND_READY approval".
+
+## Copy (owner brief 2026-12-08)
+
+- `integrations/commercial-roofing-copy.js`: the owner's exact three-email sequence (`v1`), subject
+  `commercial work in {{metro}}`, seven opener lines. Variables live in the sealed profile as an all-or-none group
+  (`copy_first_name`, `copy_metro`, `copy_role`, `copy_opener_rule`, `copy_condo_keyword`), digested only when present,
+  so imported seals stay valid. Rule `none` drops the opener line and its blank line; a blank first name greets
+  "there". Validators refuse any value that could leave a placeholder, a blank greeting or a subject over 45 characters.
+- Opener rules, first match wins: 1 a hiring post (cleaned job title; residential titles skipped), 2 ads, 3 a Florida
+  website mentioning condo/HOA work, 4 a Denver-metro city, 5 a named 2026 storm (no data, so never), 6 the mixed tag,
+  7 a real metro.
+- Owner decisions applied: metro overrides (north port → sarasota, cape coral → fort myers, palm bay → melbourne,
+  washington → dc, Broward cities → fort lauderdale, Palm Beach cities → west palm beach, kiryas joel → poughkeepsie,
+  crestview → destin, deltona → daytona beach, riverside → the inland empire); letter-pair nicknames (TJ, J.J.) kept;
+  the standard staffing compliance footer (no website line) appended at render
+  (`integrations/commercial-roofing-render.js`).
+- `POST /api/commercial-roofing/leads/assign` (dry run by default; Supabase primary only; Suppression list checked;
+  `applyLeadChanges` with expected state). It can only set `REVIEW_READY`, never `SEND_READY`, and the campaign guard
+  allows the re-seal only on an uncontacted `Import` lead with its imported fields unchanged. Payloads and renders are
+  private (`runs-private/roofing-copy-assign-2026-12-08/`).
+
 ## What it is
 
 - **Identity:** campaign name `Commercial Roofing`; family and version id `commercial_roofing_campaign_1`; lead type
@@ -50,8 +90,8 @@ changed.**
 
 | Lock | State | Where |
 |---|---|---|
-| Copy | None. `COMMERCIAL_ROOFING_VARIANTS` is empty, so no profile can claim an assignment | `integrations/commercial-roofing-profile.js` |
-| Leads | All in `Import`, "Awaiting copy" | `GET /api/commercial-roofing/status` |
+| Copy | Assigned: variant `sequence_1`, version `v1`, per-lead variables sealed | `integrations/commercial-roofing-copy.js` |
+| Leads | All in `Import`, "Copy assigned, awaiting approval" (`REVIEW_READY`) | `GET /api/commercial-roofing/status` |
 | Owner approval | Not given: no lead is SEND_READY | the profile's `review_status` |
 | Campaign | Paused: `COMMERCIAL_ROOFING_LIVE = false`; registry status `draft`; template not ready | `integrations/commercial-roofing-campaign.js` |
 | Agent send path | Not wired: the agent has no Commercial Roofing render branch or daily share | `outreach-agent.js` |
@@ -108,11 +148,8 @@ sender, contacted and sendable (all 0 today).
 
 ## Turning it on (later, reviewed changes)
 
-1. Copy: a copy module with the owner's three-email sequence, one variant per rule, a validator, and the variant ids in
-   `COMMERCIAL_ROOFING_VARIANTS`.
-2. Assignment: a path that assigns a variant per lead by the owner's criteria (the profile fields above), pins the copy
-   version and re-seals the profile on an uncontacted Import lead; `commercialRoofingCampaignNotesRefusal` must then
-   allow exactly that re-seal.
+1. Copy: done 2026-12-08 (above).
+2. Assignment: done 2026-12-08 (above).
 3. Owner approval: `SEND_READY` per lead.
 4. Sending: the agent render path, a daily share that cannot draw on other campaigns' sends, catch-alls last, reply
    handling (alert label, draft, sample-list behaviour), then `COMMERCIAL_ROOFING_LIVE = true`.
