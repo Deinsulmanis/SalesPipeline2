@@ -115,14 +115,14 @@ test('buy notices: a heads-up 7 days ahead and one on the day, nothing in betwee
 test('per-inbox notices at 50, 75, 90 and 100%, and weekly on Mondays once overdue', () => {
   const big = config({ INBOX_ROTATION_TARGET_DAILY: '0' });   // no buy notices in this test
   const plan = (days, now = NOW) => planRotation({ inboxes: [inbox('a')], firstSends: new Map([['a', now - days * DAY_MS - 1000]]), now, config: big });
-  assert.match(rotationNotices(plan(30))[0], /is at 50% \(30 days left, rotate by Jan 3, 2027\)/);
-  assert.match(rotationNotices(plan(45))[0], /is at 75%/);
-  assert.match(rotationNotices(plan(54))[0], /is at 90%/);
-  assert.match(rotationNotices(plan(60))[0], /reached 60 days today: rotate it out/);
-  assert.deepEqual(rotationNotices(plan(31)), []);
+  assert.match(rotationNotices(plan(30), { now: NOW })[0], /is at 50% \(30 days left, rotate by Jan 3, 2027\)/);
+  assert.match(rotationNotices(plan(45), { now: NOW })[0], /is at 75%/);
+  assert.match(rotationNotices(plan(54), { now: NOW })[0], /is at 90%/);
+  assert.match(rotationNotices(plan(60), { now: NOW })[0], /reached 60 days today: rotate it out/);
+  assert.deepEqual(rotationNotices(plan(31), { now: NOW }), []);
   const monday = Date.parse('2026-12-07T20:25:00Z');
   assert.match(rotationNotices(plan(70, monday), { now: monday })[0], /is at 117%, past its 60-day life/);
-  assert.deepEqual(rotationNotices(plan(70)), [], 'not on a Friday');
+  assert.deepEqual(rotationNotices(plan(70), { now: NOW }), [], 'not on a Friday');
 });
 
 test('exemption and mute are configurable; primary is exempt by default', () => {
