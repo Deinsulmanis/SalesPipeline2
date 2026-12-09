@@ -70,7 +70,7 @@ test('SF1. Security Firms Campaign has its own id, family, lead type and templat
   assert.equal(version.family, SECURITY_FIRMS.family);
   assert.equal(templateById(SECURITY_FIRMS.emailTemplateId).ready, false);
   assert.equal(templateById(SECURITY_FIRMS.emailTemplateId).niche, SECURITY_FIRMS.niche);
-  assert.deepEqual(profile.SECURITY_FIRMS_VARIANTS, [], 'no copy exists yet');
+  assert.deepEqual(profile.SECURITY_FIRMS_VARIANTS, ['sequence_1'], 'one variant: the owner\'s 3-email sequence');
   assert.match(read('integrations/security-firms-campaign.js'), /const SECURITY_FIRMS_LIVE = false;/);
 });
 
@@ -260,4 +260,178 @@ test('SF8. the import writes Import-stage leads awaiting copy and never queues; 
   assert.match(server, /app\.post\('\/api\/security-firms\/leads\/import', requireAuth/);
   assert.match(server, /app\.get\('\/api\/security-firms\/status', requireAuth/);
   assert.equal((server.match(/code: 'use_security_firms_import'/g) || []).length, 2, 'the flat import and lead creation both refuse it');
+});
+
+// ── Copy and copy assignment (owner brief 2026-12-09) ───────────────────────
+const copy = require('../integrations/security-firms-copy');
+const sfAssign = require('../integrations/security-firms-assign');
+const { renderSecurityFirmsEmail, validateSecurityFirmsEmail } = require('../integrations/security-firms-render');
+const { securityFirmsAssignmentAllowed } = security;
+const IDENTITY_ENV = { STAFFING_SENDER_COMPANY: 'ScaleLab', COMMERCIAL_MAILING_ADDRESS: '1200 Fixture Ave, Suite 4, Vancouver BC V6B 1A1' };
+const vars = (extra = {}) => ({ first_name: 'Sam', metro: 'houston', role: '', licence_state: '', opener_rule: '8', tier: 'T2', ...extra });
+const record = (lead, extra = {}) => ({ lead_id: lead.id, email: lead.email, copy_first_name: 'Sam', copy_metro: 'houston', copy_role: '',
+  copy_licence_state: '', copy_opener_rule: '8', copy_tier: 'T2', ...extra });
+const assignPayload = (records, extra = {}) => ({ schema: sfAssign.SF_ASSIGN_SCHEMA, assigned_by: 'owner', records, ...extra });
+const assigned = (lead, extra = {}) => {
+  const plan = sfAssign.planSecurityFirmsAssignment(assignPayload([record(lead, extra)]), { leads: [lead] }, { now: NOW });
+  assert.equal(plan.changes.length, 1, JSON.stringify(plan.refusals));
+  return { ...lead, ...plan.changes[0].patch };
+};
+
+test('SF9. the copy is the owner\'s wording exactly; the opener line, greeting fallback and "your area" render as specified', () => {
+  const e1 = copy.renderSecurityFirmsCopy({ copyVersion: 'v1', step: 1, vars: vars({ opener_rule: '2' }) });
+  assert.equal(e1.subject, 'quick question');
+  assert.equal(e1.body, 'hey Sam,\n\nsaw you guys are running google ads.\n\n'
+    + 'if i could put 15 property managers looking for a new guard company on your calendar in the next 90 days, would that be worth a look?\n\n'
+    + "if we don't hit 15, you're refunded for every one we miss.\n\nDeins");
+  // No opener: straight from the greeting to the offer, no double blank line. No first name: "hey there".
+  const bare = copy.renderSecurityFirmsCopy({ copyVersion: 'v1', step: 1, vars: vars({ first_name: '', metro: 'your area', opener_rule: 'none' }) });
+  assert.match(bare.body, /^hey there,\n\nif i could put 15 property managers/);
+  assert.doesNotMatch(bare.body, /\n\n\n/);
+  const e2 = copy.renderSecurityFirmsCopy({ copyVersion: 'v1', step: 2, vars: vars({ first_name: '' }) });
+  assert.equal(e2.body, 'hey there, bumping this.\n\n'
+    + 'we contact property managers, construction companies and hoas in your area every weekday, and only book the ones looking to switch or add a guard company.\n\n'
+    + "if they don't show, it doesn't count toward your 15.\n\nworth a look?\n\n"
+    + 'p.s. not sure if houston has enough demand? reply with "more info" and i\'ll show you how many property managers we\'d reach there.\n\nDeins');
+  assert.match(copy.renderSecurityFirmsCopy({ copyVersion: 'v1', step: 2, vars: vars({ metro: 'your area', opener_rule: '5' }) }).body,
+    /p\.s\. not sure if your area has enough demand\?/);
+  const e3 = copy.renderSecurityFirmsCopy({ copyVersion: 'v1', step: 3, vars: vars() });
+  assert.equal(e3.body, 'hey Sam, closing the loop.\n\nis landing more guard contracts in 2027 a priority? a "yes" or "no" is all i need.\n\nDeins');
+  // Each opener rule prints its own line; rule 1 prints the role, rule 3 the state, rule 8 the metro.
+  const line = extra => copy.renderSecurityFirmsCopy({ copyVersion: 'v1', step: 1, vars: vars(extra) }).body.split('\n\n')[1];
+  assert.equal(line({ opener_rule: '1', role: 'business development manager' }), "saw the business development manager posting. sounds like you're pushing for more contracts.");
+  assert.equal(line({ opener_rule: '3', licence_state: 'california' }), 'saw you just got licensed in california.');
+  assert.equal(line({ opener_rule: '4' }), 'saw you guys are hiring a lot of officers right now.');
+  assert.equal(line({ opener_rule: '5' }), 'saw you guys run a few locations.');
+  assert.equal(line({ opener_rule: '6' }), 'saw you guys cover dispensaries.');
+  assert.equal(line({ opener_rule: '7' }), 'saw you guys do construction site security.');
+  assert.equal(line({ opener_rule: '8', metro: 'the inland empire' }), 'came across you guys looking at security companies in the inland empire.');
+});
+
+test('SF10. values that cannot fill the copy are refused: no placeholder or blank greeting can ever render', () => {
+  const problem = extra => copy.copyVarsProblem(vars(extra));
+  assert.equal(problem({}), null);
+  assert.equal(problem({ first_name: 'TJ' }), null, 'letter-pair nicknames are allowed');
+  assert.match(problem({ first_name: 'BRANDON' }), /all capitals/);
+  assert.match(problem({ first_name: 'J.' }), /clean first name|all capitals/);
+  assert.match(problem({ metro: 'Dallas' }), /lowercase/);
+  assert.match(problem({ opener_rule: '1' }), /role/);
+  assert.match(problem({ opener_rule: '8', role: 'sales manager' }), /only for opener rule 1/);
+  assert.match(problem({ opener_rule: '3' }), /licence state/);
+  assert.match(problem({ opener_rule: '3', licence_state: 'texas' }), /licence state/);
+  assert.match(problem({ opener_rule: '5', licence_state: 'california' }), /only for opener rule 3/);
+  assert.match(problem({ opener_rule: '8', metro: 'your area' }), /real metro/);
+  assert.match(problem({ opener_rule: '9' }), /unknown opener rule/);
+  assert.match(problem({ tier: 'T4' }), /unknown tier/);
+  assert.throws(() => copy.renderSecurityFirmsCopy({ copyVersion: 'v2', step: 1, vars: vars() }), /does not exist/);
+});
+
+test('SF11. imported seals stay valid; the assignment re-seals with the copy values and tier as REVIEW_READY and renders with the compliance footer', () => {
+  const lead = sfLead();
+  const before = profile.readSecurityFirmsProfile(lead);
+  assert.equal(before.ok, true);
+  assert.equal(before.vars, null, 'an imported profile carries no copy values');
+  const after = assigned(lead, { copy_opener_rule: '6', copy_tier: 'T1' });
+  const read = profile.readSecurityFirmsProfile(after);
+  assert.equal(read.ok, true);
+  assert.equal(read.profile.copy_status, 'ASSIGNED');
+  assert.equal(read.profile.review_status, 'REVIEW_READY');
+  assert.equal(read.copyVersion, 'v1');
+  assert.deepEqual(read.vars, { first_name: 'Sam', metro: 'houston', role: '', licence_state: '', opener_rule: '6', tier: 'T1' });
+  for (const field of profile.IMPORTED_FIELDS) assert.equal(read.profile[field], before.profile[field], field);
+  assert.equal(read.profile.buyer_tier, 'tier_1', 'the old buyer tier is untouched');
+  assert.equal(read.profile.signal_priority, 'STANDARD', 'the old signal priority is untouched');
+  assert.equal(securityFirmsCopyState(after).state, 'Copy assigned, awaiting approval');
+  assert.equal(securityFirmsCopyState(after).tier, 'T1');
+  for (const step of [1, 2, 3]) {
+    const email = renderSecurityFirmsEmail(after, step, { env: IDENTITY_ENV });
+    assert.equal(validateSecurityFirmsEmail({ ...email, subject: email.approvedSubject, step }), null);
+    assert.ok(email.body.trim().endsWith('Ref: SA-48271'));
+    assert.doesNotMatch(email.body, /Fixture Guard Co/, 'never the prospect\'s company name');
+  }
+  // Tampering with a copy value, or dropping one, fails closed.
+  const parsed = JSON.parse(after.campaign_notes);
+  assert.equal(profile.readSecurityFirmsProfile({ campaign_notes: JSON.stringify({ ...parsed, copy_tier: 'T3' }) }).reason,
+    profile.SF_PROFILE_INTEGRITY_FAILED);
+  const { copy_role: _dropped, ...partial } = parsed;
+  assert.equal(profile.readSecurityFirmsProfile({ campaign_notes: JSON.stringify(partial) }).reason, profile.SF_PROFILE_INTEGRITY_FAILED);
+});
+
+test('SF12. an assigned lead still cannot be queued, routed or sent, even if marked live', (t) => {
+  t.after(() => setSecurityFirmsLiveForTests(null));
+  const lead = assigned(sfLead());
+  assert.match(securityFirmsSendBlock(lead), /SEND_READY approval/);
+  assert.match(securityFirmsQueueRefusal(lead, { stage: 'Queued' }), /^security_firms_queue_refused: /);
+  // Even a SEND_READY lead on a live campaign has no send path.
+  const parsed = JSON.parse(lead.campaign_notes);
+  delete parsed.profile_digest;
+  const approved = { ...lead, campaign_notes: profile.serializeSecurityFirmsProfile({ ...parsed, review_status: 'SEND_READY' }) };
+  assert.match(securityFirmsSendBlock(approved), /paused/);
+  setSecurityFirmsLiveForTests(true);
+  assert.match(securityFirmsSendBlock(approved), /no send path yet/);
+  for (const candidate of [lead, approved]) {
+    for (const purpose of ['cold', 'sequence', 'warm', 'human_reply']) {
+      const verdict = evaluateFreshSendSafety(queued(candidate), queued(candidate), new Set(), { purpose, env: ACTIVATED });
+      assert.equal(verdict.allowed, false, purpose);
+      assert.equal(verdict.code, 'security_firms_held', purpose);
+    }
+  }
+});
+
+test('SF13. campaign_notes: only an assignment re-seal on an uncontacted Import lead passes; never SEND_READY, never imported fields', () => {
+  const lead = sfLead();
+  const next = assigned(lead).campaign_notes;
+  assert.equal(securityFirmsCampaignNotesRefusal(lead, next), null);
+  assert.equal(securityFirmsAssignmentAllowed(lead, next), true);
+  assert.match(securityFirmsCampaignNotesRefusal({ ...lead, stage: 'Queued' }, next), /security_firms_profile_read_only/);
+  assert.match(securityFirmsCampaignNotesRefusal({ ...lead, emailStep: '1' }, next), /security_firms_profile_read_only/);
+  const parsed = JSON.parse(next);
+  delete parsed.profile_digest;
+  const reseal = changes => profile.serializeSecurityFirmsProfile({ ...parsed, ...changes });
+  assert.match(securityFirmsCampaignNotesRefusal(lead, reseal({ review_status: 'SEND_READY' })), /read_only/);
+  assert.match(securityFirmsCampaignNotesRefusal(lead, reseal({ buyer_tier: 'tier_3' })), /read_only/);
+  assert.match(securityFirmsCampaignNotesRefusal(lead, reseal({ copy_metro: 'Not A Metro' })), /read_only/);
+  // Back to awaiting copy is allowed (all copy values removed).
+  const awaiting = { ...parsed, copy_status: 'AWAITING_COPY', copy_variant: '', copy_version: '', review_status: 'AWAITING_COPY', assigned_at: '', assigned_by: '' };
+  for (const field of profile.COPY_VAR_FIELDS) delete awaiting[field];
+  assert.equal(securityFirmsCampaignNotesRefusal(assigned(lead), profile.serializeSecurityFirmsProfile(awaiting)), null);
+  // A Security Firms assignment can never land on another campaign's lead.
+  assert.match(securityFirmsCampaignNotesRefusal({ campaign: 'Other', campaign_notes: '' }, next), /written only by the Security Firms Campaign import/);
+});
+
+test('SF14. the assignment refuses mismatched, suppressed, contacted and unrenderable leads, never SEND_READY, and a dry run writes nothing', async () => {
+  const lead = sfLead();
+  const plan = records => sfAssign.planSecurityFirmsAssignment(assignPayload(records), { leads: [lead], suppressedEmails: new Set(['gone@fixtureguardco.com']) }, { now: NOW });
+  assert.equal(plan([record(lead, { email: 'other@fixtureguardco.com' })]).refusals[0].code, 'identity_mismatch');
+  assert.equal(plan([record(lead, { copy_opener_rule: '1' })]).refusals[0].code, 'cannot_render');
+  assert.equal(plan([record(lead, { copy_tier: '' })]).refusals[0].code, 'cannot_render');
+  assert.equal(plan([record(lead), record(lead)]).refusals[0].code, 'duplicate_in_request');
+  assert.equal(plan([{ ...record(lead), lead_id: 'nope' }]).refusals[0].code, 'lead_not_found');
+  const contacted = { ...lead, emailStep: '1', lastEmailedAt: '2026-12-01T15:00:00Z' };
+  assert.equal(sfAssign.planSecurityFirmsAssignment(assignPayload([record(contacted)]), { leads: [contacted] }).refusals[0].code, 'lead_not_editable');
+  const supp = sfLead({ email: 'gone@goneguard.com', domain: 'goneguard.com', website: 'https://goneguard.com', company_name: 'Gone Guard' });
+  assert.equal(sfAssign.planSecurityFirmsAssignment(assignPayload([record(supp)]), { leads: [supp], suppressedEmails: new Set([supp.email]) }).refusals[0].code, 'suppressed');
+  assert.throws(() => sfAssign.validateAssignPayload(assignPayload([record(lead)], { owner_approved_send_ready: true })), /never marks a lead SEND_READY/);
+  assert.throws(() => sfAssign.validateAssignPayload({ ...assignPayload([record(lead)]), schema: 'commercial_roofing_assign_v1' }), /schema must be security_firms_assign_v1/);
+  // Repeating the same assignment is a no-op.
+  const once = assigned(lead);
+  assert.equal(sfAssign.planSecurityFirmsAssignment(assignPayload([record(once)]), { leads: [once] }).unchanged, 1);
+  // Roofing leads are never touched by the Security Firms assignment.
+  assert.equal(sfAssign.planSecurityFirmsAssignment(assignPayload([record(lead)]), { leads: [] }).refusals[0].code, 'lead_not_found');
+  let applied = 0;
+  const run = dryRun => sfAssign.assignSecurityFirmsCopy({ payload: assignPayload([record(lead)]), dryRun, now: NOW,
+    readCorpus: async () => ({ leads: [lead], suppressedEmails: new Set() }),
+    applyChanges: async changes => { applied += changes.length; return changes.map(change => ({ leadId: change.leadId, status: 'succeeded' })); } });
+  const dry = await run(true);
+  assert.equal(dry.planned, 1); assert.equal(dry.written, 0); assert.equal(applied, 0);
+  const real = await run(false);
+  assert.equal(real.written, 1); assert.equal(applied, 1);
+  assert.deepEqual(real.byReviewStatus, { REVIEW_READY: 1 });
+  assert.deepEqual(real.byTier, { T2: 1 });
+  // The patch is campaign_notes only: stage, sender and step are never touched.
+  const { changes } = sfAssign.planSecurityFirmsAssignment(assignPayload([record(lead)]), { leads: [lead] }, { now: NOW });
+  assert.deepEqual(Object.keys(changes[0].patch), ['campaign_notes']);
+  const server = read('server.js');
+  assert.match(server, /app\.post\('\/api\/security-firms\/leads\/assign', requireAuth/);
+  assert.match(server, /const dryRun = body\.dry_run !== false;\n  if \(!dryRun && \(outreachStateMode\(\) !== 'primary' \|\| outreachWriteAuthority\(\) !== 'supabase'\)\) \{\n    return res\.status\(409\)\.json\(\{ error: 'Security Firms Campaign assignment/);
 });

@@ -19,10 +19,17 @@
  *     assigns copy per buying signal from these fields.
  *   - ASSIGNMENT fields: copy_status, copy_variant, copy_version,
  *     review_status, assigned_at, assigned_by. Every lead is imported
- *     AWAITING_COPY. No copy variant exists yet (SECURITY_FIRMS_VARIANTS is
- *     empty), so a profile that claims an assignment fails its integrity check
- *     and the lead is held. The copy and its assignment path are a later,
- *     reviewed change.
+ *     AWAITING_COPY; the copy assignment (security-firms-assign.js) is the
+ *     only path that changes them.
+ *   - COPY VARIABLE fields (owner brief 2026-12-09): copy_first_name,
+ *     copy_metro, copy_role, copy_licence_state, copy_opener_rule, copy_tier.
+ *     The per-lead values the owner's sequence is rendered from
+ *     (security-firms-copy.js), plus the owner's new tier (the imported
+ *     buyer_tier and signal_priority stay untouched beside it). All or none:
+ *     an assigned profile carries all six, a profile awaiting copy carries
+ *     none. They were added after the import, so a profile without them is
+ *     digested exactly as before and the imported seals stay valid; when
+ *     present they are appended to the digest.
  *
  * Leaf module: requires nothing from the rest of the app.
  */
@@ -34,8 +41,11 @@ const SF_SCHEMA_MARKER = `"schema":"${SF_SCHEMA}"`;
 const SF_PROFILE_INTEGRITY_FAILED = 'security_firms_profile_integrity_failed';
 const MAX_CHARS = 20000;
 
-// No copy has been written yet. The copy change adds its variant ids here.
-const SECURITY_FIRMS_VARIANTS = Object.freeze([]);
+// The owner's 3-email sequence (security-firms-copy.js) is one variant; the
+// per-lead opener and merge values live in the copy variable fields.
+const SECURITY_FIRMS_VARIANTS = Object.freeze(['sequence_1']);
+const OPENER_RULES = Object.freeze(['1', '2', '3', '4', '5', '6', '7', '8', 'none']);
+const TIERS = Object.freeze(['T1', 'T2', 'T3']);
 
 const COPY_STATUS = Object.freeze({ AWAITING: 'AWAITING_COPY', ASSIGNED: 'ASSIGNED' });
 const REVIEW_STATUS = Object.freeze({ AWAITING: 'AWAITING_COPY', REVIEW: 'REVIEW_READY', SEND: 'SEND_READY' });
@@ -56,20 +66,39 @@ const ASSIGNMENT_FIELDS = Object.freeze([
   'copy_status', 'copy_variant', 'copy_version', 'review_status', 'assigned_at', 'assigned_by',
 ]);
 const SF_FIELDS = Object.freeze([...IMPORTED_FIELDS, ...ASSIGNMENT_FIELDS]);
+const COPY_VAR_FIELDS = Object.freeze(['copy_first_name', 'copy_metro', 'copy_role', 'copy_licence_state', 'copy_opener_rule', 'copy_tier']);
 const DIGESTED = Object.freeze(['schema', ...SF_FIELDS].sort());
-const STORED = new Set([...DIGESTED, 'profile_digest']);
+const STORED = new Set([...DIGESTED, ...COPY_VAR_FIELDS, 'profile_digest']);
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+/** 'all' when every copy variable field is present, 'none' when none is, else 'partial'. */
+function copyVarPresence(profile) {
+  const present = COPY_VAR_FIELDS.filter(key => has(profile, key)).length;
+  return present === 0 ? 'none' : present === COPY_VAR_FIELDS.length ? 'all' : 'partial';
+}
 
 function securityFirmsProfileDigest(profile) {
   const pairs = DIGESTED.map(key => {
     if (typeof profile[key] !== 'string') throw new Error(`Security Firms Campaign profile is missing ${key}`);
     return [key, profile[key]];
   });
+  // Copy variables were added after the import: only a profile that carries them digests them.
+  if (copyVarPresence(profile) === 'all') {
+    for (const key of COPY_VAR_FIELDS) {
+      if (typeof profile[key] !== 'string') throw new Error(`Security Firms Campaign profile field ${key} must be text`);
+      pairs.push([key, profile[key]]);
+    }
+  }
   return crypto.createHash('sha256').update(JSON.stringify(pairs), 'utf8').digest('hex');
 }
 
 /** Why the assignment fields contradict each other, or null. Pure. */
 function assignmentProblem(profile) {
+  const vars = copyVarPresence(profile);
+  if (vars === 'partial') return 'copy variables must be all present or all absent';
+  if (vars === 'all' && COPY_VAR_FIELDS.some(key => typeof profile[key] !== 'string')) return 'copy variables must be text';
   if (profile.copy_status === COPY_STATUS.AWAITING) {
+    if (vars !== 'none') return 'a lead awaiting copy carries no copy variables';
     if (profile.copy_variant || profile.copy_version) return 'a lead awaiting copy carries no variant or copy version';
     if (profile.review_status !== REVIEW_STATUS.AWAITING) return 'a lead awaiting copy cannot be review or send ready';
     if (profile.assigned_at || profile.assigned_by) return 'a lead awaiting copy carries no assignment';
@@ -80,6 +109,10 @@ function assignmentProblem(profile) {
   if (!/^v\d+$/.test(profile.copy_version)) return 'assigned lead has no pinned copy version';
   if (![REVIEW_STATUS.REVIEW, REVIEW_STATUS.SEND].includes(profile.review_status)) return 'assigned lead has an unknown review status';
   if (!profile.assigned_at || !profile.assigned_by) return 'assignment is not attributed';
+  if (vars !== 'all') return 'an assigned lead carries its copy variables';
+  if (!OPENER_RULES.includes(profile.copy_opener_rule)) return 'unknown opener rule';
+  if (!TIERS.includes(profile.copy_tier)) return 'unknown tier';
+  if (!profile.copy_metro) return 'an assigned lead has a metro ("your area" when none is known)';
   return null;
 }
 
@@ -88,6 +121,14 @@ function serializeSecurityFirmsProfile(profile) {
   for (const field of SF_FIELDS) {
     if (typeof profile[field] !== 'string') throw new Error(`Security Firms Campaign profile field ${field} must be text`);
     ordered[field] = profile[field];
+  }
+  const vars = copyVarPresence(profile);
+  if (vars === 'partial') throw new Error('Security Firms Campaign profile refused: copy variables must be all present or all absent');
+  if (vars === 'all') {
+    for (const field of COPY_VAR_FIELDS) {
+      if (typeof profile[field] !== 'string') throw new Error(`Security Firms Campaign profile field ${field} must be text`);
+      ordered[field] = profile[field];
+    }
   }
   const problem = assignmentProblem(ordered);
   if (problem) throw new Error(`Security Firms Campaign profile refused: ${problem}`);
@@ -122,14 +163,18 @@ function readSecurityFirmsProfile(lead = {}, { campaignId } = {}) {
   const problem = assignmentProblem(parsed);
   if (problem) return failed(problem);
   if (campaignId && parsed.campaign_id !== campaignId) return failed('profile names another campaign');
+  const vars = copyVarPresence(parsed) === 'all' ? {
+    first_name: parsed.copy_first_name, metro: parsed.copy_metro, role: parsed.copy_role,
+    licence_state: parsed.copy_licence_state, opener_rule: parsed.copy_opener_rule, tier: parsed.copy_tier,
+  } : null;
   return {
     ok: true, profile: parsed, variant: parsed.copy_variant, copyVersion: parsed.copy_version,
-    awaitingCopy: parsed.copy_status === COPY_STATUS.AWAITING,
+    awaitingCopy: parsed.copy_status === COPY_STATUS.AWAITING, vars,
   };
 }
 
 module.exports = {
-  SF_SCHEMA, SF_SCHEMA_MARKER, SF_PROFILE_INTEGRITY_FAILED, SECURITY_FIRMS_VARIANTS,
-  LIST_FIELDS, IMPORTED_FIELDS, ASSIGNMENT_FIELDS, SF_FIELDS, COPY_STATUS, REVIEW_STATUS,
+  SF_SCHEMA, SF_SCHEMA_MARKER, SF_PROFILE_INTEGRITY_FAILED, SECURITY_FIRMS_VARIANTS, OPENER_RULES, TIERS,
+  LIST_FIELDS, IMPORTED_FIELDS, ASSIGNMENT_FIELDS, COPY_VAR_FIELDS, SF_FIELDS, COPY_STATUS, REVIEW_STATUS,
   securityFirmsProfileDigest, serializeSecurityFirmsProfile, hasSecurityFirmsProfileMarker, readSecurityFirmsProfile,
 };

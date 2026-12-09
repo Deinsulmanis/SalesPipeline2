@@ -13,22 +13,28 @@
  * Firms lead never reads as a staffing, roofing or dental lead. Pinned by
  * test/security-firms-campaign.test.js.
  *
- * STATE TODAY: imported and paused. SECURITY_FIRMS_LIVE is false, no copy
- * exists (SECURITY_FIRMS_VARIANTS is empty), and every lead is AWAITING_COPY.
- * securityFirmsSendBlock therefore refuses every Security Firms lead in the
- * queue route, in the one lead-write path, in routing and at the final gate,
- * for every purpose. The agent has no render path for it. The owner assigns
- * copy per buying signal later; writing that copy, assigning it per lead, the
- * owner's SEND_READY approval, a daily share and the agent render path are
- * later, reviewed changes (docs/security-firms-campaign.md).
+ * STATE: imported and paused. SECURITY_FIRMS_LIVE is false. The owner's
+ * 3-email sequence exists (security-firms-copy.js, variant sequence_1) and the
+ * copy assignment (security-firms-assign.js) may re-seal an uncontacted Import
+ * lead's profile with its per-lead copy values and tier, as REVIEW_READY only.
+ * securityFirmsSendBlock still refuses every Security Firms lead in the queue
+ * route, in the one lead-write path, in routing and at the final gate, for
+ * every purpose: a lead awaiting copy, an assigned lead awaiting the owner's
+ * SEND_READY approval, the paused campaign, and finally the missing send path
+ * (the agent has no Security Firms render branch or daily share yet). Those
+ * are later, reviewed changes (docs/security-firms-campaign.md).
  *
- * Leaf-ish: requires only its profile module, so the gates can require it.
+ * Leaf-ish: requires its profile and copy modules (both leaves), so the gates
+ * can require it. Rendering with the compliance footer lives in
+ * security-firms-render.js.
  */
 
 const {
   SF_SCHEMA_MARKER, SF_PROFILE_INTEGRITY_FAILED, REVIEW_STATUS,
   hasSecurityFirmsProfileMarker, readSecurityFirmsProfile,
+  COPY_STATUS, IMPORTED_FIELDS,
 } = require('./security-firms-profile');
+const { copyVersionText, copyVarsProblem } = require('./security-firms-copy');
 
 // Paused. Turning it on is a reviewed source change.
 const SECURITY_FIRMS_LIVE = false;
@@ -100,8 +106,19 @@ function securityFirmsSendBlock(lead = {}) {
   if (normalizedEmail(read.profile.email) !== normalizedEmail(lead.email)) return 'Security Firms Campaign lead profile belongs to another address';
   if (read.profile.contact_status !== 'VALID') return `Security Firms Campaign contact status is ${read.profile.contact_status || '(blank)'}`;
   if (read.awaitingCopy || !read.variant) return 'Security Firms Campaign lead is awaiting copy: no copy variant is assigned';
-  // No copy module exists yet: an assigned lead has nothing to render.
-  return 'Security Firms Campaign lead is awaiting copy: the campaign has no copy yet';
+  const renderProblem = securityFirmsRenderProblem(read);
+  if (renderProblem) return `Security Firms Campaign lead cannot render its copy: ${renderProblem}`;
+  if (read.profile.review_status !== REVIEW_STATUS.SEND) return 'Security Firms Campaign lead is awaiting the owner\'s SEND_READY approval';
+  if (!securityFirmsLive()) return 'Security Firms Campaign is paused';
+  // No agent render branch or daily share exists yet: nothing may send.
+  return 'Security Firms Campaign has no send path yet';
+}
+
+/** Why a verified profile's assigned copy cannot be rendered, or null. Pure. */
+function securityFirmsRenderProblem(read) {
+  if (!read || !read.ok || read.awaitingCopy) return 'no assigned copy';
+  if (!copyVersionText(read.copyVersion)) return `copy version ${read.copyVersion || '(blank)'} does not exist`;
+  return copyVarsProblem(read.vars || {});
 }
 
 /** The dashboard's word for where a Security Firms Campaign lead stands, or null for any other lead. */
@@ -112,22 +129,43 @@ function securityFirmsCopyState(lead = {}) {
   const p = read.profile;
   const state = read.awaitingCopy || !read.variant ? 'Awaiting copy'
     : p.review_status === REVIEW_STATUS.SEND ? 'Send ready' : 'Copy assigned, awaiting approval';
-  return { state, awaitingCopy: state === 'Awaiting copy', signalPriority: p.signal_priority, signalTag: p.signal_tag, adClass: p.ad_class, catchAll: p.catch_all === 'true' };
+  return { state, awaitingCopy: state === 'Awaiting copy', signalPriority: p.signal_priority, signalTag: p.signal_tag, adClass: p.ad_class, catchAll: p.catch_all === 'true',
+    openerRule: read.vars ? read.vars.opener_rule : '', tier: read.vars ? read.vars.tier : '', reviewStatus: p.review_status };
 }
 
 // ── campaign_notes write guard ───────────────────────────────────────────────
 // A Security Firms Campaign lead's campaign_notes is its sealed profile, written once
-// by the import on a new row. No later change is allowed yet: the copy
-// assignment path that may re-seal it comes with the copy. No writer can put a
-// Security Firms Campaign profile on any other lead.
+// by the import on a new row. The one later change allowed is a copy
+// assignment re-seal on a never-contacted Import lead: every imported field
+// unchanged, the same address, the assignment either back to awaiting copy or
+// to a renderable variant as REVIEW_READY (never SEND_READY: the owner's
+// approval is a separate, later path). No writer can put a Security Firms
+// Campaign profile on any other lead.
 const SECURITY_FIRMS_PROFILE_READ_ONLY = 'security_firms_profile_read_only';
+
+const neverContacted = lead => !text(lead.lastEmailedAt) && !text(lead.emailStatus) && !(Number(lead.emailStep) > 0);
+const sameImportedFields = (a, b) => IMPORTED_FIELDS.every(field => a[field] === b[field]);
+
+/** Is `next` exactly a copy assignment re-seal of `current`'s profile? Pure. */
+function securityFirmsAssignmentAllowed(current = {}, next) {
+  const before = readSecurityFirmsProfile(current, { campaignId: SECURITY_FIRMS.id });
+  const after = readSecurityFirmsProfile({ campaign_notes: next }, { campaignId: SECURITY_FIRMS.id });
+  if (!before.ok || !after.ok) return false;
+  if (!sameImportedFields(before.profile, after.profile)) return false;
+  if (normalizedEmail(after.profile.email) !== normalizedEmail(current.email)) return false;
+  if (!neverContacted(current) || text(current.stage) !== 'Import') return false;
+  if (after.profile.review_status === REVIEW_STATUS.SEND) return false;
+  if (after.profile.copy_status === COPY_STATUS.ASSIGNED && securityFirmsRenderProblem(after)) return false;
+  return true;
+}
 
 /** Why writing `nextNotes` over `current`'s campaign_notes is refused, or null. Pure. */
 function securityFirmsCampaignNotesRefusal(current = {}, nextNotes) {
   const next = String(nextNotes ?? '');
   if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
   if (isSecurityFirmsMarked(current)) {
-    return `${SECURITY_FIRMS_PROFILE_READ_ONLY}: a Security Firms Campaign lead's campaign_notes is its sealed profile; only the Security Firms Campaign import writes it`;
+    return securityFirmsAssignmentAllowed(current, next) ? null
+      : `${SECURITY_FIRMS_PROFILE_READ_ONLY}: a Security Firms Campaign lead's campaign_notes is its sealed profile; only the import, or a copy assignment on an uncontacted Import lead, may write it`;
   }
   if (next.includes(SF_SCHEMA_MARKER)) {
     return `${SECURITY_FIRMS_PROFILE_READ_ONLY}: a Security Firms Campaign profile is written only by the Security Firms Campaign import`;
@@ -151,6 +189,6 @@ function securityFirmsQueueRefusal(current = {}, patch = {}) {
 module.exports = {
   SECURITY_FIRMS, SECURITY_FIRMS_IDENTITY_TEXTS, SECURITY_FIRMS_PROFILE_READ_ONLY, SECURITY_FIRMS_QUEUE_REFUSED,
   securityFirmsLive, setSecurityFirmsLiveForTests,
-  isSecurityFirmsMarked, securityFirmsSendBlock, securityFirmsCopyState,
-  securityFirmsCampaignNotesRefusal, securityFirmsQueueRefusal,
+  isSecurityFirmsMarked, securityFirmsSendBlock, securityFirmsCopyState, securityFirmsRenderProblem,
+  securityFirmsAssignmentAllowed, securityFirmsCampaignNotesRefusal, securityFirmsQueueRefusal,
 };
