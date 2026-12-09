@@ -603,7 +603,8 @@ function buttonDeps({ lead = TX_LEAD, activities = [replyActivity()], suppressed
     gmailFor: inboxId => ({ sender: { id: inboxId, email: `deins@${inboxId}.example`, fromName: 'Deins Ulmanis' },
       gmail: { users: { drafts: { create: async request => { calls.drafts.push({ inboxId, request }); return { data: { id: `draft-${calls.drafts.length}` } }; } } } } }),
     samples: () => { if (!storage) throw new Error('insurance sample database unavailable'); return samples; },
-    build: build || (async (l, at) => { calls.builds += 1; return sample.buildInsuranceSample({ lead: l, now: at, deps: { socrata: fakeSocrata({ tx: Array.from({ length: 10 }, (_, i) => txRow(i + 1)) }) } }); }),
+    // The fixture rows are dated from NOW, so the fake build uses that clock, not the route's wall clock.
+    build: build || (async l => { calls.builds += 1; return sample.buildInsuranceSample({ lead: l, now: NOW, deps: { socrata: fakeSocrata({ tx: Array.from({ length: 10 }, (_, i) => txRow(i + 1)) }) } }); }),
     appendFooter, recordActivity: async event => { calls.timeline.push(event); }, afterWrite: () => { calls.invalidated += 1; },
   } };
 }
