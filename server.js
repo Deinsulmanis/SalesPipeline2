@@ -47,6 +47,7 @@ const { createReplyQueueStore } = require('./integrations/scalelab-reply-queue-s
 const { dispatchDueAlerts } = require('./integrations/scalelab-reply-alerts');
 const { sendFromReplyScreen, saveToGmailDrafts, dismissReply, saveDraftText } = require('./integrations/scalelab-reply-send');
 const { createReplyProbe } = require('./integrations/gmail-reply-probe');
+const { createReplyCandidateFilter, CANDIDATE_HEADERS } = require('./integrations/fast-reply-candidate');
 const { createNoShowPrompter } = require('./integrations/no-show-prompt');
 const { sendOwnerSms, telnyxConfig } = require('./integrations/telnyx-sms');
 const { notifyOwner } = require('./integrations/owner-notify');
@@ -9478,9 +9479,21 @@ if (process.env.RAILWAY_ENVIRONMENT) {
   const fastReplyInboxes = () => observableSenders(configuredSenders())
     .filter(item => (item.clientId === 'scalelab' || !item.clientId) && !isArchivedMailbox(item)
       && !['warming', 'ready'].includes(String(item.status || '').toLowerCase()));
+  // Activated inboxes keep receiving mail that is not from a lead (mostly
+  // warm-up), which kept check-only passes running back to back all day
+  // (2026-12-09). A new message now starts a pass only when the check-only pass
+  // could tie it to a lead (its address, one of our threads or Message-IDs, or a
+  // delivery notice); the rest wait for the :15/:45 pass. The lead index comes
+  // from the outreach snapshot, rebuilt at most every 10 minutes and only when a
+  // new message needs a verdict. SCALELAB_FAST_REPLY_LEAD_FILTER=false turns
+  // the filter off (every new message counts again).
+  const fastReplyCandidate = createReplyCandidateFilter({
+    loadDataset: () => getOutreachDataset(), log: line => console.warn(line),
+  });
   const fastReplyProbe = createReplyProbe({
     listInboxes: fastReplyInboxes,
     gmailFor: inbox => gmailClientForInbox(inbox.id).gmail, log: line => console.warn(line),
+    isReplyCandidate: fastReplyConfig().leadFilter ? fastReplyCandidate : null, candidateHeaders: CANDIDATE_HEADERS,
   });
   // No-show prompt: 15 minutes after a booked call starts, one owner SMS asking
   // whether they showed (read-only Calendar, pinned schedule; no prospect data

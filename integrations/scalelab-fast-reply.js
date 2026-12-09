@@ -28,6 +28,9 @@ function fastReplyConfig(env = process.env) {
   return {
     enabled: env.SCALELAB_FAST_REPLY_ENABLED === 'true',
     smsEnabled: env.SCALELAB_FAST_REPLY_ENABLED === 'true' && env.SCALELAB_REPLY_SMS_ENABLED === 'true',
+    // On unless set to 'false': the probe starts a pass only for mail the
+    // check-only pass can tie to a lead (fast-reply-candidate.js, 2026-12-09).
+    leadFilter: env.SCALELAB_FAST_REPLY_LEAD_FILTER !== 'false',
     dashboardUrl: String(env.DASHBOARD_PUBLIC_URL || DEFAULT_DASHBOARD_URL).replace(/\/+$/, ''),
   };
 }

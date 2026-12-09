@@ -6,6 +6,7 @@ Fast detection, an owner alert, and a reply screen with an editable draft. Nothi
 
 - **Before:** replies are observed by the check-only pass at :15 and :45 every hour (up to 30 minutes), plus the weekday send-window passes at :00 and :30, 07:00 to 11:30 Pacific.
 - **With `SCALELAB_FAST_REPLY_ENABLED=true`:** a read-only probe runs every 2 minutes from 06:00 to 21:00 Pacific (`integrations/gmail-reply-probe.js`). It calls `users.history.list` per ScaleLab inbox from its own in-memory position. Only when a new INBOX message has arrived does it start the normal check-only pass, so classification runs only on new messages. It never moves the observer's checkpoint; if a triggered pass fails, the :15 and :45 pass still sees the same messages.
+- **Only mail that can be a reply starts a pass (2026-12-09):** for each new INBOX message the probe reads the headers only (`users.messages.get`, format `metadata`) and starts a pass only when the check-only pass could tie it to a lead: the sender is a lead's address, the Gmail thread holds one of our recorded sends, `In-Reply-To`/`References` names one of our recorded Message-IDs, or it is a delivery notice (`integrations/fast-reply-candidate.js`). Other mail (mostly warm-up on activated inboxes, which kept passes running back to back all day) waits for the :15 or :45 pass. The lead index comes from the outreach snapshot, rebuilt at most every 10 minutes and only when a new message needs a verdict. Any doubt counts the message: an unreadable message, no `From`, or no lead index.
 
 ## Alerts
 
@@ -42,6 +43,7 @@ Fast detection, an owner alert, and a reply screen with an editable draft. Nothi
 |---|---|
 | `SCALELAB_FAST_REPLY_ENABLED` | `true` turns on the probe, queue, drafts and reply screen |
 | `SCALELAB_REPLY_SMS_ENABLED` | `true` turns on the SMS alert (also needs the line above) |
+| `SCALELAB_FAST_REPLY_LEAD_FILTER` | optional; `false` makes every new inbox message start a pass again (default: only mail that can be a lead's reply) |
 | `TELNYX_API_KEY` | Telnyx API key (v2) |
 | `TELNYX_FROM_NUMBER` | Telnyx sending number, E.164 |
 | `TELNYX_MESSAGING_PROFILE_ID` | optional |
