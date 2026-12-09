@@ -213,6 +213,8 @@ test('only read-only dashboard routes use the display read; decision paths keep 
     "app.post('/api/integrations/gmail-inboxes/:id/pause'", "app.post('/api/archive/cards/:id/restore'"]) {
     assert.doesNotMatch(routeOf(route), /getOutreachDatasetForDisplay|refreshAhead/, route);
   }
+  // The Send Monitor (read-only, GET only) reads the same display snapshot.
+  assert.match(server, /registerSendMonitorRoutes\(app, requireAuth, \{\s*getDataset: \(\) => getOutreachDatasetForDisplay\(\{\}\),/);
   const uses = server.match(/getOutreachDatasetForDisplay\(/g) || [];
-  assert.equal(uses.length, 9, 'eight routes plus the definition');
+  assert.equal(uses.length, 10, 'eight routes, the Send Monitor and the definition');
 });

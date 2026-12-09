@@ -556,6 +556,21 @@ require('./integrations/research-icp/routes').registerResearchRoutes(app, requir
 landingCollectorRoutes.registerLandingInternalMarkRoutes(app, requireAuth, { collector: landingCollector });
 // Staffing Landing Funnel workspace (dashboard only; read-only).
 require('./integrations/landing-dashboard-route').registerLandingDashboardRoutes(app, requireAuth);
+// Send Monitor workspace (dashboard only; READ-ONLY): sends, queue, forecast.
+// GET only; reads the dashboard's lead snapshot and configured inboxes and a
+// narrow crm_events slice, cached 60 s. It changes no send, queue or cap.
+require('./integrations/send-monitor-route').registerSendMonitorRoutes(app, requireAuth, {
+  getDataset: () => getOutreachDatasetForDisplay({}),
+  getSenders: () => configuredSenders(),
+  isArchived: sender => isArchivedMailbox(sender),
+  profileReaders: [
+    require('./integrations/campaign-4-profile').readC4Profile,
+    require('./integrations/commercial-roofing-profile').readCommercialRoofingProfile,
+    require('./integrations/insurance-campaign-1-profile').readInsuranceProfile,
+    require('./integrations/security-firms-profile').readSecurityFirmsProfile,
+  ],
+  isCampaign4: lead => require('./integrations/staffing-campaign').isCampaign4Marked(lead),
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 const SPREADSHEET_ID = process.env.SPREADSHEET_ID;
