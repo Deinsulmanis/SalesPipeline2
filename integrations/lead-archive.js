@@ -300,8 +300,8 @@ function retiredOfferById(id) {
 //
 // Matched by the exact stored campaign label and owning client ONLY. Never by
 // niche, family, template or campaign version: other campaigns of the same
-// offer (Staffing Outreach Campaign 2, Industrial Staffing Agency V2) share
-// those and must stay untouched.
+// offer (Industrial Staffing Agency V2, Industrial Campaign 3, HOLD Company
+// Test) share those and must stay untouched.
 const COMPLETED_CAMPAIGNS = Object.freeze([
   Object.freeze({
     id: 'industrial_staffing_employer_acquisition_v1',
@@ -313,6 +313,20 @@ const COMPLETED_CAMPAIGNS = Object.freeze([
       'industrial_staffing_employer_acquisition_v1',
     ]),
     completedAt: '2026-10-23',
+  }),
+  // Staffing Outreach Campaign 2 finished its three touches on 2026-11-06 and was
+  // completed by the owner on 2026-12-09. Matched by its own label and id only:
+  // Campaign 3 and Campaign 4 (some of whose leads are second buyers at Campaign 2
+  // companies) and V2, which shares its copy, stay live.
+  Object.freeze({
+    id: 'industrial_staffing_outreach_campaign_2',
+    label: 'Staffing Outreach Campaign 2',
+    clientId: 'scalelab',
+    labels: Object.freeze([
+      'Staffing Outreach Campaign 2',
+      'industrial_staffing_outreach_campaign_2',
+    ]),
+    completedAt: '2026-12-09',
   }),
 ]);
 let completedCampaignsOverride = null;
