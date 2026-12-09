@@ -258,6 +258,16 @@ const {
   INSURANCE_BUCKET, insuranceShareFromEnv, capForCampaignSplit, insuranceSendsToday, insuranceShareLogLine,
   createInsuranceShareThrottle,
 } = require('./integrations/insurance-campaign-1-share');
+// Commercial Roofing: its own bucket and budget (0 today, campaign paused), outside
+// the Campaign 3 / Campaign 4 split; its leads leave the pools before anything is
+// worked out from them and are sent only inside their lead-local window.
+const { COMMERCIAL_ROOFING, isCommercialRoofingMarked, commercialRoofingLive } = require('./integrations/commercial-roofing-campaign');
+const { readCommercialRoofingProfile } = require('./integrations/commercial-roofing-profile');
+const { takeCommercialRoofingCandidates, sendWindowVerdict, CR_RUN_DEADLINE_MINUTES } = require('./integrations/commercial-roofing-send-windows');
+const {
+  COMMERCIAL_ROOFING_BUCKET, commercialRoofingShareFromEnv, commercialRoofingSendsToday, commercialRoofingShareLogLine,
+  createCommercialRoofingShareThrottle,
+} = require('./integrations/commercial-roofing-share');
 const {
   credentialsFor: gmailCredentialsFor, parseRegistry: parseGmailRegistry, withDefaultInboxes: withDefaultGmailInboxes,
 } = require('./integrations/gmail-inbox-registry');
@@ -309,6 +319,9 @@ const CHECK_ONLY       = process.env.CHECK_ONLY === 'true';
 // live send run. Incoming replies only, no mailbox cursor, no sends.
 const REPLY_LANE       = process.env.REPLY_LANE === 'true';
 const SCHEDULED_CLIENT_SCOPE = process.env.SCHEDULED_CLIENT_SCOPE === 'jole' ? 'jole' : '';
+// A Commercial Roofing scoped run (its own cron, outside the ScaleLab run hours)
+// works only Commercial Roofing leads; any other value means an ordinary run.
+const SCHEDULED_CAMPAIGN_SCOPE = process.env.SCHEDULED_CAMPAIGN_SCOPE === 'commercial_roofing' ? 'commercial_roofing' : '';
 const PLACEMENT_TEST_LABEL = String(process.env.PLACEMENT_TEST_LABEL || '').trim();
 // Terminal leads are checked only when the existing check-only scheduler
 // explicitly enables this flag for its once-daily window.
@@ -1970,11 +1983,21 @@ let activeCampaignSplit = null;
 // ScaleLab lead", so it cannot change Campaign 3's or Campaign 4's demand,
 // allowance or rollover. Share 0 today: every insurance attempt is refused here.
 let activeInsuranceShare = null;
+// Commercial Roofing likewise (commercial-roofing-share.js): its own bucket, a
+// budget split between the MORNING and EVENING window groups, and a slot only
+// while the lead's own window is open. Share 0 today: every attempt is refused.
+let activeCommercialRoofingShare = null;
 function campaignSplitBucket(lead) {
   const owner = resolveLeadClient(lead);
   if (owner.ok && owner.clientId !== DEFAULT_CLIENT_ID) return null;
   if (isInsuranceMarked(lead)) return INSURANCE_BUCKET;
+  if (isCommercialRoofingMarked(lead)) return COMMERCIAL_ROOFING_BUCKET;
   return isCampaign4Marked(lead) ? 'c4' : 'c3';
+}
+// The lead's sealed send window ({ group, timezone, seed }) or null.
+function commercialRoofingWindowOfLead(lead) {
+  const read = readCommercialRoofingProfile(lead, { campaignId: COMMERCIAL_ROOFING.id });
+  return read.ok ? read.window : null;
 }
 // `senderId` is the inbox this attempt sends from: an inbox's own due
 // follow-ups keep their room in that inbox (campaign-4-share.js).
@@ -1984,6 +2007,12 @@ function campaignSplitSlot(lead, step, senderId = '') {
   if (bucket === INSURANCE_BUCKET) {
     if (!activeInsuranceShare) return { ok: false, reason: 'Insurance Campaign 1 daily share unavailable' };
     return activeInsuranceShare.reserve(lead, step);
+  }
+  if (bucket === COMMERCIAL_ROOFING_BUCKET) {
+    if (!activeCommercialRoofingShare) return { ok: false, reason: 'Commercial Roofing daily share unavailable' };
+    const window = commercialRoofingWindowOfLead(lead);
+    const verdict = sendWindowVerdict({ ...(window || {}), now: Date.now() });
+    return activeCommercialRoofingShare.reserve({ group: window?.group, windowOpen: verdict.open });
   }
   if (!activeCampaignSplit) return { ok: false, reason: 'Campaign 3 / Campaign 4 daily split unavailable' };
   return activeCampaignSplit.reserve(lead, step, senderId);
@@ -5906,7 +5935,7 @@ async function runInner() {
   // emailStep, and it cannot resume a held cold sequence. The pass re-reads
   // canonical activities, including any human_response_sent event persisted
   // moments ago, and refuses all execution if mailbox observation failed.
-  if (!SCHEDULED_CLIENT_SCOPE) {
+  if (!SCHEDULED_CLIENT_SCOPE && !SCHEDULED_CAMPAIGN_SCOPE) {
     await runStageSequencePass(all, {
       observationBySender, activitiesForCycle: ownershipActivities,
       boardLeadsForCycle: ownershipBoard, sendsBySender, quotaState, windowQuota,
@@ -5929,6 +5958,26 @@ async function runInner() {
     for (let i = pool.length - 1; i >= 0; i--) {
       if (!clientSendWindowVerdict(tenantOf(pool[i]), { scheduledClientScope: SCHEDULED_CLIENT_SCOPE }).allowed) pool.splice(i, 1);
     }
+  }
+  // Commercial Roofing leads leave both pools here, before provider admission,
+  // ordering, sender routing and the Campaign 3 / Campaign 4 split, so every
+  // other lead is handled exactly as if no Commercial Roofing lead existed. A
+  // Commercial Roofing scoped run keeps only them. There is no Commercial
+  // Roofing send path yet (commercialRoofingSendBlock): the candidates whose
+  // lead-local window is open are logged, never sent.
+  const commercialRoofingCandidates = takeCommercialRoofingCandidates([queued, followUps], {
+    isCommercialRoofing: isCommercialRoofingMarked, windowOfLead: commercialRoofingWindowOfLead,
+    now: Date.now(), deadlineMinutes: SCHEDULED_CAMPAIGN_SCOPE ? CR_RUN_DEADLINE_MINUTES : 0,
+    scope: SCHEDULED_CAMPAIGN_SCOPE,
+  });
+  if (SCHEDULED_CAMPAIGN_SCOPE || commercialRoofingCandidates.open.length || commercialRoofingCandidates.closed.length) {
+    const byGroup = {};
+    for (const item of commercialRoofingCandidates.open) byGroup[item.group || '(none)'] = (byGroup[item.group || '(none)'] || 0) + 1;
+    const closedByReason = {};
+    for (const item of commercialRoofingCandidates.closed) closedByReason[item.reason] = (closedByReason[item.reason] || 0) + 1;
+    console.log(JSON.stringify({ event: 'commercial_roofing_window_candidates', scope: SCHEDULED_CAMPAIGN_SCOPE || 'all',
+      live: commercialRoofingLive(), open: commercialRoofingCandidates.open.length, openByGroup: byGroup,
+      closed: commercialRoofingCandidates.closed.length, closedByReason, sent: 0, note: 'no Commercial Roofing send path yet' }));
   }
 
   // Temporary recipient-provider admission (cold-delivery-policy.js): only
@@ -6000,7 +6049,19 @@ async function runInner() {
       id => leadsById.has(id) && isInsuranceMarked(leadsById.get(id)));
     activeInsuranceShare = createInsuranceShareThrottle({ share: insuranceShare, sent: insuranceSent });
     console.log(insuranceShareLogLine(insuranceShare, senderDayKey, { sent: insuranceSent, paused: !insuranceC1Live() }));
-    const split = campaignSplitFromEnv(process.env, capForCampaignSplit(scalelabCap, insuranceShare));
+    // Commercial Roofing next: only cap above Campaign 3 / Campaign 4's 170 and
+    // the insurance allowance. With share 0 (today) or a cap of 170 its allowance
+    // is 0 and the split below is computed over exactly the same cap as before.
+    const commercialRoofingShare = commercialRoofingShareFromEnv(process.env, scalelabCap, insuranceShare);
+    const commercialRoofingSent = commercialRoofingSendsToday(ownershipActivities, senderDayKey, id => {
+      const lead = leadsById.get(id);
+      if (!lead || !isCommercialRoofingMarked(lead)) return null;
+      return commercialRoofingWindowOfLead(lead)?.group || '';
+    });
+    activeCommercialRoofingShare = createCommercialRoofingShareThrottle({ share: commercialRoofingShare, sent: commercialRoofingSent });
+    console.log(commercialRoofingShareLogLine(commercialRoofingShare, senderDayKey, { sent: commercialRoofingSent, paused: !commercialRoofingLive() }));
+    const split = campaignSplitFromEnv(process.env,
+      capForCampaignSplit(scalelabCap, insuranceShare) - commercialRoofingShare.allowance);
     const sent = campaignSendsToday(ownershipActivities, senderDayKey,
       id => (leadsById.has(id) ? campaignSplitBucket(leadsById.get(id)) : 'unknown'));
     const endOfDay = addVancouverDays(vancouverDayStart(senderDayKey), 1) - 1;

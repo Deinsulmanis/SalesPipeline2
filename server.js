@@ -181,6 +181,9 @@ const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integr
 const { COMMERCIAL_ROOFING, isCommercialRoofingMarked, commercialRoofingCopyState, commercialRoofingQueueRefusal, commercialRoofingSendBlock, commercialRoofingLive } = require('./integrations/commercial-roofing-campaign');
 const { importCommercialRoofingLeads } = require('./integrations/commercial-roofing-import');
 const { assignCommercialRoofingCopy } = require('./integrations/commercial-roofing-assign');
+const { assignCommercialRoofingWindows } = require('./integrations/commercial-roofing-windows-assign');
+const { readCommercialRoofingProfile } = require('./integrations/commercial-roofing-profile');
+const { commercialRoofingTickDecision, COMMERCIAL_ROOFING_WINDOW_CRON, CR_RUN_DEADLINE_MINUTES } = require('./integrations/commercial-roofing-send-windows');
 // Security Firms Campaign: its own import and status (paused, no copy yet).
 const { SECURITY_FIRMS, isSecurityFirmsMarked, securityFirmsCopyState, securityFirmsQueueRefusal, securityFirmsSendBlock, securityFirmsLive } = require('./integrations/security-firms-campaign');
 const { importSecurityFirmsLeads } = require('./integrations/security-firms-import');
@@ -3068,6 +3071,52 @@ app.post('/api/commercial-roofing/leads/assign', requireAuth, async (req, res) =
   }
 });
 
+// Send-window assignment: seal each Commercial Roofing lead's window group
+// (MORNING / EVENING, balanced by state and opener rule with the request's
+// seed) and lead-local timezone into its profile. Same request, same answer.
+// Uncontacted Import leads only, campaign_notes only, never SEND_READY. Dry run
+// unless dry_run is false. Never queues, routes or sends. Each change is
+// committed through applyLeadChanges (compare-and-set per lead, then the Sheets
+// mirror); a lead that is not exactly one ColdEmail row fails on its own.
+app.post('/api/commercial-roofing/leads/windows', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (!dryRun && (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase')) {
+    return res.status(409).json({ error: 'Commercial Roofing window assignment requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => assignCommercialRoofingWindows({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('commercial_roofing_windows'); ceRowMap.clear(); }
+    // Per-lead assignments only on request (lead ids, no addresses).
+    res.json(body.include_assignments === true ? result : { ...result, assignments: undefined });
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Commercial Roofing Windows]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Read-only status: how many Commercial Roofing leads exist and where each
 // stands. Counts only; costs one canonical corpus read.
 app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
@@ -3078,6 +3127,10 @@ app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
     const states = new Map(leads.map(lead => [lead, commercialRoofingCopyState(lead)]));
     const tally = keyOf => leads.reduce((acc, lead) => { const key = keyOf(lead) || '(blank)'; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
     const contacted = lead => Boolean(String(lead.lastEmailedAt || '').trim() || String(lead.emailStatus || '').trim() || Number(lead.emailStep) > 0);
+    const windows = new Map(leads.map(lead => {
+      const read = readCommercialRoofingProfile(lead, { campaignId: COMMERCIAL_ROOFING.id });
+      return [lead, read.ok ? read.window : null];
+    }));
     res.json({
       campaignId: COMMERCIAL_ROOFING.id, campaign: COMMERCIAL_ROOFING.name, live: commercialRoofingLive(), paused: !commercialRoofingLive(),
       leads: leads.length,
@@ -3092,6 +3145,8 @@ app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
       withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
       contacted: leads.filter(contacted).length,
       sendable: leads.filter(lead => !commercialRoofingSendBlock(lead)).length,
+      byWindowGroup: tally(lead => windows.get(lead)?.group || 'no window'),
+      byTimezone: tally(lead => windows.get(lead)?.timezone || 'no window'),
     });
   } catch (e) {
     if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
@@ -9358,6 +9413,41 @@ if (process.env.RAILWAY_ENVIRONMENT) {
       return true;
     });
   }, { timezone: 'America/Chicago' });
+  // Commercial Roofing lead-local send windows (commercial-roofing-send-windows.js):
+  // :05/:35, 03:00-19:59 Pacific, Mon-Fri — never :00/:30 (send ticks) or
+  // :15/:45 (check-only). While Commercial Roofing is paused (today) the tick
+  // returns before anything: no corpus read, no Calendar sync, no run. Live, it
+  // also stays out of the ScaleLab run hours (that run carries Commercial
+  // Roofing) and out of the 25 minutes before any Jole tick, sender refill or
+  // the 12:15 late-reply pass, and its run's send deadline is 9 minutes.
+  cron.schedule(COMMERCIAL_ROOFING_WINDOW_CRON, async () => {
+    const tick = new Date();
+    const joleActive = Boolean(getManagedClientConfig('jole').active) || !clientSendBlock('jole', process.env);
+    const decision = commercialRoofingTickDecision({ now: tick, live: commercialRoofingLive(), joleActive });
+    if (!decision.spawn) {
+      if (commercialRoofingLive()) console.log(JSON.stringify({ event: 'send_tick_skipped', scope: 'commercial_roofing', scheduledTick: tick.toISOString(), reason: decision.reason }));
+      return;
+    }
+    await waitForReplyLane('scheduled Commercial Roofing run');
+    if (agentState.running || automationLaunchReserved) {
+      console.log(JSON.stringify({ event: 'send_tick_skipped', scheduledTick: tick.toISOString(),
+        reason: 'prior_run_active', scope: 'commercial_roofing', activeRunStartedAt: agentState.startedAt }));
+      return;
+    }
+    const caps = scheduledSendCaps();
+    await launchAutomationAfterCalendar('scheduled Commercial Roofing run', () => {
+      if (agentState.running) return false;
+      spawnAgent(false, {
+        ...scheduledQuotaRunEnv(tick),
+        SEND_RUN_DEADLINE_AT: new Date(tick.getTime() + CR_RUN_DEADLINE_MINUTES * 60000).toISOString(),
+        DAILY_CAP: String(caps.total),
+        PER_INBOX_RUN_CAP: String(caps.perInbox),
+        GMAIL_SENDER_RUNTIME_JSON: process.env.GMAIL_SENDER_RUNTIME_JSON || '[]',
+        SCHEDULED_CAMPAIGN_SCOPE: 'commercial_roofing',
+      });
+      return true;
+    });
+  }, { timezone: BUSINESS_TIMEZONE });
   console.log(runtimeClockLine());
   const bootCaps = scheduledSendCaps();
   console.log(`[cron] Outreach agent scheduled: :00 and :30, 7–11:30am Pacific, Mon–Fri (${bootCaps.perInbox}/inbox, ${bootCaps.total}/run, ${bootCaps.daily}/day, ${bootCaps.activeCount} active)`);

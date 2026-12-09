@@ -26,6 +26,10 @@
  *     all five, a profile awaiting copy carries none. They were added after the
  *     import, so a profile without them is digested exactly as before and the
  *     imported seals stay valid; when present they are appended to the digest.
+ *   - SEND WINDOW fields (owner brief 2026-12-08): send_window_group (MORNING or
+ *     EVENING), send_timezone (IANA) and send_window_seed. All or none, digested
+ *     after the copy variables only when present, the same way, so every earlier
+ *     seal stays valid (commercial-roofing-send-windows.js).
  *
  * Leaf module: requires nothing from the rest of the app.
  */
@@ -62,14 +66,35 @@ const ASSIGNMENT_FIELDS = Object.freeze([
 ]);
 const CR_FIELDS = Object.freeze([...IMPORTED_FIELDS, ...ASSIGNMENT_FIELDS]);
 const COPY_VAR_FIELDS = Object.freeze(['copy_first_name', 'copy_metro', 'copy_role', 'copy_opener_rule', 'copy_condo_keyword']);
+const WINDOW_FIELDS = Object.freeze(['send_window_group', 'send_timezone', 'send_window_seed']);
+const WINDOW_GROUP_VALUES = Object.freeze(['MORNING', 'EVENING']);
 const DIGESTED = Object.freeze(['schema', ...CR_FIELDS].sort());
-const STORED = new Set([...DIGESTED, ...COPY_VAR_FIELDS, 'profile_digest']);
+const STORED = new Set([...DIGESTED, ...COPY_VAR_FIELDS, ...WINDOW_FIELDS, 'profile_digest']);
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 /** 'all' when every copy variable field is present, 'none' when none is, else 'partial'. */
 function copyVarPresence(profile) {
   const present = COPY_VAR_FIELDS.filter(key => has(profile, key)).length;
   return present === 0 ? 'none' : present === COPY_VAR_FIELDS.length ? 'all' : 'partial';
+}
+
+/** 'all' when every send window field is present, 'none' when none is, else 'partial'. */
+function windowPresence(profile) {
+  const present = WINDOW_FIELDS.filter(key => has(profile, key)).length;
+  return present === 0 ? 'none' : present === WINDOW_FIELDS.length ? 'all' : 'partial';
+}
+
+/** Why the send window fields are unusable, or null. A valid IANA zone, a known group and a seed. */
+function windowProblem(profile) {
+  const presence = windowPresence(profile);
+  if (presence === 'none') return null;
+  if (presence === 'partial') return 'send window fields must be all present or all absent';
+  if (WINDOW_FIELDS.some(key => typeof profile[key] !== 'string')) return 'send window fields must be text';
+  if (!WINDOW_GROUP_VALUES.includes(profile.send_window_group)) return 'unknown send window group';
+  if (!profile.send_window_seed) return 'a send window carries its seed';
+  try { new Intl.DateTimeFormat('en-US', { timeZone: profile.send_timezone }); } catch (_) { return 'send timezone is not a valid timezone'; }
+  if (!/^[A-Za-z_]+\/[A-Za-z_/]+$/.test(profile.send_timezone)) return 'send timezone is not a valid timezone';
+  return null;
 }
 
 function commercialRoofingProfileDigest(profile) {
@@ -84,11 +109,20 @@ function commercialRoofingProfileDigest(profile) {
       pairs.push([key, profile[key]]);
     }
   }
+  // Send windows were added after the copy variables: digested only when present, after them.
+  if (windowPresence(profile) === 'all') {
+    for (const key of WINDOW_FIELDS) {
+      if (typeof profile[key] !== 'string') throw new Error(`Commercial Roofing profile field ${key} must be text`);
+      pairs.push([key, profile[key]]);
+    }
+  }
   return crypto.createHash('sha256').update(JSON.stringify(pairs), 'utf8').digest('hex');
 }
 
 /** Why the assignment fields contradict each other, or null. Pure. */
 function assignmentProblem(profile) {
+  const window = windowProblem(profile);
+  if (window) return window;
   const vars = copyVarPresence(profile);
   if (vars === 'partial') return 'copy variables must be all present or all absent';
   if (vars === 'all' && COPY_VAR_FIELDS.some(key => typeof profile[key] !== 'string')) return 'copy variables must be text';
@@ -124,6 +158,9 @@ function serializeCommercialRoofingProfile(profile) {
       ordered[field] = profile[field];
     }
   }
+  const windows = windowPresence(profile);
+  if (windows === 'partial') throw new Error('Commercial Roofing profile refused: send window fields must be all present or all absent');
+  if (windows === 'all') for (const field of WINDOW_FIELDS) ordered[field] = profile[field];
   const problem = assignmentProblem(ordered);
   if (problem) throw new Error(`Commercial Roofing profile refused: ${problem}`);
   ordered.profile_digest = commercialRoofingProfileDigest(ordered);
@@ -161,14 +198,16 @@ function readCommercialRoofingProfile(lead = {}, { campaignId } = {}) {
     first_name: parsed.copy_first_name, metro: parsed.copy_metro, role: parsed.copy_role,
     opener_rule: parsed.copy_opener_rule, condo_keyword: parsed.copy_condo_keyword,
   } : null;
+  const window = windowPresence(parsed) === 'all'
+    ? { group: parsed.send_window_group, timezone: parsed.send_timezone, seed: parsed.send_window_seed } : null;
   return {
     ok: true, profile: parsed, variant: parsed.copy_variant, copyVersion: parsed.copy_version,
-    awaitingCopy: parsed.copy_status === COPY_STATUS.AWAITING, vars,
+    awaitingCopy: parsed.copy_status === COPY_STATUS.AWAITING, vars, window,
   };
 }
 
 module.exports = {
   CR_SCHEMA, CR_SCHEMA_MARKER, CR_PROFILE_INTEGRITY_FAILED, COMMERCIAL_ROOFING_VARIANTS, OPENER_RULES,
-  LIST_FIELDS, IMPORTED_FIELDS, ASSIGNMENT_FIELDS, COPY_VAR_FIELDS, CR_FIELDS, COPY_STATUS, REVIEW_STATUS,
+  LIST_FIELDS, IMPORTED_FIELDS, ASSIGNMENT_FIELDS, COPY_VAR_FIELDS, WINDOW_FIELDS, WINDOW_GROUP_VALUES, CR_FIELDS, COPY_STATUS, REVIEW_STATUS,
   commercialRoofingProfileDigest, serializeCommercialRoofingProfile, hasCommercialRoofingProfileMarker, readCommercialRoofingProfile,
 };

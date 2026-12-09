@@ -631,9 +631,11 @@ test('I15. Campaign 3 and Campaign 4 daily shares are unchanged: follow-ups firs
   assert.deepEqual(sent, { c3: 1, c4: 1, email1: { c3: 1, c4: 0 } });
   // The agent: insurance leads leave the split before Campaign 3's "every other ScaleLab lead" and use their own throttle.
   const agent = read('outreach-agent.js');
-  assert.match(agent, /function campaignSplitBucket\(lead\) \{\s+const owner = resolveLeadClient\(lead\);\s+if \(owner\.ok && owner\.clientId !== DEFAULT_CLIENT_ID\) return null;\s+if \(isInsuranceMarked\(lead\)\) return INSURANCE_BUCKET;\s+return isCampaign4Marked\(lead\) \? 'c4' : 'c3';\s+\}/);
+  // Narrowed 2026-12-08 (Commercial Roofing send windows): exactly one more line, the Commercial Roofing bucket, after insurance.
+  assert.match(agent, /function campaignSplitBucket\(lead\) \{\s+const owner = resolveLeadClient\(lead\);\s+if \(owner\.ok && owner\.clientId !== DEFAULT_CLIENT_ID\) return null;\s+if \(isInsuranceMarked\(lead\)\) return INSURANCE_BUCKET;\s+if \(isCommercialRoofingMarked\(lead\)\) return COMMERCIAL_ROOFING_BUCKET;\s+return isCampaign4Marked\(lead\) \? 'c4' : 'c3';\s+\}/);
   assert.match(agent, /if \(bucket === INSURANCE_BUCKET\) \{\s+if \(!activeInsuranceShare\) return \{ ok: false, reason: 'Insurance Campaign 1 daily share unavailable' \};\s+return activeInsuranceShare\.reserve\(lead, step\);/, 'fails closed without a share');
-  assert.match(agent, /const split = campaignSplitFromEnv\(process\.env, capForCampaignSplit\(scalelabCap, insuranceShare\)\);/);
+  // Narrowed 2026-12-08: the Commercial Roofing allowance (0 while ScaleLab's cap is 170) is the only other deduction.
+  assert.match(agent, /const split = campaignSplitFromEnv\(process\.env,\s+capForCampaignSplit\(scalelabCap, insuranceShare\) - commercialRoofingShare\.allowance\);/);
   assert.match(agent, /console\.log\(insuranceShareLogLine\(insuranceShare, senderDayKey, \{ sent: insuranceSent, paused: !insuranceC1Live\(\) \}\)\);/);
   assert.match(agent, /const scalelabCap = Number\(SENDER_CAPACITY\.clientLimits\?\.\[DEFAULT_CLIENT_ID\]\?\.daily\) \|\| 0;/, 'no cap was changed');
   // campaign-4-share.js itself is untouched: its bucket list is still Campaign 3 and Campaign 4 only.
