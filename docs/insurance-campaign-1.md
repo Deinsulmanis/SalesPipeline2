@@ -41,8 +41,11 @@ One sequence for every lead, with per-lead values instead of one copy per hook.
   Node unchanged. No Railway variable, sender, cap or window was changed.
 - **Production dry run** 2026-12-08 23:07 PT: 1,001 planned, 0 refused (0 on the Suppression list); opener rule,
   mechanism and tier for each lead identical to the local dry run.
-- **Not written yet:** the real assignment waits for the owner. Leads still carry the per-hook copy (715
-  REVIEW_READY) or await copy (286).
+- **Assigned 2026-12-08 23:31 to 23:36 PT** on the owner's approval, in four requests (251, 251, 251, 248), outside
+  every send window: 1,001 written, 0 refused, 0 unchanged. Every lead is on `sequence_1` v1, REVIEW_READY, in
+  `Import`, with no sender, no step and not contacted; 0 SEND_READY. `GET /api/insurance/campaign-1/status` and
+  Supabase agree (opener rules, mechanism and tiers as in the dry run; 0 leads the copy cannot be rendered for).
+  A re-read of 20 random leads rendered all three emails identical to the dry run.
 
 The per-hook slots below stay in the code for history; no lead uses them after the 2026-12-08 assignment.
 
