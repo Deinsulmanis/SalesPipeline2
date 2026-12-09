@@ -128,12 +128,13 @@ function commercialRoofingRenderProblem(read) {
 function commercialRoofingCopyState(lead = {}) {
   if (!isCommercialRoofingMarked(lead)) return null;
   const read = readCommercialRoofingProfile(lead, { campaignId: COMMERCIAL_ROOFING.id });
-  if (!read.ok) return { state: 'Profile unreadable', awaitingCopy: true, focusTag: '', catchAll: false, employeeBand: '' };
+  if (!read.ok) return { state: 'Profile unreadable', awaitingCopy: true, focusTag: '', catchAll: false, employeeBand: '', priorityTier: '', adsFocus: '' };
   const p = read.profile;
   const state = read.awaitingCopy || !read.variant ? 'Awaiting copy'
     : p.review_status === REVIEW_STATUS.SEND ? 'Send ready' : 'Copy assigned, awaiting approval';
   return { state, awaitingCopy: state === 'Awaiting copy', focusTag: p.focus_tag, catchAll: p.catch_all === 'true', employeeBand: p.employee_band,
-    openerRule: read.vars ? read.vars.opener_rule : '', reviewStatus: p.review_status };
+    openerRule: read.vars ? read.vars.opener_rule : '', reviewStatus: p.review_status,
+    priorityTier: read.signals ? read.signals.priority_tier : '', adsFocus: read.signals ? read.signals.ads_focus : '' };
 }
 
 // ── campaign_notes write guard ───────────────────────────────────────────────

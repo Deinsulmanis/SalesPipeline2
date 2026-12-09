@@ -3087,6 +3087,8 @@ app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
       byEmployeeBand: tally(lead => states.get(lead)?.employeeBand),
       byOpenerRule: tally(lead => states.get(lead)?.openerRule || (states.get(lead)?.awaitingCopy ? 'awaiting copy' : '')),
       byReviewStatus: tally(lead => states.get(lead)?.reviewStatus),
+      byPriorityTier: tally(lead => states.get(lead)?.priorityTier || 'no signals'),
+      byAdsFocus: tally(lead => states.get(lead)?.adsFocus || 'no signals'),
       catchAll: leads.filter(lead => states.get(lead)?.catchAll).length,
       queued: leads.filter(lead => String(lead.stage || '').trim() === 'Queued').length,
       withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
