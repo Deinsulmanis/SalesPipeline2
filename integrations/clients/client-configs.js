@@ -26,7 +26,7 @@ const SCALELAB = Object.freeze({
   platformAccess: 'operator',
   // Dashboard workspaces (integrations/clients/navigation.js catalog).
   workspaces: Object.freeze(['clients', 'pipeline', 'inbox', 'replies', 'bookings', 'outreach', 'archive', 'campaigns',
-    'linkedin', 'analytics', 'staffing', 'sequences', 'health', 'settings']),
+    'linkedin', 'analytics', 'sendmonitor', 'staffing', 'sequences', 'health', 'settings']),
   defaultWorkspace: 'pipeline',
   terminology: Object.freeze({ lead: 'lead', leads: 'leads', prospect: 'prospect' }),
   // The default client owns every record that asserts no other client. Its

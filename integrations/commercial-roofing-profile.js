@@ -26,6 +26,13 @@
  *     all five, a profile awaiting copy carries none. They were added after the
  *     import, so a profile without them is digested exactly as before and the
  *     imported seals stay valid; when present they are appended to the digest.
+ *   - SIGNAL fields (owner approval 2026-12-09): ads_google_active,
+ *     ads_meta_active, ads_focus, ads_commercial_term, priority_tier,
+ *     signals_checked_at. The paid-ads check and the priority tier worked out
+ *     offline after the import. All or none, independent of the copy
+ *     variables; appended to the digest after them only when present, so every
+ *     earlier seal stays valid. They decide nothing about sending: no gate
+ *     reads them, and send_priority (imported) is unchanged.
  *
  * Leaf module: requires nothing from the rest of the app.
  */
@@ -62,14 +69,42 @@ const ASSIGNMENT_FIELDS = Object.freeze([
 ]);
 const CR_FIELDS = Object.freeze([...IMPORTED_FIELDS, ...ASSIGNMENT_FIELDS]);
 const COPY_VAR_FIELDS = Object.freeze(['copy_first_name', 'copy_metro', 'copy_role', 'copy_opener_rule', 'copy_condo_keyword']);
+const SIGNAL_FIELDS = Object.freeze(['ads_google_active', 'ads_meta_active', 'ads_focus', 'ads_commercial_term', 'priority_tier', 'signals_checked_at']);
+// no_tag: the free site check found no ad tag, so no paid lookup was made. not_checked: the site could not be read.
+const AD_STATES = Object.freeze(['Y', 'N', 'no_tag', 'not_checked']);
+const AD_FOCUS = Object.freeze(['commercial', 'residential', 'mixed', 'unclear', 'recruiting', 'none']);
+const PRIORITY_TIERS = Object.freeze(['T1', 'T2', 'T3']);
 const DIGESTED = Object.freeze(['schema', ...CR_FIELDS].sort());
-const STORED = new Set([...DIGESTED, ...COPY_VAR_FIELDS, 'profile_digest']);
+const STORED = new Set([...DIGESTED, ...COPY_VAR_FIELDS, ...SIGNAL_FIELDS, 'profile_digest']);
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 /** 'all' when every copy variable field is present, 'none' when none is, else 'partial'. */
 function copyVarPresence(profile) {
   const present = COPY_VAR_FIELDS.filter(key => has(profile, key)).length;
   return present === 0 ? 'none' : present === COPY_VAR_FIELDS.length ? 'all' : 'partial';
+}
+
+/** 'all' when every signal field is present, 'none' when none is, else 'partial'. */
+function signalPresence(profile) {
+  const present = SIGNAL_FIELDS.filter(key => has(profile, key)).length;
+  return present === 0 ? 'none' : present === SIGNAL_FIELDS.length ? 'all' : 'partial';
+}
+
+/** Why the signal fields are malformed, or null (null when absent). Pure. */
+function signalProblem(profile) {
+  const presence = signalPresence(profile);
+  if (presence === 'none') return null;
+  if (presence === 'partial') return 'signal fields must be all present or all absent';
+  if (SIGNAL_FIELDS.some(key => typeof profile[key] !== 'string')) return 'signal fields must be text';
+  if (!AD_STATES.includes(profile.ads_google_active) || !AD_STATES.includes(profile.ads_meta_active)) return 'ads_google_active and ads_meta_active are Y, N, no_tag or not_checked';
+  if (!AD_FOCUS.includes(profile.ads_focus)) return 'unknown ads_focus';
+  const active = profile.ads_google_active === 'Y' || profile.ads_meta_active === 'Y';
+  if (active === (profile.ads_focus === 'none')) return 'ads_focus is "none" exactly when no active ads were found';
+  if (!['Y', 'N'].includes(profile.ads_commercial_term)) return 'ads_commercial_term is Y or N';
+  if (profile.ads_commercial_term === 'Y' && !active) return 'a commercial ad term needs active ads';
+  if (!PRIORITY_TIERS.includes(profile.priority_tier)) return 'priority_tier is T1, T2 or T3';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(profile.signals_checked_at)) return 'signals_checked_at is a date (YYYY-MM-DD)';
+  return null;
 }
 
 function commercialRoofingProfileDigest(profile) {
@@ -84,11 +119,20 @@ function commercialRoofingProfileDigest(profile) {
       pairs.push([key, profile[key]]);
     }
   }
+  // Signal fields were added after the copy assignment: only a profile that carries them digests them.
+  if (signalPresence(profile) === 'all') {
+    for (const key of SIGNAL_FIELDS) {
+      if (typeof profile[key] !== 'string') throw new Error(`Commercial Roofing profile field ${key} must be text`);
+      pairs.push([key, profile[key]]);
+    }
+  }
   return crypto.createHash('sha256').update(JSON.stringify(pairs), 'utf8').digest('hex');
 }
 
 /** Why the assignment fields contradict each other, or null. Pure. */
 function assignmentProblem(profile) {
+  const signals = signalProblem(profile);
+  if (signals) return signals;
   const vars = copyVarPresence(profile);
   if (vars === 'partial') return 'copy variables must be all present or all absent';
   if (vars === 'all' && COPY_VAR_FIELDS.some(key => typeof profile[key] !== 'string')) return 'copy variables must be text';
@@ -124,6 +168,9 @@ function serializeCommercialRoofingProfile(profile) {
       ordered[field] = profile[field];
     }
   }
+  const signals = signalPresence(profile);
+  if (signals === 'partial') throw new Error('Commercial Roofing profile refused: signal fields must be all present or all absent');
+  if (signals === 'all') for (const field of SIGNAL_FIELDS) ordered[field] = profile[field];
   const problem = assignmentProblem(ordered);
   if (problem) throw new Error(`Commercial Roofing profile refused: ${problem}`);
   ordered.profile_digest = commercialRoofingProfileDigest(ordered);
@@ -161,14 +208,16 @@ function readCommercialRoofingProfile(lead = {}, { campaignId } = {}) {
     first_name: parsed.copy_first_name, metro: parsed.copy_metro, role: parsed.copy_role,
     opener_rule: parsed.copy_opener_rule, condo_keyword: parsed.copy_condo_keyword,
   } : null;
+  const signals = signalPresence(parsed) === 'all' ? Object.fromEntries(SIGNAL_FIELDS.map(key => [key, parsed[key]])) : null;
   return {
     ok: true, profile: parsed, variant: parsed.copy_variant, copyVersion: parsed.copy_version,
-    awaitingCopy: parsed.copy_status === COPY_STATUS.AWAITING, vars,
+    awaitingCopy: parsed.copy_status === COPY_STATUS.AWAITING, vars, signals,
   };
 }
 
 module.exports = {
   CR_SCHEMA, CR_SCHEMA_MARKER, CR_PROFILE_INTEGRITY_FAILED, COMMERCIAL_ROOFING_VARIANTS, OPENER_RULES,
   LIST_FIELDS, IMPORTED_FIELDS, ASSIGNMENT_FIELDS, COPY_VAR_FIELDS, CR_FIELDS, COPY_STATUS, REVIEW_STATUS,
+  SIGNAL_FIELDS, AD_STATES, AD_FOCUS, PRIORITY_TIERS, signalProblem,
   commercialRoofingProfileDigest, serializeCommercialRoofingProfile, hasCommercialRoofingProfileMarker, readCommercialRoofingProfile,
 };

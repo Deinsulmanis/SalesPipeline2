@@ -404,3 +404,80 @@ test('CR14. the assignment refuses mismatched, suppressed, contacted and unrende
   const { changes } = crAssign.planCommercialRoofingAssignment(assignPayload([record(lead)]), { leads: [lead] }, { now: NOW });
   assert.deepEqual(Object.keys(changes[0].patch), ['campaign_notes']);
 });
+
+// ── Signal fields (owner approval 2026-12-09): paid-ads check and priority tier ──
+const signals = (extra = {}) => ({ ads_google_active: 'Y', ads_meta_active: 'no_tag', ads_focus: 'mixed', ads_commercial_term: 'Y',
+  priority_tier: 'T1', signals_checked_at: '2026-12-09', ...extra });
+
+test('CR15. signal fields re-seal with the copy values, read back verified, change nothing else, and never open a send', (t) => {
+  t.after(() => setCommercialRoofingLiveForTests(null));
+  const lead = assigned(crLead(), { copy_opener_rule: '6' });
+  const before = profile.readCommercialRoofingProfile(lead);
+  assert.equal(before.signals, null, 'an assigned profile without signals reads as before');
+  const after = assigned(lead, { copy_opener_rule: '2', signals: signals() });
+  const read = profile.readCommercialRoofingProfile(after);
+  assert.equal(read.ok, true, read.detail);
+  assert.deepEqual(read.signals, signals());
+  assert.equal(read.vars.opener_rule, '2');
+  for (const field of profile.IMPORTED_FIELDS) assert.equal(read.profile[field], before.profile[field], field);
+  assert.equal(read.profile.send_priority, before.profile.send_priority, 'send_priority is unchanged');
+  assert.equal(read.profile.review_status, 'REVIEW_READY');
+  assert.equal(commercialRoofingCopyState(after).priorityTier, 'T1');
+  assert.equal(commercialRoofingCampaignNotesRefusal(lead, after.campaign_notes), null);
+  // Still held at the owner's approval, and never sendable for any purpose.
+  setCommercialRoofingLiveForTests(true);
+  assert.match(commercialRoofingSendBlock(after), /SEND_READY approval/);
+  assert.match(commercialRoofingQueueRefusal(after, { stage: 'Queued' }), /^commercial_roofing_queue_refused: /);
+  for (const purpose of ['cold', 'sequence', 'warm']) {
+    assert.equal(evaluateFreshSendSafety(queued(after), queued(after), new Set(), { purpose, env: ACTIVATED }).allowed, false, purpose);
+  }
+  // Tampering with a signal, or dropping one, fails closed.
+  const parsed = JSON.parse(after.campaign_notes);
+  assert.equal(profile.readCommercialRoofingProfile({ campaign_notes: JSON.stringify({ ...parsed, priority_tier: 'T3' }) }).reason, profile.CR_PROFILE_INTEGRITY_FAILED);
+  const { ads_focus: _dropped, ...partial } = parsed;
+  assert.equal(profile.readCommercialRoofingProfile({ campaign_notes: JSON.stringify(partial) }).reason, profile.CR_PROFILE_INTEGRITY_FAILED);
+  // Repeating is a no-op; a record without signals keeps the lead's signals.
+  assert.equal(crAssign.planCommercialRoofingAssignment(assignPayload([record(after, { copy_opener_rule: '2', signals: signals() })]), { leads: [after] }).unchanged, 1);
+  assert.equal(crAssign.planCommercialRoofingAssignment(assignPayload([record(after, { copy_opener_rule: '2' })]), { leads: [after] }).unchanged, 1);
+  // Signals alone (same copy values) keep the assignment's version and time.
+  const tierOnly = assigned(lead, { copy_opener_rule: '6', signals: signals({ ads_commercial_term: 'N', ads_focus: 'residential', priority_tier: 'T2' }) });
+  const tierRead = profile.readCommercialRoofingProfile(tierOnly);
+  assert.equal(tierRead.profile.assigned_at, before.profile.assigned_at);
+  assert.equal(tierRead.profile.copy_version, before.profile.copy_version);
+  assert.equal(tierRead.signals.priority_tier, 'T2');
+});
+
+test('CR16. malformed signals are refused, and opener rule 2 needs ads that name commercial work', async () => {
+  const lead = assigned(crLead(), { copy_opener_rule: '6' });
+  const refusal = extra => {
+    const plan = crAssign.planCommercialRoofingAssignment(assignPayload([record(lead, extra)]), { leads: [lead] }, { now: NOW });
+    return plan.refusals[0]?.code || null;
+  };
+  assert.equal(refusal({ signals: signals({ extra: 'x' }) }), 'invalid_signals');
+  assert.equal(refusal({ signals: { ...signals(), ads_focus: undefined } }), 'invalid_signals');
+  assert.equal(refusal({ signals: signals({ ads_focus: 'lots' }) }), 'invalid_signals');
+  assert.equal(refusal({ signals: signals({ ads_google_active: 'yes' }) }), 'invalid_signals');
+  assert.equal(refusal({ signals: signals({ ads_google_active: 'N', ads_meta_active: 'N' }) }), 'invalid_signals', 'focus without active ads');
+  assert.equal(refusal({ signals: signals({ ads_focus: 'none' }) }), 'invalid_signals', 'active ads need a focus');
+  assert.equal(refusal({ signals: signals({ ads_google_active: 'N', ads_meta_active: 'not_checked', ads_focus: 'none' }) }), 'invalid_signals', 'term without ads');
+  assert.equal(refusal({ signals: signals({ priority_tier: 'T4' }) }), 'invalid_signals');
+  assert.equal(refusal({ signals: signals({ signals_checked_at: 'yesterday' }) }), 'invalid_signals');
+  assert.equal(refusal({ signals: 'T1' }), 'invalid_signals');
+  assert.equal(refusal({ copy_opener_rule: '2', signals: signals({ ads_commercial_term: 'N' }) }), 'opener_needs_commercial_ads');
+  assert.equal(refusal({ copy_opener_rule: '2', signals: signals() }), null);
+  assert.equal(refusal({ signals: signals({ ads_google_active: 'no_tag', ads_meta_active: 'N', ads_focus: 'none', ads_commercial_term: 'N', priority_tier: 'T3' }) }), null);
+  // A lead with signals that say no commercial ads cannot be moved to rule 2 later without new signals.
+  const residential = assigned(lead, { signals: signals({ ads_focus: 'residential', ads_commercial_term: 'N', priority_tier: 'T2' }) });
+  assert.equal(crAssign.planCommercialRoofingAssignment(assignPayload([record(residential, { copy_opener_rule: '2' })]), { leads: [residential] }).refusals[0].code,
+    'opener_needs_commercial_ads');
+  // A lead without signals keeps today's behaviour for rule 2.
+  assert.equal(crAssign.planCommercialRoofingAssignment(assignPayload([record(lead, { copy_opener_rule: '2' })]), { leads: [lead] }).refusals.length, 0);
+  // The dry run reports tiers and opener changes, and writes nothing.
+  let applied = 0;
+  const result = await crAssign.assignCommercialRoofingCopy({ payload: assignPayload([record(lead, { copy_opener_rule: '2', signals: signals() })]), now: NOW,
+    readCorpus: async () => ({ leads: [lead], suppressedEmails: new Set() }), applyChanges: async changes => { applied += changes.length; return []; } });
+  assert.equal(result.dryRun, true); assert.equal(applied, 0);
+  assert.deepEqual(result.byPriorityTier, { T1: 1 });
+  assert.equal(result.openerChanged, 1);
+  assert.deepEqual(result.byReviewStatus, { REVIEW_READY: 1 });
+});

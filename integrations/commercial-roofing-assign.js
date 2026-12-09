@@ -18,6 +18,13 @@
  *
  * A record with `unassign: true` returns the lead to awaiting copy.
  *
+ * A record may also carry `signals` (owner approval 2026-12-09): the lead's
+ * paid-ads check and priority tier, { ads_google_active, ads_meta_active,
+ * ads_focus, ads_commercial_term, priority_tier, signals_checked_at }, sealed
+ * as the profile's signal fields. A record without `signals` keeps the lead's
+ * current ones. When the lead has signals, opener rule 2 ("saw you guys are
+ * running ads for commercial work.") needs ads_commercial_term Y.
+ *
  * Every assigned lead is REVIEW_READY. This path can never mark a lead
  * SEND_READY (a request asking for it is refused), never touches stage,
  * sender or step, and never queues, routes or sends. Only a never-contacted
@@ -28,8 +35,8 @@
 const { COMMERCIAL_ROOFING, isCommercialRoofingMarked, commercialRoofingCampaignNotesRefusal } = require('./commercial-roofing-campaign');
 const { copyVarsProblem, currentCopyVersion } = require('./commercial-roofing-copy');
 const {
-  ASSIGNMENT_FIELDS, COPY_VAR_FIELDS, COPY_STATUS, REVIEW_STATUS, COMMERCIAL_ROOFING_VARIANTS,
-  readCommercialRoofingProfile, serializeCommercialRoofingProfile,
+  ASSIGNMENT_FIELDS, COPY_VAR_FIELDS, SIGNAL_FIELDS, COPY_STATUS, REVIEW_STATUS, COMMERCIAL_ROOFING_VARIANTS,
+  readCommercialRoofingProfile, serializeCommercialRoofingProfile, signalProblem,
 } = require('./commercial-roofing-profile');
 
 const CR_ASSIGN_SCHEMA = 'commercial_roofing_assign_v1';
@@ -80,6 +87,13 @@ function planCommercialRoofingAssignment(payload, { leads = [], suppressedEmails
     if (!read.ok) return refuse('profile_unreadable', read.detail || read.reason);
     const before = read.profile;
     const next = { ...before };
+    if (record.signals !== undefined) {
+      const signals = record.signals && typeof record.signals === 'object' && !Array.isArray(record.signals) ? record.signals : null;
+      if (!signals || Object.keys(signals).some(key => !SIGNAL_FIELDS.includes(key))) return refuse('invalid_signals', `signals carries exactly ${SIGNAL_FIELDS.join(', ')}`);
+      for (const field of SIGNAL_FIELDS) next[field] = text(signals[field]);
+      const problem = signalProblem(next);
+      if (problem) return refuse('invalid_signals', problem);
+    }
     for (const field of COPY_VAR_FIELDS) delete next[field];
     if (record.unassign === true) {
       Object.assign(next, { copy_status: COPY_STATUS.AWAITING, copy_variant: '', copy_version: '', review_status: REVIEW_STATUS.AWAITING, assigned_at: '', assigned_by: '' });
@@ -87,6 +101,9 @@ function planCommercialRoofingAssignment(payload, { leads = [], suppressedEmails
       const vars = varsOf(record);
       const problem = copyVarsProblem(vars);
       if (problem) return refuse('cannot_render', problem);
+      if (vars.opener_rule === '2' && next.ads_commercial_term !== undefined && next.ads_commercial_term !== 'Y') {
+        return refuse('opener_needs_commercial_ads', 'opener rule 2 needs active ads whose text names commercial work');
+      }
       const sameVars = read.vars && COPY_VAR_FIELDS.every(field => before[field] === `${record[field] === undefined ? '' : text(record[field])}`);
       const keep = before.copy_status === COPY_STATUS.ASSIGNED && before.copy_variant === VARIANT && sameVars;
       Object.assign(next, {
@@ -99,7 +116,7 @@ function planCommercialRoofingAssignment(payload, { leads = [], suppressedEmails
         copy_opener_rule: vars.opener_rule, copy_condo_keyword: vars.condo_keyword,
       });
     }
-    const fields = [...ASSIGNMENT_FIELDS, ...COPY_VAR_FIELDS];
+    const fields = [...ASSIGNMENT_FIELDS, ...COPY_VAR_FIELDS, ...SIGNAL_FIELDS];
     if (fields.every(field => next[field] === before[field])) { unchanged += 1; return undefined; }
     if (!neverContacted(lead) || text(lead.stage) !== 'Import') return refuse('lead_not_editable', 'only a never-contacted Import-stage lead can be changed');
     let campaignNotes;
@@ -108,7 +125,8 @@ function planCommercialRoofingAssignment(payload, { leads = [], suppressedEmails
     if (notesRefusal) return refuse('notes_refused', notesRefusal);
     changes.push({
       leadId, to: { variant: next.copy_variant, copyVersion: next.copy_version, reviewStatus: next.review_status,
-        openerRule: next.copy_opener_rule || '', metro: next.copy_metro || '' },
+        openerRule: next.copy_opener_rule || '', metro: next.copy_metro || '', priorityTier: next.priority_tier || '',
+        openerChanged: (next.copy_opener_rule || '') !== (before.copy_opener_rule || '') },
       expectedState: {
         campaign: String(lead.campaign || ''), campaign_notes: String(lead.campaign_notes || ''), stage: String(lead.stage || ''),
         emailStep: String(lead.emailStep || ''), senderInboxId: String(lead.senderInboxId || ''),
@@ -140,6 +158,8 @@ async function assignCommercialRoofingCopy({ payload, dryRun = true, readCorpus,
     written: outcomes.filter(outcome => outcome.status === 'succeeded').length,
     byOpenerRule: tally(plan.changes, item => item.to.openerRule || 'awaiting copy'),
     byReviewStatus: tally(plan.changes, item => item.to.reviewStatus),
+    byPriorityTier: tally(plan.changes, item => item.to.priorityTier || 'no signals'),
+    openerChanged: plan.changes.filter(item => item.to.openerChanged).length,
     changes: plan.changes.map(({ leadId, to }) => ({ leadId, to })),
     outcomes, refusals: plan.refusals, refusalsByCode: tally(plan.refusals, item => item.code),
   };

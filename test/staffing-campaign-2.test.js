@@ -6,6 +6,14 @@
 // copy and may not reach a provider before 2026-10-23 07:00 America/Vancouver.
 // V1 stays completed; V2 and Jole are untouched. Nothing here contacts Google,
 // Gmail or Supabase.
+//
+// Campaign 2 itself was completed on 2026-12-09 (completed-campaign.test.js pins
+// that). This suite pins how it sent while it was live, so it models only V1 as
+// completed.
+{
+  const archive = require('../integrations/lead-archive');
+  archive.setCompletedCampaignsForTests(archive.COMPLETED_CAMPAIGNS.filter(campaign => campaign.id !== 'industrial_staffing_outreach_campaign_2'));
+}
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

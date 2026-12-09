@@ -38,6 +38,14 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Offer retirement migration | `integrations/offer-retirement.js`; `GET`/`POST /api/ops/offer-retirement/:offerId` (dry run, bounded CAS batches) |
 | Archive UI / API | `GET /api/archive`, `POST /api/archive/leads/:id[/restore]`, `POST /api/archive/cards/:id/restore`; `rejectArchived` guards mutation routes |
 
+## Email verification outcomes
+
+| Concern | Where |
+|---|---|
+| Hold, send-last and result record from a verifier's result | `integrations/email-verification-outcomes.js` (`planEmailVerificationOutcomes`, `applyEmailVerificationOutcomes`); `POST /api/email-verification/outcomes` (dry run by default, canonical-only, one CAS per lead through `applyLeadChanges`). Writes `notes` only: `[MANUAL HOLD]` for a hold, plus one `[EMAIL VERIFY: <provider> <date> <result>[ catch-all| not catch-all][; send last|; excluded]]` tag. An invalid result can only be held; a hold a past `[RESUME:` would release is refused. Never touches `campaign_notes` (sealed profiles, `review_status`), stage, status, step or sender |
+| Send rank from the tag | `readEmailVerification`, `emailVerificationRank` (0 valid not catch-all, 1 valid catch-all, 2 send last, 3 excluded). Not read by any send path yet |
+| Docs | `docs/email-verification-outcomes.md` |
+
 ## Insurance Campaign 1 (ScaleLab, paused, no copy)
 
 | Concern | Where |

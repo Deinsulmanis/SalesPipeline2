@@ -2295,6 +2295,7 @@
     <button class="crm-nav-btn" data-workspace="campaigns" onclick="setWorkspace('campaigns')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 19V9m6 10V5m6 14v-7m4 7V3"/></svg><span>Campaigns</span></button>
     <button class="crm-nav-btn" data-workspace="linkedin" onclick="setWorkspace('linkedin')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 10v7M8 7v.01M12 17v-4a2 2 0 0 1 4 0v4M12 10v7"/></svg><span>LinkedIn</span></button>
     <button class="crm-nav-btn" data-workspace="analytics" onclick="setWorkspace('analytics')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-7"/></svg><span>Analytics</span></button>
+    <button class="crm-nav-btn" data-workspace="sendmonitor" onclick="setWorkspace('sendmonitor')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Send Monitor</span></button>
     <button class="crm-nav-btn" data-workspace="sequences" onclick="setWorkspace('sequences')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M5 6h14M5 12h10M5 18h6"/><path d="m17 15 3 3-3 3"/></svg><span>Sequences</span></button>
     <div class="crm-nav-group">System</div>
     <button class="crm-nav-btn" data-workspace="health" onclick="setWorkspace('health')"><svg fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-5"/></svg><span>CRM Health</span></button>
@@ -8143,6 +8144,7 @@ const WORKSPACES = Object.freeze({
   campaigns: ['Campaigns', 'Measured campaign versions and outbound context'],
   linkedin:  ['LinkedIn', 'LinkedIn outreach through HeyReach: connection events, replies and reply tasks'],
   analytics: ['Analytics', 'Funnel performance, engagement, and sending activity'],
+  sendmonitor: ['Send Monitor', 'What has been sent, what is queued, how many and when (read-only)'],
   sequences: ['Sequences', 'Stage follow-up enrollment and delivery state'],
   bookings:  ['Bookings', 'Every meeting, upcoming and past; bill the tech fee and send onboarding documents after the call'],
   health:    ['CRM Health', 'Automation risk, data quality, and operational backlog'],
@@ -8207,6 +8209,8 @@ function installWorkspaceShell() {
     <section class="client-section"><h3>Events with no matching lead</h3><div class="client-table-wrap" id="linkedin-orphans"></div></section>`);
   const analytics = make('analytics', workspaceIntro('Performance', 'Analytics', 'Campaign funnel, replies, engagement signals, and daily sending activity.'));
   analytics.insertAdjacentHTML('beforeend', '<div id="jole-report-launcher" class="jole-report-tools"><button type="button" onclick="showJoleDailyReport()">Open Jole Daily Report</button></div><div id="jole-report-view" aria-live="polite"></div>');
+  const sendMonitorWs = make('sendmonitor', workspaceIntro('Sending', 'Send Monitor', 'Sends today, queue, next runs, a 7-day estimate and inbox health. Read-only: nothing here changes sending.'));
+  sendMonitorWs.insertAdjacentHTML('beforeend', '<p class="client-note"><a href="/send-monitor.html" target="_blank" rel="noopener">Open the Send Monitor as a full page</a></p><iframe id="send-monitor-frame" title="Send Monitor" style="width:100%;min-height:900px;border:0;display:block;background:transparent"></iframe>');
   const sequences = make('sequences', workspaceIntro('Automation', 'Sequences', 'Explicit stage-sequence enrollment, current step, and next scheduled action.'));
   const bookings = make('bookings', workspaceIntro('Call lifecycle', 'Bookings', 'Upcoming calls, outcome-needed meetings, cancellations, and no-shows.'));
   const health = make('health', workspaceIntro('System status', 'CRM Health', 'Active automation risk is separated from operational backlog and historical debt.'));
@@ -8660,6 +8664,19 @@ async function replyAction(action) {
   } catch (error) { showToast(error.message, 'error'); }
 }
 
+// Send Monitor: a read-only page (public/send-monitor.html) embedded once.
+// It reports its height so the frame never scrolls inside the workspace.
+function loadSendMonitorWorkspace() {
+  const frame = document.getElementById('send-monitor-frame');
+  if (frame && !frame.getAttribute('src')) frame.setAttribute('src', '/send-monitor.html?embed=1');
+}
+window.addEventListener('message', event => {
+  if (event.origin !== location.origin || !event.data || event.data.type !== 'send-monitor-height') return;
+  const frame = document.getElementById('send-monitor-frame');
+  const height = Number(event.data.height);
+  if (frame && Number.isFinite(height) && height > 200) frame.style.height = `${Math.ceil(height) + 8}px`;
+});
+
 async function loadWorkspace(name) {
   // Shared Growth/System workspaces use the same ScaleLab surfaces for every
   // client. Sales views that have a managed read model stay client-specific.
@@ -8684,6 +8701,7 @@ async function loadWorkspace(name) {
   }
   if (name === 'health') { await loadCrmHealth(); document.getElementById('crm-health-body').hidden = false; document.getElementById('crm-health-toggle').setAttribute('aria-expanded','true'); return; }
   if (name === 'sequences') return loadSequencesWorkspace();
+  if (name === 'sendmonitor') return loadSendMonitorWorkspace();
   if (name === 'bookings') return loadBookingsWorkspace();
   if (name === 'archive') return loadArchiveWorkspace();
   if (name === 'settings') {
