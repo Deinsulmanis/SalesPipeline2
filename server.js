@@ -174,6 +174,7 @@ const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQu
 const { importInsuranceLeads } = require('./integrations/insurance-campaign-1-import');
 const { assignInsuranceCopy } = require('./integrations/insurance-campaign-1-assign');
 const { assignInsuranceSequence } = require('./integrations/insurance-campaign-1-sequence-assign');
+const { applyEmailVerificationOutcomes } = require('./integrations/email-verification-outcomes');
 const { SEQUENCE_VARIANT: INSURANCE_SEQUENCE_VARIANT, currentSequenceVersion: currentInsuranceSequenceVersion } = require('./integrations/insurance-campaign-1-sequence');
 const { INSURANCE_C1_HOOKS, currentCopyVersion } = require('./integrations/insurance-campaign-1-copy');
 const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integrations/insurance-campaign-1-share');
@@ -3257,6 +3258,53 @@ app.post('/api/insurance/campaign-1/sequence/assign', requireAuth, async (req, r
     if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
     if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
     console.error('[Insurance Campaign 1 Sequence Assign]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Email verification outcomes (integrations/email-verification-outcomes.js,
+// owner brief 2026-12-09): a verifier's result on named leads, written to
+// `notes` only. hold adds [MANUAL HOLD] (excluded from sending), send_last and
+// record add the result tag. Never touches campaign_notes, stage, status, step
+// or sender; never releases a marker, queues, routes or sends. dry_run is the
+// default and writes nothing; a live run requires canonical (Supabase) reads and
+// writes, one compare-and-set per lead through applyLeadChanges.
+app.post('/api/email-verification/outcomes', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (!dryRun && (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase')) {
+    return res.status(409).json({ error: 'Email verification outcomes require Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => applyEmailVerificationOutcomes({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('email_verification_outcomes'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Email Verification Outcomes]', e.message);
     res.status(500).json({ error: e.message });
   }
 });
