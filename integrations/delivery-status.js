@@ -46,6 +46,29 @@ const SOFT_CLASSES = new Set([DELIVERY_CLASS.TEMPORARY_PROVIDER_DELAY, DELIVERY_
 // Final failures that stop the next touch of the sequence without suppressing:
 // a follow-up must not chase an email that never arrived.
 const LATER_TOUCH_BLOCKING_CLASSES = new Set([DELIVERY_CLASS.POLICY_REJECTION, DELIVERY_CLASS.UNDELIVERED_UNSPECIFIED]);
+// Microsoft 365's 451 4.4.4 "...a recipient domain configured in a hosted tenant
+// which has no mail-enabled subscriptions": the recipient's tenant holds no
+// mailboxes. Its status is 4.x.x, so it stays a final temporary failure and
+// suppresses nothing, but once retries expire every later touch would meet the
+// same empty tenant. A FINAL notice of it blocks the later touches.
+const DEAD_RECIPIENT_TENANT_TEXT = /no mail-enabled subscriptions/i;
+
+/**
+ * Does this final failure stop the later touches to its address? PURE.
+ * Accepts a classifier verdict ({category, final, diagnostic}) or a stored
+ * delivery event's metadata ({deliveryClass, finalFailure, diagnostic,
+ * blocksLaterTouches}), so a notice recorded before this rule existed is read
+ * the same way as a new one.
+ */
+function deliveryBlocksLaterTouches(input = {}) {
+  const value = input || {};
+  if (value.blocksLaterTouches === true) return true;
+  const category = value.category || value.deliveryClass || '';
+  const final = value.final === true || value.finalFailure === true;
+  if (LATER_TOUCH_BLOCKING_CLASSES.has(category)) return true;
+  return final && category === DELIVERY_CLASS.UNDELIVERED_TEMPORARY
+    && (value.deadRecipientTenant === true || DEAD_RECIPIENT_TENANT_TEXT.test(String(value.diagnostic || '')));
+}
 
 const DELIVERY_DEFERRED_EVENT = 'email_delivery_deferred';
 const DELIVERY_FAILED_EVENT = 'email_delivery_failed';
@@ -221,7 +244,8 @@ function classifyDeliveryStatus(input, { recipient = '', subject = '' } = {}) {
   if (senderAuth) return result(DELIVERY_CLASS.SENDER_AUTH_FAILURE);
   if (delayed) return result(DELIVERY_CLASS.TEMPORARY_PROVIDER_DELAY);
   // A report's own 4.x.x status outranks loose wording such as "permanently".
-  if (status.startsWith('4.')) return result(DELIVERY_CLASS.UNDELIVERED_TEMPORARY);
+  if (status.startsWith('4.')) return result(DELIVERY_CLASS.UNDELIVERED_TEMPORARY,
+    DEAD_RECIPIENT_TENANT_TEXT.test(`${diagnostics}\n${humanEvidence}`) ? { deadRecipientTenant: true } : {});
   if (status.startsWith('5.') || codes.some(code => code.startsWith('5.')) || PERMANENT_FAILURE.test(evidence)) {
     const policyCode = [status, ...codes].some(code => /^5\.7\./.test(code));
     if (POLICY_TEXT.test(reason) || (policyCode && /access denied/i.test(reason))) return result(DELIVERY_CLASS.POLICY_REJECTION);
@@ -278,6 +302,6 @@ function retractedBounceEventIds(activities = []) {
 module.exports = {
   DELIVERY_CLASS, PERMANENT_FAILURE, classifyDeliveryStatus, noticeParts, recipientBlocks, isDeliveryNotice,
   SUPPRESSING_CLASSES, LATER_TOUCH_BLOCKING_CLASSES, DELIVERY_DEFERRED_EVENT, DELIVERY_FAILED_EVENT,
-  BOUNCE_RETRACTED_EVENT, RETRACTION_DECISION, NON_RECIPIENT_CLASSES,
+  DEAD_RECIPIENT_TENANT_TEXT, deliveryBlocksLaterTouches, BOUNCE_RETRACTED_EVENT, RETRACTION_DECISION, NON_RECIPIENT_CLASSES,
   bounceRetractionEventId, retractedBounceEventIds,
 };

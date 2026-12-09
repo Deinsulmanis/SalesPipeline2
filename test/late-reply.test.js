@@ -60,7 +60,9 @@ function harness(classification = 'INTERESTED') {
 
 test('active emailed reply checking remains scoped to emailed leads', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'outreach-agent.js'), 'utf8');
-  assert.match(source, /leads\.filter\(l => l\.emailStatus === 'emailed' && isValidEmail\(l\.email\)\)/);
+  // Since 9253897 the active pass reads every contacted lead; the old
+  // emailStatus === 'emailed' pin had come to match only the bounce pass.
+  assert.match(source, /leads\.filter\(l => isValidEmail\(l\.email\) && \(l\.lastEmailedAt \|\| Number\(l\.emailStep\) > 0\)\)/);
   assert.match(source, /await runReplyCheckPass\(all, todaySent, outbound\.ok, ownershipActivities\)/);
 });
 

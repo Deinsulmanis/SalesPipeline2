@@ -12,7 +12,7 @@ const { resolveLeadClient } = require('./clients/ownership');
 const { getClient } = require('./clients/registry');
 const { delegatedMailbox } = require('./clients/sender-delegation');
 const { managedReplyNeedsHandler } = require('./clients/reply-pipeline');
-const { DELIVERY_CLASS, LATER_TOUCH_BLOCKING_CLASSES, DELIVERY_DEFERRED_EVENT, DELIVERY_FAILED_EVENT } = require('./delivery-status');
+const { DELIVERY_CLASS, deliveryBlocksLaterTouches, DELIVERY_DEFERRED_EVENT, DELIVERY_FAILED_EVENT } = require('./delivery-status');
 const { classifyDeliveryStatus, isDeliveryNotice } = require('./delivery-status');
 const { scaleLabOwner, classifyScaleLabReply, verifiedContext, observationForIntent } = require('./scalelab-response-classification');
 const { needsScaleLabModel } = require('./scalelab-reply-haiku');
@@ -242,7 +242,9 @@ async function planMailboxEvents({ observation, gmail, leads, activities, sender
       const original = originalDelivery(existingActivitiesByLead.get(lead.id) || [], message, at);
       const deferred = verdict.category === DELIVERY_CLASS.TEMPORARY_PROVIDER_DELAY;
       const deliveryKey = `${verdict.category}:${lead.id}:${original?.gmailMessageId || message.id}:${verdict.enhancedCode || 'nocode'}`;
-      const blocksLaterTouches = LATER_TOUCH_BLOCKING_CLASSES.has(verdict.category);
+      // Policy refusals, code-less gateway failures and a final notice from an
+      // empty Microsoft 365 tenant (4.4.4) stop the later touches; none suppresses.
+      const blocksLaterTouches = !deferred && deliveryBlocksLaterTouches(verdict);
       add({ eventId: `gmail-delivery:${senderInboxId}:${deliveryKey}`, leadId: `CE-${lead.id}`, sourceLeadId: lead.id,
         email: lead.email, company: lead.company, eventType: deferred ? DELIVERY_DEFERRED_EVENT : DELIVERY_FAILED_EVENT,
         occurredAt, content: '', subject: headerValue(message.payload, 'Subject'),

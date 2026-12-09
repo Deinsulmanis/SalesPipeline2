@@ -10,6 +10,8 @@ const {
 } = require('./staffing-campaign');
 const { hasStaffingHoldMarker } = require('./staffing-hold');
 const { insuranceSendBlock } = require('./insurance-campaign');
+const { commercialRoofingSendBlock } = require('./commercial-roofing-campaign');
+const { securityFirmsSendBlock } = require('./security-firms-campaign');
 const { isClientTemplateId, renderClientLeadEmail, validateClientLeadEmail } = require('./clients/client-email');
 
 const normalize = value => String(value || '').trim().toLowerCase();
@@ -107,6 +109,14 @@ async function queueSelectedLeads({ ids, senderInboxId, emailTemplateId, campaig
     const insuranceBlock = insuranceSendBlock(lead)
       || insuranceSendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
     if (insuranceBlock) return { status: 422, code: 'insurance_campaign_1_held', error: `${lead.company || lead.id}: ${insuranceBlock}` };
+    // Commercial Roofing likewise: no assigned copy, never queued.
+    const roofingBlock = commercialRoofingSendBlock(lead)
+      || commercialRoofingSendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    if (roofingBlock) return { status: 422, code: 'commercial_roofing_held', error: `${lead.company || lead.id}: ${roofingBlock}` };
+    // Security Firms Campaign likewise: no assigned copy, never queued.
+    const securityBlock = securityFirmsSendBlock(lead)
+      || securityFirmsSendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    if (securityBlock) return { status: 422, code: 'security_firms_held', error: `${lead.company || lead.id}: ${securityBlock}` };
   }
   let assignments = null;
   if (senderInboxId === AUTO_SENDER) {

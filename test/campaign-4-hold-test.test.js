@@ -422,8 +422,8 @@ test('C15b. the agent plans once per run from the ledger, reserves before any pr
   const start = src.indexOf('async function deliverOrdinaryColdStep(');
   const deliver = src.slice(start, src.indexOf('\n}\n', start));
   const at = needle => { const i = deliver.indexOf(needle); assert.ok(i > 0, needle); return i; };
-  for (const later of ['guardProviderSend(', 'recordColdCallActivityStrict(reservation)', 'sendEmail({']) assert.ok(at('campaignSplitSlot(lead, step)') < at(later), later);
-  assert.match(src, /function campaignSplitSlot\(lead, step\) \{[\s\S]*?if \(!activeCampaignSplit\) return \{ ok: false/, 'fails closed without a plan');
+  for (const later of ['guardProviderSend(', 'recordColdCallActivityStrict(reservation)', 'sendEmail({']) assert.ok(at('campaignSplitSlot(lead, step, sender?.id)') < at(later), later);
+  assert.match(src, /function campaignSplitSlot\(lead, step, senderId = ''\) \{[\s\S]*?if \(!activeCampaignSplit\) return \{ ok: false/, 'fails closed without a plan');
   assert.match(src, /const scalelabCap = Number\(SENDER_CAPACITY\.clientLimits\?\.\[DEFAULT_CLIENT_ID\]\?\.daily\) \|\| 0;/, 'the split is of ScaleLab\'s own allocation');
   assert.match(src, /selectFollowUps\(all, ownershipActivities, \{ now: endOfDay, quiet: true \}\)/, 'follow-ups due by the end of today are reserved');
   assert.match(src, /console\.log\(splitLogLine\(plan, senderDayKey\)\);/, 'the split used is logged');

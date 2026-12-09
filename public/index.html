@@ -695,6 +695,30 @@
   .inbox-sender-card + .inbox-sender-card { margin-top: 10px; }
   .inbox-sender-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; margin: 8px 0 10px; font-size: 12px; color: var(--text-secondary); }
   .inbox-sender-grid b { color: var(--text); font-weight: 600; }
+  /* Inbox rotation: 60-day lifetime meter (display only; no send gate reads it). */
+  .lifetime-meter { margin: 2px 0 10px; }
+  .lifetime-meter-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+  .lifetime-meter-head b { color: var(--text); font-weight: 600; }
+  .lifetime-track { height: 8px; border-radius: 999px; background: var(--lost-bg); overflow: hidden; }
+  .lifetime-fill { height: 100%; border-radius: 999px; background: var(--success); }
+  .lifetime-meter[data-level="watch"] .lifetime-fill { background: var(--info); }
+  .lifetime-meter[data-level="soon"] .lifetime-fill { background: var(--warn); }
+  .lifetime-meter[data-level="due"] .lifetime-fill { background: var(--trade-color); }
+  .lifetime-meter[data-level="overdue"] .lifetime-fill { background: var(--danger); }
+  .lifetime-meter[data-level="exempt"] .lifetime-fill { background: var(--lost); }
+  .lifetime-meter[data-level="pending"] .lifetime-track { background: repeating-linear-gradient(90deg, var(--info-bg) 0 6px, transparent 6px 10px); }
+  .lifetime-note { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
+  .lifetime-meter[data-level="overdue"] .lifetime-note { color: var(--danger); }
+  .rotation-card { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 14px 16px; margin: 0 0 14px; background: var(--wash-1); }
+  .rotation-card[data-attention="action"] { border-color: var(--danger); background: var(--danger-bg); }
+  .rotation-card[data-attention="watch"] { border-color: var(--warn); background: var(--warn-bg); }
+  .rotation-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; margin: 10px 0; font-size: 12px; color: var(--text-secondary); }
+  .rotation-stats b { display: block; color: var(--text); font-size: 15px; font-weight: 600; margin-top: 2px; }
+  .rotation-card ul { margin: 8px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.6; color: var(--text); }
+  .rotation-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; padding: 10px 14px; border-radius: var(--radius-sm); border: 1px solid var(--warn); background: var(--warn-bg); font-size: 13px; color: var(--text); }
+  .rotation-banner[data-attention="action"] { border-color: var(--danger); background: var(--danger-bg); }
+  .rotation-banner-actions { display: flex; gap: 8px; }
+  .rotation-banner button { min-height: 44px; }
   .inbox-sender-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .inbox-sender-actions .btn-save, .inbox-sender-actions .btn-cancel { padding: 6px 12px; font-size: 12px; }
   .inbox-sender-actions .btn-save:disabled, .inbox-sender-actions .btn-cancel:disabled { opacity: .45; cursor: not-allowed; transform: none; box-shadow: none; }
@@ -6411,7 +6435,13 @@ function renderSenderAnalytics(data) {
     ['genuineReplyLeads', 'Genuine'], ['positiveLeads', 'Positive'], ['bouncedLeads', 'Bounced']];
   const totals = data.totals || {};
   host.className = 'sender-table-wrap';
-  host.innerHTML = `<table class="sender-table"><thead><tr><th>Inbox</th>${cols.map(([, label]) => `<th>${esc(label)}</th>`).join('')}<th title="Genuine replies ÷ (first sends − bounced leads)">Genuine reply rate</th></tr></thead><tbody>${data.senders.map(row => `<tr><td>${esc(row.email || row.id)}${row.staffingOnly ? '<span class="sender-tag">staffing only</span>' : ''}</td>${cols.map(([key]) => `<td>${esc(String(row[key] ?? 0))}</td>`).join('')}<td>${pct(row.genuineReplyRate)}</td></tr>`).join('')}</tbody><tfoot><tr><td>All inboxes</td>${cols.map(([key]) => `<td>${key === 'remainingToday' ? '' : esc(String(totals[key] ?? 0))}</td>`).join('')}<td></td></tr></tfoot></table>`;
+  // Bounce rate counts hard bounces only. Delivery failure rate adds every other
+  // FINAL failure (policy refusals, final temporary and code-less gateway
+  // failures), so a block that never bounces still shows. Both per first send.
+  const rateHeads = '<th title="Leads with a hard bounce ÷ first sends">Bounce rate</th>'
+    + '<th title="Leads with any final delivery failure (hard bounce, policy refusal, final temporary or code-less failure) ÷ first sends">Delivery failure rate</th>';
+  const rates = row => `<td>${pct(row.bounceRate)}</td><td>${pct(row.deliveryFailureRate)}${row.deliveryFailedLeads ? ` <span class="sender-tag">${esc(String(row.deliveryFailedLeads))} failed</span>` : ''}</td>`;
+  host.innerHTML = `<table class="sender-table"><thead><tr><th>Inbox</th>${cols.map(([, label]) => `<th>${esc(label)}</th>`).join('')}${rateHeads}<th title="Genuine replies ÷ (first sends − bounced leads)">Genuine reply rate</th></tr></thead><tbody>${data.senders.map(row => `<tr><td>${esc(row.email || row.id)}${row.staffingOnly ? '<span class="sender-tag">staffing only</span>' : ''}</td>${cols.map(([key]) => `<td>${esc(String(row[key] ?? 0))}</td>`).join('')}${rates(row)}<td>${pct(row.genuineReplyRate)}</td></tr>`).join('')}</tbody><tfoot><tr><td>All inboxes</td>${cols.map(([key]) => `<td>${key === 'remainingToday' ? '' : esc(String(totals[key] ?? 0))}</td>`).join('')}${rates(totals)}<td></td></tr></tfoot></table>`;
 }
 
 function buildSendChart() {
@@ -6540,7 +6570,11 @@ function renderCeTable() {
     const chips = [];
     // Insurance Campaign 1 leads show their own state ("Awaiting copy" until a variant is assigned).
     if (l.insuranceCopyState) chips.push(`<span class="ce-row-chip" data-tone="${l.insuranceCopyState === 'Send ready' ? 'ok' : 'warn'}" title="${escAttr('Insurance Campaign 1' + (l.insuranceFinalHook ? ' · hook: ' + l.insuranceFinalHook : '') + (l.insuranceCatchAll ? ' · catch-all, queued last' : ''))}">${esc(l.insuranceCopyState)}</span>`);
-    if (l.stage === 'Import' && vis && !l.insuranceCopyState) {
+    // Commercial Roofing leads likewise ("Awaiting copy" until copy is assigned).
+    if (l.commercialRoofingCopyState) chips.push(`<span class="ce-row-chip" data-tone="${l.commercialRoofingCopyState === 'Send ready' ? 'ok' : 'warn'}" title="${escAttr('Commercial Roofing' + (l.commercialRoofingFocusTag ? ' · ' + l.commercialRoofingFocusTag : '') + (l.commercialRoofingCatchAll ? ' · catch-all, queued last' : ''))}">${esc(l.commercialRoofingCopyState)}</span>`);
+    // Security Firms Campaign leads likewise, with their buying-signal bucket.
+    if (l.securityFirmsCopyState) chips.push(`<span class="ce-row-chip" data-tone="${l.securityFirmsCopyState === 'Send ready' ? 'ok' : 'warn'}" title="${escAttr('Security Firms Campaign' + (l.securityFirmsSignalPriority ? ' · ' + l.securityFirmsSignalPriority : '') + (l.securityFirmsAdClass ? ' · ads: ' + l.securityFirmsAdClass : '') + (l.securityFirmsCatchAll ? ' · catch-all, queued last' : ''))}">${esc(l.securityFirmsCopyState)}</span>`);
+    if (l.stage === 'Import' && vis && !l.insuranceCopyState && !l.commercialRoofingCopyState && !l.securityFirmsCopyState) {
       chips.push(`<span class="ce-row-chip" data-tone="${vis.personalized ? 'ok' : 'warn'}">${vis.personalized ? 'Personalized' : 'Needs personalization'}</span>`);
       chips.push(`<span class="ce-row-chip" data-tone="${vis.sent ? 'ok' : 'warn'}">${vis.sent ? 'Sent before' : 'Never sent'}</span>`);
       if (vis.blockers.length) chips.push(`<span class="ce-row-chip" data-tone="warn">${esc(vis.blockers[0])}</span>`);
@@ -8862,6 +8896,7 @@ async function switchClient(clientId, { workspace = null, replace = false } = {}
   applyClientMode();
   renderClientSwitcher();
   renderNavigation();
+  renderRotationBanner();
   // Client-scoped read models reload from the server for the new client.
   workspaceLoaded.outreach = false;
   ceAllLeads = null;
@@ -10800,6 +10835,103 @@ async function pauseConfiguredSender(id) {
   catch (error) { showToast(error.message, 'error'); }
 }
 
+// "2027-04-28" -> "Apr 28" (this year) or "Apr 28, 2027".
+function rotationDate(key) {
+  const [y, m, d] = String(key || '').split('-').map(Number);
+  if (!y || !m || !d) return String(key || '');
+  const label = new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  return y === new Date().getFullYear() ? label : `${label}, ${y}`;
+}
+
+function lifetimeMeter(life) {
+  if (!life) return '';
+  if (life.kind === 'warming' || life.kind === 'ready') {
+    const note = life.kind === 'ready' ? 'Warm-up done. The 60-day clock starts at its first cold send.'
+      : `Warm-up: ready ${life.warmupEstimated ? 'about ' : ''}${esc(rotationDate(life.readyOn))}. The 60-day clock starts at its first cold send.`;
+    return `<div class="lifetime-meter" data-level="pending"><div class="lifetime-meter-head"><span>Lifetime</span><b>Not started</b></div><div class="lifetime-track"></div><div class="lifetime-note">${note}</div></div>`;
+  }
+  if (life.kind === 'inactive') return '';
+  const pct = Math.max(0, Number(life.percent) || 0);
+  const width = Math.min(100, pct);
+  const lifetime = (Number(life.daysUsed) || 0) + (Number(life.daysLeft) || 0) || 60;
+  const head = life.kind === 'not_started' ? 'Not started'
+    : life.kind === 'exempt' ? `Exempt · ${life.daysUsed} days in use`
+    : `${pct}% · day ${life.daysUsed} of ${lifetime}`;
+  const note = life.kind === 'exempt' ? `Exempt from rotation for now. First cold send ${esc(rotationDate(life.startedOn))}.`
+    : life.kind === 'not_started' ? 'Active, no cold send yet: the clock starts at the first one.'
+    : life.daysLeft > 0 ? `${life.daysLeft} day${life.daysLeft === 1 ? '' : 's'} left · rotate by ${esc(rotationDate(life.retireOn))}${life.kind === 'paused' ? ' · paused' : ''}`
+    : `Past due since ${esc(rotationDate(life.retireOn))}. Still sending until you retire it.`;
+  return `<div class="lifetime-meter" data-level="${escAttr(life.level || 'ok')}">
+    <div class="lifetime-meter-head"><span>Inbox lifetime</span><b>${esc(head)}</b></div>
+    <div class="lifetime-track" role="meter" aria-label="Inbox lifetime used" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${width}" aria-valuetext="${escAttr(life.kind === 'exempt' ? 'Exempt from rotation' : `${pct}% of the ${lifetime}-day lifetime used`)}"><div class="lifetime-fill" style="width:${width}%"></div></div>
+    <div class="lifetime-note">${note}</div></div>`;
+}
+
+function rotationSummaryCard(rotation) {
+  if (!rotation) return '';
+  const config = rotation.config || {};
+  const buy = rotation.buy;
+  const emailOf = new Map((rotation.inboxes || []).map(row => [row.id, row.email]));
+  const exempt = (config.exempt || []).map(id => emailOf.get(id) || id).join(', ') || 'none';
+  const next = (rotation.activations || []).slice(0, 3).map(item => `${item.id.replace(/_/g, ' ')} on ${rotationDate(item.on)}`);
+  const buyText = !buy ? 'No gap in the next 12 months'
+    : buy.status === 'late' ? `Now · ${buy.inboxes} inbox${buy.inboxes === 1 ? '' : 'es'} (late)`
+    : buy.status === 'due' ? `Today · ${buy.inboxes} inbox${buy.inboxes === 1 ? '' : 'es'}`
+    : `${rotationDate(buy.buyBy)} · ${buy.inboxes} inbox${buy.inboxes === 1 ? '' : 'es'}`;
+  return `<div class="rotation-card" data-attention="${escAttr(rotation.attention || 'none')}">
+    <div class="workspace-eyebrow">Inbox rotation</div>
+    <h3 style="margin:4px 0">Each inbox is rotated out ${esc(String(config.lifetimeDays || 60))} days after its first cold send</h3>
+    <div class="rotation-stats">
+      <div>Capacity inside the rule today<b>${esc(String(rotation.capacity?.today ?? 0))} / ${esc(String(config.targetDaily))} per day</b></div>
+      <div>Start buying new inboxes<b>${esc(buyText)}</b></div>
+      <div>Lead time<b>${esc(String(config.warmupDays))}-day warm-up + ${esc(String(config.setupDays))} days setup</b></div>
+      <div>Exempt<b>${esc(exempt)}</b></div>
+    </div>
+    ${(rotation.summary || []).length ? `<ul>${rotation.summary.map(line => `<li>${esc(line)}</li>`).join('')}</ul>` : ''}
+    ${buy ? `<div class="lifetime-note">Capacity would fall to ${esc(String(buy.capacityAtGap))}/day on ${esc(rotationDate(buy.gapStarts))} if nothing new is bought. Inboxes bought today are ready about ${esc(rotationDate(buy.readyIfBoughtToday))}.</div>` : ''}
+    ${next.length ? `<div class="lifetime-note">Plan assumes warm inboxes are activated when needed: ${esc(next.join(', '))}${(rotation.activations || []).length > 3 ? ', …' : ''}.</div>` : ''}
+    <div class="lifetime-note">Alerts only: nothing is paused or activated automatically. You get one text a day at 12:25 PT when something starts.</div>
+  </div>`;
+}
+
+// Dashboard banner (ScaleLab only) when the rotation needs attention.
+let rotationBannerData = null;
+let rotationBannerFetchedAt = 0;
+async function renderRotationBanner() {
+  const stage = document.getElementById('workspace-stage');
+  if (!stage) return;
+  let banner = document.getElementById('rotation-banner');
+  if (activeClientIsManaged()) { if (banner) banner.hidden = true; return; }
+  if (!rotationBannerData || Date.now() - rotationBannerFetchedAt > 10 * 60 * 1000) {
+    try {
+      const response = await fetch('/api/ops/inbox-rotation', { cache: 'no-store' });
+      if (response.ok) { rotationBannerData = await response.json(); rotationBannerFetchedAt = Date.now(); }
+    } catch (_) { /* the banner is optional */ }
+  }
+  if (activeClientIsManaged()) return;
+  const data = rotationBannerData;
+  const dismissKey = `sp2.rotationBanner.${data?.today || ''}`;
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem(dismissKey) === '1'; } catch (_) { dismissed = false; }
+  if (!data || data.attention === 'none' || !(data.summary || []).length || dismissed) { if (banner) banner.hidden = true; return; }
+  if (!banner) {
+    banner = document.createElement('div');
+    banner.id = 'rotation-banner';
+    banner.className = 'rotation-banner';
+    banner.setAttribute('role', 'status');
+    stage.insertBefore(banner, stage.firstChild);
+  }
+  banner.hidden = false;
+  banner.dataset.attention = data.attention;
+  banner.innerHTML = `<div><b>Inbox rotation:</b> ${esc(data.summary[0])}${data.summary.length > 1 ? ` <span style="color:var(--text-muted)">(+${data.summary.length - 1} more)</span>` : ''}</div>
+    <div class="rotation-banner-actions"><button type="button" class="btn-save" id="rotation-banner-open">View in Settings</button><button type="button" class="btn-cancel" id="rotation-banner-hide">Hide for today</button></div>`;
+  document.getElementById('rotation-banner-open').onclick = () => setWorkspace('settings');
+  document.getElementById('rotation-banner-hide').onclick = () => {
+    try { sessionStorage.setItem(dismissKey, '1'); } catch (_) { /* hides for this view only */ }
+    banner.hidden = true;
+  };
+}
+
 function renderSettingsInboxRouting(payload) {
   const host = document.getElementById('settings-inbox-routing');
   if (!host) return;
@@ -10812,6 +10944,7 @@ function renderSettingsInboxRouting(payload) {
   const current = inboxes.find(inbox => inbox.sendEligible);
   host.innerHTML = `<div class="status-card-head"><div><div class="workspace-eyebrow">Sender routing</div><h3 style="margin:4px 0">Configured Gmail senders</h3></div><span class="state-pill" data-on="${Boolean(current)}">${capacity ? `${capacity.activeSenders} active · ${capacity.globalDailyLimit}/day` : (current ? 'Configured' : 'Unavailable')}</span></div>
     <p style="color:var(--text-muted);font-size:12px;margin:6px 0 14px">Cold sending membership is explicit. Marking warmup ready does not activate a sender. Activation does not send mail or change the schedule.</p>
+    ${activeClientIsManaged() ? '' : rotationSummaryCard(payload?.rotation)}
     <div class="form-group" style="margin-bottom:12px"><label for="settings-inbox-select">Configured sending accounts</label><select id="settings-inbox-select" disabled>${inboxes.length ? inboxes.map(inbox => `<option value="${escAttr(inbox.id)}">${esc(inbox.email)} — ${inbox.coldHold ? (inbox.coldHoldLabel || 'Held') : inbox.sendEligible && inbox.deliveryImplemented ? 'Delivery enabled' : inbox.status}</option>`).join('') : '<option>No configured inboxes</option>'}</select><div style="font-size:11px;color:var(--text-muted);margin-top:6px">Sender eligibility is configured server-side. Follow-ups remain pinned to the inbox and Gmail thread that sent Email 1. Global live cap follows active inboxes only.</div></div>
     <div class="inbox-route-shell"><div class="inbox-route-head"><span class="inbox-route-kicker">Available accounts</span><span class="inbox-route-readonly">Operator controls</span></div></div>
     ${inboxes.length ? inboxes.map(inbox => {
@@ -10829,6 +10962,7 @@ function renderSettingsInboxRouting(payload) {
           <div>Sent today: <b>${esc(String(inbox.sentToday ?? 0))}</b></div>
           <div>Remaining today: <b>${esc(String(inbox.remainingToday ?? inbox.dailyLimit))}</b></div>
         </div>
+        ${lifetimeMeter(inbox.lifetime)}
         <div class="inbox-sender-actions">
           <button type="button" class="btn-cancel" ${controls.canMarkReady ? '' : 'disabled'} onclick="markSenderWarmupReady('${escAttr(inbox.id)}')">Mark Warmup Ready</button>
           <button type="button" class="btn-save" ${controls.canActivate ? '' : 'disabled'} onclick="activateConfiguredSender('${escAttr(inbox.id)}')">Activate Sender</button>

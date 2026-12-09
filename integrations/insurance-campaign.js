@@ -17,7 +17,10 @@
  * STATE TODAY: paused. INSURANCE_C1_LIVE is false, no lead carries the owner's
  * SEND_READY approval, and the daily share is 0 (insurance-campaign-1-share.js).
  * The copy module holds final copy for three hooks (2026-12-02); the other
- * three slots are empty. insuranceSendBlock therefore refuses every insurance
+ * three slots are empty. The owner's 3-email sequence (2026-12-08,
+ * insurance-campaign-1-sequence.js) is the variant `sequence_1`, with its
+ * per-lead values sealed on the profile; a lead assigned it is REVIEW_READY
+ * and that assignment can never seal SEND_READY. insuranceSendBlock therefore refuses every insurance
  * lead at queue time, in routing and at the final gate. It is deliberately NOT a staffing campaign:
  * nothing here contains the word the staffing gates match on, so it has its own
  * gate at each of those points instead of borrowing Campaign 3's.
@@ -34,6 +37,9 @@ const {
   INSURANCE_C1_HOOKS, slotCopy, hookHasCopy, currentCopyVersion, renderInsuranceCopy, insuranceCopyProblem,
   insuranceCopyRenderProblem,
 } = require('./insurance-campaign-1-copy');
+const {
+  SEQUENCE_VARIANT, sequenceCopyVersion, sequenceVarsProblem, sequenceCopyProblem, renderInsuranceSequence,
+} = require('./insurance-campaign-1-sequence');
 const { appendStaffingComplianceFooter, staffingSenderIdentity, staffingComplianceError } = require('./staffing-compliance');
 
 // Paused. Turning it on is a reviewed source change (docs/insurance-campaign-1.md).
@@ -82,6 +88,17 @@ function isInsuranceMarked(lead = {}) {
 
 const isInsuranceTemplateId = id => text(id) === INSURANCE_CAMPAIGN_1.emailTemplateId;
 
+// The assigned copy exists: the sequence's pinned version, or the hook slot's.
+function assignedCopyExists(variant, copyVersion) {
+  return variant === SEQUENCE_VARIANT ? Boolean(sequenceCopyVersion(copyVersion)) : Boolean(slotCopy(variant, copyVersion));
+}
+
+// Why a verified, assigned profile's own values cannot fill its assigned copy, or null.
+function assignedRenderProblem(read) {
+  if (read.variant === SEQUENCE_VARIANT) return sequenceVarsProblem(read.sequenceVars);
+  return insuranceCopyRenderProblem({ variant: read.variant, copyVersion: read.copyVersion, vars: read.vars });
+}
+
 /**
  * Why an insurance-marked lead may not be queued or sent, or null (null for
  * every other lead). In order: complete Insurance Campaign 1 identity, a
@@ -104,13 +121,14 @@ function insuranceSendBlock(lead = {}) {
   if (normalizedEmail(read.profile.email) !== normalizedEmail(lead.email)) return 'Insurance Campaign 1 lead profile belongs to another address';
   if (read.profile.contact_status !== 'VALID') return `Insurance Campaign 1 contact status is ${read.profile.contact_status || '(blank)'}`;
   if (read.awaitingCopy || !read.variant) return 'Insurance Campaign 1 lead is awaiting copy: no copy variant is assigned';
-  if (!slotCopy(read.variant, read.copyVersion)) {
+  if (!assignedCopyExists(read.variant, read.copyVersion)) {
     return `Insurance Campaign 1 lead is awaiting copy: ${read.variant} ${read.copyVersion} has no copy`;
   }
   // The assigned copy must be able to carry this lead's own values: a blank
   // city, an address in the city field or a lead outside the hook's state
-  // means there is no email to send, whatever else has been approved.
-  const renderProblem = insuranceCopyRenderProblem({ variant: read.variant, copyVersion: read.copyVersion, vars: read.vars });
+  // (or, for the sequence, values that cannot fill it) means there is no email
+  // to send, whatever else has been approved.
+  const renderProblem = assignedRenderProblem(read);
   if (renderProblem) return `Insurance Campaign 1 lead cannot be rendered: ${renderProblem}`;
   if (read.profile.review_status !== REVIEW_STATUS.SEND) return 'Insurance Campaign 1 lead is REVIEW READY, not SEND READY';
   if (!insuranceC1Live()) return `${INSURANCE_CAMPAIGN_1.name} is paused`;
@@ -128,11 +146,13 @@ function insuranceCopyState(lead = {}) {
   const p = read.profile;
   const renderProblem = insuranceRenderProblem(lead);
   const state = read.awaitingCopy ? 'Awaiting copy'
-    : !slotCopy(read.variant, read.copyVersion) ? 'Awaiting copy'
+    : !assignedCopyExists(read.variant, read.copyVersion) ? 'Awaiting copy'
       : renderProblem ? 'Copy assigned, cannot render'
         : p.review_status === REVIEW_STATUS.SEND ? 'Send ready' : 'Copy assigned, awaiting approval';
+  const seq = read.sequenceVars;
   return { state, awaitingCopy: state === 'Awaiting copy', finalHook: p.final_hook, variant: p.copy_variant, copyVersion: p.copy_version,
-    catchAll: p.catch_all === 'true', cohort: p.cohort, hookSegment: p.hook_segment, renderProblem: renderProblem || '' };
+    catchAll: p.catch_all === 'true', cohort: p.cohort, hookSegment: p.hook_segment, renderProblem: renderProblem || '',
+    openerRule: seq ? seq.opener_rule : '', mechanism: seq ? seq.mechanism : '', tier: seq ? seq.tier : '' };
 }
 
 /**
@@ -145,8 +165,9 @@ function insuranceRenderProblem(lead = {}) {
   if (!isInsuranceMarked(lead)) return null;
   const read = readInsuranceProfile(lead, { campaignId: INSURANCE_CAMPAIGN_1.id });
   if (!read.ok) return null;
-  const variant = read.awaitingCopy ? read.profile.final_hook : read.variant;
-  const copyVersion = read.awaitingCopy ? currentCopyVersion(variant) : read.copyVersion;
+  if (!read.awaitingCopy) return assignedCopyExists(read.variant, read.copyVersion) ? assignedRenderProblem(read) : null;
+  const variant = read.profile.final_hook;
+  const copyVersion = currentCopyVersion(variant);
   if (!variant || !slotCopy(variant, copyVersion)) return null;
   return insuranceCopyRenderProblem({ variant, copyVersion, vars: read.vars });
 }
@@ -179,8 +200,10 @@ function insuranceCatchAllsLast(leads = []) {
 // differs only in the assignment fields (final_hook, copy variant, copy
 // version, review status and who assigned it), on a lead that has never been
 // contacted and is still in Import. Assigning a variant needs a slot that holds
-// copy, and pins that slot's version. No writer can put an insurance profile on
-// any other lead.
+// copy, and pins that slot's version. Assigning the sequence (sequence_1) needs
+// its values to fill it and never seals SEND_READY: the owner's approval for a
+// sequence lead is a later, reviewed change. No writer can put an insurance
+// profile on any other lead.
 const INSURANCE_PROFILE_READ_ONLY = 'insurance_campaign_1_profile_read_only';
 
 function insuranceAssignmentAllowed(current = {}, next) {
@@ -190,7 +213,8 @@ function insuranceAssignmentAllowed(current = {}, next) {
   if (!sameImportedFields(before.profile, after.profile)) return false;
   if (normalizedEmail(after.profile.email) !== normalizedEmail(current.email)) return false;
   if (!neverContacted(current) || text(current.stage) !== 'Import') return false;
-  if (after.profile.copy_status === COPY_STATUS.ASSIGNED && !slotCopy(after.variant, after.copyVersion)) return false;
+  if (after.profile.copy_status === COPY_STATUS.ASSIGNED && !assignedCopyExists(after.variant, after.copyVersion)) return false;
+  if (after.isSequence && (after.profile.review_status !== REVIEW_STATUS.REVIEW || sequenceVarsProblem(after.sequenceVars))) return false;
   return true;
 }
 
@@ -236,6 +260,15 @@ function renderInsuranceEmail(lead = {}, step = 1, options = {}) {
   if (!read.ok) throw new Error(`Insurance Campaign 1 Email ${step} refused: ${read.reason}${read.detail ? ` (${read.detail})` : ''}`);
   if (read.awaitingCopy) throw new Error(`Insurance Campaign 1 Email ${step} refused: the lead is awaiting copy`);
   const identity = staffingSenderIdentity(options.env || process.env, options);
+  if (read.isSequence) {
+    const sequence = renderInsuranceSequence({
+      copyVersion: read.copyVersion, step, vars: read.sequenceVars,
+      appendFooter: body => appendStaffingComplianceFooter(body, identity, { includeWebsite: false }),
+    });
+    return { subject: step === 1 ? sequence.subject : null, approvedSubject: sequence.subject, body: sequence.body, core: sequence.core,
+      html: sequence.html, step, campaignId: INSURANCE_CAMPAIGN_1.id, copyVariant: read.variant, copyVersion: read.copyVersion,
+      openerRule: read.sequenceVars.opener_rule, tier: read.sequenceVars.tier, copyVersionReason: 'pinned_on_profile' };
+  }
   const rendered = renderInsuranceCopy({
     variant: read.variant, copyVersion: read.copyVersion, step, vars: read.vars,
     appendFooter: body => appendStaffingComplianceFooter(body, identity, { includeWebsite: false }),
@@ -244,11 +277,20 @@ function renderInsuranceEmail(lead = {}, step = 1, options = {}) {
     step, campaignId: INSURANCE_CAMPAIGN_1.id, copyVariant: read.variant, copyVersion: read.copyVersion, copyVersionReason: 'pinned_on_profile' };
 }
 
-/** Why an assembled insurance email may not be sent, or null. */
-function validateInsuranceEmail({ subject, body, leadId, step: stepInput } = {}, stepArgument) {
+/**
+ * Why an assembled insurance email may not be sent, or null. A sequence email
+ * (copyVariant `sequence_1`) is checked against the sequence's rules on its
+ * core text plus the compliance footer; any other email against the per-hook
+ * copy rules (which a sequence body fails, so a missing copyVariant holds).
+ */
+function validateInsuranceEmail({ subject, body, core, leadId, step: stepInput, copyVariant } = {}, stepArgument) {
   const step = stepArgument || stepInput || 1;
   if (/staffing agenc|employer accounts|receptionist|missed calls?/i.test(String(body || ''))) {
     return 'insurance body contains another offer\'s language';
+  }
+  if (copyVariant === SEQUENCE_VARIANT) {
+    if (typeof core !== 'string' || !String(body || '').startsWith(core)) return 'a sequence email needs its core text';
+    return sequenceCopyProblem({ subject: step === 1 ? subject || '' : subject || 'thread', body: core, step }) || staffingComplianceError(body, { leadId });
   }
   return insuranceCopyProblem({ subject: subject || '', body, step }) || staffingComplianceError(body, { leadId });
 }

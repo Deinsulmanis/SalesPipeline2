@@ -75,7 +75,7 @@ const { latestResponseAt } = require('./integrations/prospect-response');
 // Stage 1 Supabase mirror. Optional and non-blocking: the agent's authoritative
 // write is the Google Sheets append above it, and this cannot affect it.
 const { mirrorEventsInBackground } = require('./integrations/supabase-mirror');
-const { mirrorCycleSnapshotInBackground, outreachStateMode, applyLeadChange,
+const { mirrorCycleSnapshotInBackground, outreachStateMode, applyLeadChange, applyLeadChanges,
   readOutreachCorpus, sheetsFallbackAllowed, outreachWriteAuthority, getOutreachLeadById } = require('./integrations/outreach-state');
 const { freshLeadFromSnapshot, createFreshSendStateLoader } = require('./integrations/fresh-send-state');
 const { buildSendRunPlan } = require('./integrations/send-run-plan');
@@ -122,7 +122,8 @@ const { mailboxLeadScope } = require('./integrations/mailbox-conversation-owners
 const {
   createClientCapacityState, clientSendCountsToday, clientCapacityVerdict, recordClientSend, clientCapacitySnapshot,
 } = require('./integrations/clients/capacity');
-const { DEFAULT_CLIENT_ID } = require('./integrations/clients/registry');
+const { DEFAULT_CLIENT_ID, offboardedClientIds } = require('./integrations/clients/registry');
+const { planDeliveryLeadOutcomes } = require('./integrations/delivery-lead-outcome');
 const { PLACEMENT_TEST_EVENT, PLACEMENT_TEST_CLIENT, PLACEMENT_TEST_RECIPIENTS, validPlacementLabel, placementMessage, placementSenders, runPlacementTest } = require('./integrations/placement-test');
 const { clientSendBlock } = require('./integrations/clients/send-policy');
 const { clientSendWindowVerdict } = require('./integrations/clients/send-windows');
@@ -1980,7 +1981,9 @@ function campaignSplitBucket(lead) {
   if (isInsuranceMarked(lead)) return INSURANCE_BUCKET;
   return isCampaign4Marked(lead) ? 'c4' : 'c3';
 }
-function campaignSplitSlot(lead, step) {
+// `senderId` is the inbox this attempt sends from: an inbox's own due
+// follow-ups keep their room in that inbox (campaign-4-share.js).
+function campaignSplitSlot(lead, step, senderId = '') {
   const bucket = campaignSplitBucket(lead);
   if (!bucket) return { ok: true };
   if (bucket === INSURANCE_BUCKET) {
@@ -1988,7 +1991,7 @@ function campaignSplitSlot(lead, step) {
     return activeInsuranceShare.reserve(lead, step);
   }
   if (!activeCampaignSplit) return { ok: false, reason: 'Campaign 3 / Campaign 4 daily split unavailable' };
-  return activeCampaignSplit.reserve(lead, step);
+  return activeCampaignSplit.reserve(lead, step, senderId);
 }
 
 async function deliverOrdinaryColdStep({
@@ -2006,7 +2009,7 @@ async function deliverOrdinaryColdStep({
   if (!window.allowed) return { delivered: false, reason: window.reason };
   const franchiseSlot = franchiseSendSlot(lead);
   if (!franchiseSlot.ok) return { delivered: false, reason: franchiseSlot.reason };
-  const splitSlot = campaignSplitSlot(lead, step);
+  const splitSlot = campaignSplitSlot(lead, step, sender?.id);
   if (!splitSlot.ok) return { delivered: false, reason: splitSlot.reason };
   // A proven, unrecovered delivery failure of an earlier touch blocks every
   // later one at send time too, not only in selection (same-touch-recovery.js).
@@ -2867,7 +2870,6 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
   // shadow. Collected only after the authoritative decision is persisted.
   const agentV2ShadowCandidates = [];
   const scaleLabDrafts = [];
-  const bouncesByLead = new Map();
   const pendingHistory = new Map();
   const observedStateBySender = new Map();
 
@@ -3425,7 +3427,7 @@ async function runReplyCheckPass(leads, todaySentOverride = null, outboundObserv
   // The caller advances checkpoints only AFTER bounce writes and durable
   // suppression have also succeeded. Returning the pending cursors here keeps
   // a crash between reply and bounce processing replayable and idempotent.
-  return { ok: failedSenderIds.size === 0, failedSenderIds, bouncesByLead,
+  return { ok: failedSenderIds.size === 0, failedSenderIds,
     pendingHistory, observedStateBySender };
 }
 
@@ -4558,44 +4560,93 @@ async function checkForBounce(lead) {
   }
 }
 
-async function runBounceCheckPass(leads, observedBounces = null) {
-  const candidates = leads.filter(l => l.emailStatus === 'emailed' && isValidEmail(l.email));
-  if (!candidates.length) {
-    console.log('[BounceCheck] No emailed leads to check.\n');
+// Bounce-check pass: the observer's committed delivery events become lead state.
+// mailbox-observation-events.js records email_bounced / email_delivery_failed
+// rows and suppresses hard bounces, but never writes a lead (by design). This
+// pass reads those rows from the cycle's ledger, which includes the rows the
+// reply pass just committed, and applies delivery-lead-outcome.js: a [BOUNCED]
+// or [DELIVERY BLOCKED] note, emailStatus done, Stage Done only from an
+// automation stage. It suppresses nothing: the observer suppressed every hard
+// bounce, and a policy refusal suppresses nothing. A check-only pass writes
+// everything outstanding; a send run writes a few, so a backlog never delays
+// its sends. Every write is compare-and-set against this cycle's lead.
+const BOUNCE_LEAD_WRITES_PER_CHECK = 200;
+const BOUNCE_LEAD_WRITES_PER_SEND_RUN = 10;
+const OFFBOARDED_CLIENT_IDS = offboardedClientIds();
+
+// An offboarded client's lead, or one whose owner cannot be resolved, takes the
+// note alone: its stage and status are history, not live sequence state.
+function deliveryOutcomeNoteOnly(lead) {
+  const owner = resolveLeadClient(lead);
+  return !owner.ok || OFFBOARDED_CLIENT_IDS.has(owner.clientId);
+}
+
+async function runBounceCheckPass(leads, activities = []) {
+  const plans = planDeliveryLeadOutcomes({ leads, activities, noteOnly: deliveryOutcomeNoteOnly });
+  if (!plans.length) {
+    console.log('[BounceCheck] 0 unrecorded bounces / 0 unrecorded delivery blocks in the observer ledger\n');
     return;
   }
-  console.log(`[BounceCheck] Checking ${candidates.length} lead${candidates.length === 1 ? '' : 's'} for bounces...`);
-
-  let bounced = 0;
-  for (const lead of candidates) {
-    // Normal runtime reuses the mailbox-level observation from ReplyCheck.
-    // The legacy targeted probe remains available only for isolated callers.
-    const isBounced = observedBounces instanceof Map
-      ? observedBounces.has(lead.id)
-      : await withAuth(() => checkForBounce(lead));
-    if (isBounced !== true) continue;
-
-    const company = cleanCompanyName(lead.company) || lead.email;
-    console.log(`  ⚠ Bounce detected → ${lead.email} (${company}) — marking Done`);
-    lead.emailStatus = 'done';
-
-    if (!DRY_RUN) {
-      await withAuth(async () => {
-        const rowNum = await resolveRow(lead.id);
-        if (!rowNum) {
-          console.warn(`[BounceCheck] lead ${lead.id} (${lead.email}) no longer in sheet — skipping write.`);
-          return;
-        }
-        await applyLeadChange(lead.id, {
-          stage: 'Done', emailStatus: 'done', notes: prependNote(lead.notes, '[BOUNCED]'),
-        }, { row: rowNum, sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
-      });
-      await withAuth(() => addSuppression(lead.email, 'bounce', lead.company, 'bounce-auto'));
-    }
-    bounced++;
+  const limit = CHECK_ONLY ? BOUNCE_LEAD_WRITES_PER_CHECK : BOUNCE_LEAD_WRITES_PER_SEND_RUN;
+  const batch = plans.slice(0, limit);
+  const deferred = plans.length - batch.length;
+  const describe = plan => `${plan.leadId} ${plan.tag} via ${plan.senderInboxId || 'unknown inbox'} `
+    + `(${plan.deliveryClass}${plan.enhancedCode ? ` ${plan.enhancedCode}` : ''}) `
+    + `${plan.from.stage || '-'}/${plan.from.emailStatus || '-'} -> ${plan.to.stage || '-'}/${plan.to.emailStatus || '-'}`;
+  if (DRY_RUN) {
+    for (const plan of batch) console.log(`  ⚠ [dry-run] ${describe(plan)}`);
+    console.log(`[BounceCheck] [dry-run] ${batch.length} of ${plans.length} lead write(s) planned; nothing written\n`);
+    return;
   }
 
-  console.log(`[BounceCheck] ${bounced} bounce${bounced !== 1 ? 's' : ''} found / ${candidates.length} checked\n`);
+  // A failure here is logged and retried next pass: lead bookkeeping must never
+  // stop a run (the observer already suppressed and recorded every failure).
+  const results = await withAuth(async () => {
+    // One column read resolves every row; a lead that is not exactly one
+    // ColdEmail row is reported and retried next pass, never guessed.
+    const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${SHEET_NAME}!A:A` });
+    const rowsById = new Map();
+    (column.data.values || []).forEach((cells, index) => {
+      if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+    });
+    const resolvable = batch.filter(plan => (rowsById.get(plan.leadId) || []).length === 1);
+    const unresolved = batch.filter(plan => !resolvable.includes(plan))
+      .map(plan => ({ leadId: plan.leadId, status: 'failed', reason: 'lead is not exactly one ColdEmail row' }));
+    if (!resolvable.length) return unresolved;
+    const written = await applyLeadChanges(resolvable.map(plan => ({
+      leadId: plan.leadId, patch: plan.patch, row: rowsById.get(plan.leadId)[0], expectedState: plan.expectedState,
+    })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+    return [...unresolved, ...written.results];
+  }).catch(error => {
+    console.error(`[BounceCheck] lead writes failed, retried next pass: ${(error && error.message) || error}`);
+    return batch.map(plan => ({ leadId: plan.leadId, status: 'failed', reason: 'write pass failed' }));
+  });
+
+  const byLead = new Map(leads.map(lead => [lead.id, lead]));
+  const statusOf = new Map(results.map(result => [result.leadId, result]));
+  const landed = batch.filter(plan => ['succeeded', 'unchanged'].includes(statusOf.get(plan.leadId)?.status));
+  for (const plan of landed) {
+    // Follow-up selection later in this run reads the same objects.
+    const lead = byLead.get(plan.leadId);
+    if (lead) Object.assign(lead, plan.patch);
+  }
+  // A recorded lead is printed once (it is never planned again). A lead that
+  // could not be written is retried every pass, so failures are summarised.
+  for (const plan of landed) console.log(`  ⚠ ${describe(plan)}`);
+  const failed = batch.filter(plan => !landed.includes(plan));
+  const failedBy = new Map();
+  for (const plan of failed) {
+    const result = statusOf.get(plan.leadId) || {};
+    const key = `${result.status || 'failed'} — ${result.reason || 'no result'}`;
+    failedBy.set(key, [...(failedBy.get(key) || []), plan.leadId]);
+  }
+  for (const [reason, ids] of failedBy) {
+    console.warn(`[BounceCheck] ${ids.length} not written (${reason}): ${ids.slice(0, 5).join(', ')}${ids.length > 5 ? ', …' : ''}`);
+  }
+  const count = (list, outcome) => list.filter(plan => plan.outcome === outcome).length;
+  console.log(`[BounceCheck] ${count(landed, 'bounced')} bounce(s) and ${count(landed, 'delivery_blocked')} delivery block(s) `
+    + `recorded on leads (${landed.filter(plan => plan.patch.stage === 'Done').length} moved to Done); `
+    + `${failed.length} not written; ${deferred} left for the next check-only pass\n`);
 }
 
 // ── SELECTION ─────────────────────────────────────────────────────────────────
@@ -5862,7 +5913,8 @@ async function runInner() {
   await runLateReplyCheckPass(all, ownershipActivities);
 
   // Bounce-check pass — marks bounced leads Done before follow-up selection.
-  await runBounceCheckPass(all, replyObservation.bouncesByLead);
+  // Reads the observer's committed ledger: this pass's rows were appended to it.
+  await runBounceCheckPass(all, ownershipActivities);
 
   // A mailbox cursor represents all message effects, including durable bounce
   // suppression. It is the last observation write, never an early receipt.
@@ -6017,12 +6069,43 @@ async function runInner() {
     const sent = campaignSendsToday(ownershipActivities, senderDayKey,
       id => (leadsById.has(id) ? campaignSplitBucket(leadsById.get(id)) : 'unknown'));
     const endOfDay = addVancouverDays(vancouverDayStart(senderDayKey), 1) - 1;
-    const dueToday = selectFollowUps(all, ownershipActivities, { now: endOfDay, quiet: true });
+    const dueByCadence = selectFollowUps(all, ownershipActivities, { now: endOfDay, quiet: true });
+    // A follow-up cold automation does not own this run (a person owns the
+    // reply, an out-of-office awaits its resume date) is refused by the final
+    // ownership gate on every attempt, so it holds no slot (owner, 2026-12-08:
+    // three OOO-review leads held 3 a day). Same gate, same context; only its
+    // observer-health branch is skipped, so a stale mailbox (transient) keeps
+    // its slot and nothing is recorded. A gate that fails closed for want of
+    // context gives no ownership verdict, and the follow-up keeps its slot.
+    const plannedGateContext = { ...ownershipContext, observationBySender: null };
+    const notColdOwned = dueByCadence.filter(lead => {
+      const gate = coldSendGate(lead, plannedGateContext);
+      return Boolean(gate.ownership) && !gate.verdict.allowed;
+    });
+    const dueToday = notColdOwned.length ? dueByCadence.filter(lead => !notColdOwned.includes(lead)) : dueByCadence;
+    if (notColdOwned.length) {
+      console.log(`[campaign-split] ${notColdOwned.length} follow-up(s) due today hold no slot: cold automation does not own them (${notColdOwned.map(lead => lead.id).join(', ')})`);
+    }
     const count = (list, bucket) => list.filter(lead => campaignSplitBucket(lead) === bucket).length;
+    // Per inbox (owner, 2026-12-07): a follow-up goes only from the inbox that
+    // sent Touch 1, so each inbox's due follow-ups hold at most the room it has
+    // left today. A follow-up whose inbox is not proven holds a slot in full.
+    const inboxRoom = Object.fromEntries(GMAIL_SENDERS.map(sender => [sender.id,
+      sender.sendEligible ? Math.max(0, Number(sender.dailyLimit) - (sendsBySender.get(sender.id) || 0)) : 0]));
+    const followUpsDueByInbox = {};
+    for (const lead of dueToday) {
+      const bucket = campaignSplitBucket(lead);
+      if (bucket !== 'c3' && bucket !== 'c4') continue;
+      let senderId = '';
+      try { senderId = pinnedSenderId(lead, ownershipActivities); } catch (_) { senderId = ''; }
+      if (!senderId) continue;
+      followUpsDueByInbox[senderId] = followUpsDueByInbox[senderId] || { c3: 0, c4: 0 };
+      followUpsDueByInbox[senderId][bucket] += 1;
+    }
     const plan = planDailySplit(split, {
       c3: { sent: sent.c3, email1Sent: sent.email1.c3, followUpsDue: count(dueToday, 'c3'), queuedEmail1: count(newBatch, 'c3') },
       c4: { sent: sent.c4, email1Sent: sent.email1.c4, followUpsDue: count(dueToday, 'c4'), queuedEmail1: count(newBatch, 'c4') },
-    });
+    }, { room: inboxRoom, followUpsDue: followUpsDueByInbox });
     activeCampaignSplit = createCampaignSplitThrottle({ plan, bucketOf: campaignSplitBucket });
     console.log(splitLogLine(plan, senderDayKey));
   }

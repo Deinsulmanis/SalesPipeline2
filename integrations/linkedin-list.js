@@ -9,7 +9,7 @@
  *
  * A row is queued only when it has a LinkedIn member profile URL, appears once,
  * names a known ScaleLab lead, has a valid arm, is not already in LinkedIn
- * outreach, is not in HOLD Company Test or Insurance Campaign 1, and email
+ * outreach, is not in HOLD Company Test, Insurance Campaign 1, Commercial Roofing or the Security Firms Campaign, and email
  * shows no reply, opt-out, bounce, booking or hold for it. Everything else is
  * skipped with its reason. Loading queues leads; it never pushes anyone.
  */

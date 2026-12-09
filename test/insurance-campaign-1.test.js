@@ -685,7 +685,19 @@ test('I16. Campaign 3 and Campaign 4 renders and split plans are byte-identical 
   const sha = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
   assert.equal(out.length, 35);
   assert.equal(sha(out), '2030d1d7d31876e388eb453db77d212625a55a6edde55807fff63e9d3be0cd4c', 'Campaign 3 / Campaign 4 renders changed');
-  assert.equal(sha(plans), '824dcc840267af62f14805195d8ba946099795dde5f661a0b186f287d7c13126', 'Campaign 3 / Campaign 4 split plans changed');
+  // 2026-12-07: plans also carry the per-inbox follow-up reserve. Without inbox
+  // data it reserves every follow-up, as before, so every field production
+  // 041e6d8 had keeps its fingerprint.
+  const INBOX_FIELDS = ['followUpsClaim', 'followUpsBeyondInboxRoom', 'inboxReserve', 'unownedFollowUpsDue'];
+  for (const [, ...planned] of plans) {
+    for (const p of planned) {
+      assert.equal(p.followUpsClaim, p.followUpsToday);
+      assert.equal(p.followUpsBeyondInboxRoom, 0);
+      assert.deepEqual(p.inboxReserve, {});
+    }
+  }
+  const legacy = plans.map(([s, ...planned]) => [s, ...planned.map(p => Object.fromEntries(Object.entries(p).filter(([key]) => !INBOX_FIELDS.includes(key))))]);
+  assert.equal(sha(legacy), '824dcc840267af62f14805195d8ba946099795dde5f661a0b186f287d7c13126', 'Campaign 3 / Campaign 4 split plans changed');
 });
 
 // ── Replies ─────────────────────────────────────────────────────────────────
