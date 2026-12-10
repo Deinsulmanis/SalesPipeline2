@@ -107,7 +107,9 @@ test('roofing, blank, unknown and lookalike staffing niches are refused', () => 
   ]) {
     assert.equal(allowedForLead(team, lead), false, JSON.stringify(lead));
   }
-  assert.equal(chooseSender({ lead: { id: 'R1', tradeType: 'Roofing' }, senders: roster(), sendsToday: IDLE_TEAM }).sender.id, 'primary');
+  // Roofing takes the least-used active inbox (owner decision 2026-12-10), and
+  // still never the idle staffing-only one.
+  assert.equal(chooseSender({ lead: { id: 'R1', tradeType: 'Roofing' }, senders: roster(), sendsToday: IDLE_TEAM }).sender.id, 'deniels');
 });
 
 test('industrial_staffing: an assigned lead routes to scalelabaiteam', () => {
@@ -199,7 +201,11 @@ test('operator queue (validateRoute): dental to scalelabaiteam is refused, staff
   assert.equal(validateRoute({ niche: STAFFING, senderInboxId: 'tryscalelabai', emailTemplateId: STAFFING_CAMPAIGN.emailTemplateId, inboxes, requireReady: false }).ok, true);
 });
 
-test('the four existing senders are behaviourally identical to c4b5daf', () => {
+// Staffing and dental routing on the four senders is identical to c4b5daf. Every
+// other lead type now takes any active inbox (owner decision 2026-12-10); before,
+// only primary could take it.
+const routedAsLegacy = lead => /staffing|dent/.test(String(lead.leadNiche || lead.tradeType || '').toLowerCase());
+test('the four existing senders: staffing and dental identical to c4b5daf, every other lead type on any active inbox', () => {
   const niches = [{ tradeType: 'Dental' }, { leadNiche: 'dental' }, { leadNiche: STAFFING }, { leadNiche: 'staffing agency' },
     { leadNiche: 'medical_staffing' }, { tradeType: 'Roofing' }, {}, { leadNiche: 'plumbing' }];
   for (const runtime of [undefined, []]) {
@@ -207,7 +213,8 @@ test('the four existing senders are behaviourally identical to c4b5daf', () => {
       for (const eligible of [true, false]) {
         const probe = { ...sender, sendEligible: eligible };
         for (const lead of niches) {
-          assert.equal(allowedForLead(probe, lead), legacyAllowedForLead(probe, lead), `${sender.id} ${eligible} ${JSON.stringify(lead)}`);
+          const expected = routedAsLegacy(lead) ? legacyAllowedForLead(probe, lead) : probe.sendEligible;
+          assert.equal(allowedForLead(probe, lead), expected, `${sender.id} ${eligible} ${JSON.stringify(lead)}`);
         }
       }
     }

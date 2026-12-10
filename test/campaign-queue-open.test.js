@@ -354,3 +354,81 @@ test('QO14. the queue dialog offers these campaigns as queueing only and never r
   const server = read('server.js');
   assert.match(server, /queueOnly: version\.status !== 'active' && version\.queueOpen === true,/);
 });
+
+// ── every active inbox (owner decision 2026-12-10) ─────────────────────────
+// "If I want to queue something it should be able to use all available active
+// inboxes." These leads were primary-only under the old rule.
+const { allowedForLead } = require('../integrations/gmail-sender-routing');
+const { assignBatch, parkedFirstTouch, nextSendDayHorizon } = require('../integrations/sender-balance');
+
+const POOL = [
+  { id: 'primary', email: 'a@scalelabai.ca', status: 'active', sendEligible: true, dailyLimit: 50, perRunLimit: 6 },
+  { id: 'b', email: 'b@fixture-inbox.com', status: 'active', sendEligible: true, dailyLimit: 25, perRunLimit: 3 },
+  { id: 'c', email: 'c@fixture-inbox.com', status: 'active', sendEligible: true, dailyLimit: 25, perRunLimit: 3 },
+  { id: 'w', email: 'w@fixture-inbox.com', status: 'warming', sendEligible: false, dailyLimit: 25, perRunLimit: 3 },
+  { id: 'scalelabaiteam', email: 'deins@scalelabaiteam.com', status: 'active', sendEligible: true, dailyLimit: 15, perRunLimit: 3 },
+];
+const routedFor = spec => lead => ({ ...lead, emailTemplateId: spec.campaign.emailTemplateId, intendedCampaignVersion: spec.campaign.id });
+const clones = (lead, n, prefix) => Array.from({ length: n }, (_, i) => ({ ...lead, id: `${prefix}${i}` }));
+const admission = (batch, leads = []) => assignBatch({ batch, input: { leads, activities: [], boardLeads: [], senders: POOL,
+  horizon: nextSendDayHorizon(new Date()), now: Date.now(), env: ACTIVATED } });
+const countBy = assignments => [...assignments.values()].reduce((acc, id) => ({ ...acc, [id]: (acc[id] || 0) + 1 }), {});
+
+test('QO15. every active ScaleLab inbox may take each campaign\'s approved lead; warming, staffing-only and other clients\' inboxes may not', () => {
+  for (const spec of SPECS) {
+    const lead = routedFor(spec)(approved(spec).next);
+    for (const preparation of [false, true]) {
+      for (const id of ['primary', 'b', 'c']) assert.equal(allowedForLead(POOL.find(s => s.id === id), lead, { preparation }), true, `${spec.name} ${id}`);
+      assert.equal(allowedForLead(POOL.find(s => s.id === 'w'), lead, { preparation }), false, `${spec.name} warming`);
+      assert.equal(allowedForLead(POOL.find(s => s.id === 'scalelabaiteam'), lead, { preparation }), false, `${spec.name} staffing-only`);
+      assert.equal(allowedForLead({ id: 'jole_x', email: 'x@jolefixture.com', clientId: 'jole', status: 'active', sendEligible: true, dailyLimit: 20 },
+        lead, { preparation }), false, `${spec.name} other client`);
+    }
+  }
+});
+
+test('QO16. queueing a campaign 100 at a time spreads it over every active inbox by daily limit, never a warming or staffing-only one', () => {
+  for (const spec of SPECS) {
+    const base = routedFor(spec)(approved(spec).next);
+    let parked = [];
+    for (let batchNo = 0; batchNo < 12; batchNo++) {
+      const batch = clones(base, 100, `${spec.campaign.id}-${batchNo}-`);
+      const { assignments, refused } = admission(batch, parked);
+      assert.deepEqual(refused, [], spec.name);
+      assert.equal(assignments.size, 100);
+      parked = parked.concat(batch.map(lead => ({ ...lead, stage: 'Queued', senderInboxId: assignments.get(lead.id), routingRequired: 'true' })));
+    }
+    const totals = parked.reduce((acc, lead) => ({ ...acc, [lead.senderInboxId]: (acc[lead.senderInboxId] || 0) + 1 }), {});
+    assert.deepEqual(Object.keys(totals).sort(), ['b', 'c', 'primary'], spec.name);
+    // 1,200 leads over 50 + 25 + 25 a day: 600 / 300 / 300, give or take a few.
+    assert.ok(Math.abs(totals.primary - 600) <= 6, `${spec.name} primary ${totals.primary}`);
+    assert.ok(Math.abs(totals.b - 300) <= 6 && Math.abs(totals.c - 300) <= 6, `${spec.name} ${JSON.stringify(totals)}`);
+  }
+});
+
+test('QO17. leads already queued on an inbox count: the next batch goes to the inboxes that hold fewer', () => {
+  const spec = SPECS[0];
+  const base = routedFor(spec)(approved(spec).next);
+  const onPrimary = clones(base, 150, 'held-').map(lead => ({ ...lead, stage: 'Queued', senderInboxId: 'primary', routingRequired: 'true' }));
+  const { assignments } = admission(clones(base, 100, 'next-'), onPrimary);
+  const counts = countBy(assignments);
+  assert.equal(counts.primary || 0, 0);
+  assert.equal(counts.b, 50);
+  assert.equal(counts.c, 50);
+});
+
+test('QO18. parked counting covers only queued, never-sent leads of a paused campaign, and never the batch itself', () => {
+  const spec = SPECS[0];
+  const base = { ...routedFor(spec)(approved(spec).next), stage: 'Queued', senderInboxId: 'b' };
+  const leads = [
+    { ...base, id: 'p1' }, { ...base, id: 'p2' },
+    { ...base, id: 'sent', emailStep: '1' }, { ...base, id: 'status', emailStatus: 'Sent' },
+    { ...base, id: 'import', stage: 'Import' }, { ...base, id: 'noinbox', senderInboxId: '' },
+    { ...base, id: 'mine' },
+    { id: 'staffing', stage: 'Queued', senderInboxId: 'b', leadNiche: 'industrial_staffing' },
+  ];
+  assert.deepEqual([...parkedFirstTouch(leads, new Set(['mine']))], [['b', 2]]);
+  // Once the campaign is live its queued leads are send load (the workload counts them), not parked.
+  spec.setLive(true);
+  assert.deepEqual([...parkedFirstTouch(leads, new Set())], []);
+});

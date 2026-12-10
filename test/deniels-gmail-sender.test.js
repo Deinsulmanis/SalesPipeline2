@@ -467,7 +467,7 @@ test('J. existing conversations stay with their mailbox even when deniels has sp
   assert.throws(() => chooseSender({ lead: { id: 'J-none', tradeType: 'Dental' }, senders, sendsToday: idle, step: 2 }), /no proven sender ownership/);
 });
 
-test('J. deniels takes new dental outreach through the existing least-used rule; non-dental stays on primary', () => {
+test('J. deniels takes new dental outreach through the existing least-used rule; so does every other lead type (owner decision 2026-12-10)', () => {
   const senders = configuredSenders(ACTIVATED);
   const choice = chooseSender({
     lead: { id: 'NEW', tradeType: 'Dental' }, senders,
@@ -475,6 +475,8 @@ test('J. deniels takes new dental outreach through the existing least-used rule;
   });
   assert.equal(choice.sender.id, 'deniels');
   assert.equal(choice.pinned, false);
-  const roofing = chooseSender({ lead: { id: 'R', tradeType: 'Roofing' }, senders, sendsToday: new Map([['primary', 20]]) });
-  assert.equal(roofing.sender.id, 'primary');
+  // Non-dental is no longer primary-only: with primary busy it goes to the
+  // least-used active inbox like dental does.
+  const roofing = chooseSender({ lead: { id: 'R', tradeType: 'Roofing' }, senders, sendsToday: new Map([['primary', 20], ['tryscalelabai', 20], ['deniels', 3]]) });
+  assert.equal(roofing.sender.id, 'deniels');
 });

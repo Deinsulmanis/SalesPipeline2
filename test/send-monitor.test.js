@@ -429,11 +429,13 @@ test('no writes: the feature\'s code calls no send, queue, cap, lead or inbox wr
   assert.match(page, /fetch\(`\/api\/send-monitor\?/);
   // The pure module needs nothing that could write.
   const requires = [...fs.readFileSync(path.join(root, 'integrations/send-monitor.js'), 'utf8').matchAll(/require\('([^']+)'\)/g)].map(m => m[1]).sort();
-  // The three campaign modules are read for their marker and live flag only
-  // (queued leads of a paused campaign are no expected send).
+  // paused-campaigns reads the three campaign modules for their marker and live
+  // flag only (queued leads of a paused campaign are no expected send).
   assert.deepEqual(requires, ['./automation-ownership', './business-clock', './campaign-4-share', './campaign-versions',
-    './commercial-roofing-campaign', './day-key', './delivery-status', './gmail-sender-capacity', './insurance-campaign', './lead-archive',
-    './security-firms-campaign', './send-calendar', './sequence-timing']);
+    './day-key', './delivery-status', './gmail-sender-capacity', './lead-archive',
+    './paused-campaigns', './send-calendar', './sequence-timing']);
+  const pausedRequires = [...fs.readFileSync(path.join(root, 'integrations/paused-campaigns.js'), 'utf8').matchAll(/require\('([^']+)'\)/g)].map(m => m[1]).sort();
+  assert.deepEqual(pausedRequires, ['./commercial-roofing-campaign', './insurance-campaign', './security-firms-campaign']);
 });
 
 test('the page sits behind the dashboard login and is linked from the dashboard nav', () => {

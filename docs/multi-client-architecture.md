@@ -54,7 +54,7 @@ Branch `feat/multi-client-jole` was cut from `origin/main` 901c062.
 | Leads | Supabase `outreach_leads` (canonical, `primary` + `supabase` writes); Sheets `ColdEmail` A:X mirror | 24 text columns mirrored verbatim; no tenant column. Global unique index on `email_normalized`. |
 | Campaigns | `integrations/campaign-versions.js` (source-controlled, immutable ids) | Implicitly ScaleLab (dental, roofing, staffing families) |
 | Templates / lead types | `integrations/campaign-routing.js` `EMAIL_TEMPLATES`, `LEAD_TYPES` | Implicitly ScaleLab |
-| Senders | `gmail-inbox-registry.js` defaults + `GMAIL_INBOX_REGISTRY_JSON` + runtime overlay; `gmail-sender-routing.js configuredSenders()` | Implicitly ScaleLab. `allowedForLead` admits **any** send-eligible sender for dental leads and routes unknown niches to `primary`. |
+| Senders | `gmail-inbox-registry.js` defaults + `GMAIL_INBOX_REGISTRY_JSON` + runtime overlay; `gmail-sender-routing.js configuredSenders()` | Implicitly ScaleLab. `allowedForLead` admits **any** send-eligible ScaleLab sender for a ScaleLab lead of any type, except the staffing-only inbox (owner decision 2026-12-10; before, only staffing and dental could leave `primary`). |
 | Queue / auto-assignment | `outreach-queue.js`, `sender-balance.js` → `validateRoute` + `allowedForLead` | Niche-based only |
 | Final gate | `send-safety-revalidate.js guardProviderSend` | No sender argument; no tenant check |
 | Reservations | `send-lock.js` / `outbound_send_reservations` (separate Postgres) keyed by `gmail-cold:<lead>:step:<n>` | A reservation inherits the lead |

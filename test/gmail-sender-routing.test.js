@@ -31,4 +31,13 @@ test('new unassigned lead can use the inbox whose window bucket remains open', (
 test('missing follow-up sender fails closed', () => assert.throws(() => chooseSender({ lead:dental,senders:configuredSenders(env),step:2 }), /no proven sender/));
 test('cross-sender ownership evidence is a hard conflict', () => assert.throws(() => pinnedSenderId(dental,[activity('primary'),activity('b','follow_up_sent')]), /conflict/));
 test('successful-send accounting is independent per inbox', () => assert.deepEqual([...senderCountsToday([activity('primary'),activity('b')],'2026-09-01')], [['primary',1],['b',1]]));
-test('non-dental routes remain primary-only', () => assert.equal(chooseSender({ lead:{id:'R',tradeType:'Roofing'},senders:configuredSenders(env) }).sender.id,'primary'));
+// Owner decision 2026-12-10: every ScaleLab lead type may use any active inbox,
+// not only staffing and dental (the rule this replaces kept the rest on primary).
+test('any lead type takes the least-used active inbox, never an inactive one', () => {
+  const senders = configuredSenders(env);
+  for (const lead of [{ id:'R', tradeType:'Roofing' }, { id:'C', leadNiche:'commercial_roofing' }, { id:'X' }]) {
+    assert.equal(chooseSender({ lead, senders, sendsToday:new Map([['primary',2],['b',1]]) }).sender.id, 'b', lead.id);
+    assert.equal(chooseSender({ lead, senders, sendsToday:new Map([['primary',1],['b',2]]) }).sender.id, 'primary', lead.id);
+    assert.equal(chooseSender({ lead, senders, sendsToday:new Map([['primary',20],['b',20]]) }).sender, null, lead.id);
+  }
+});

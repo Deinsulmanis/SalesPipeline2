@@ -46,19 +46,11 @@ const { retractedBounceEventIds } = require('./delivery-status');
 // Pure (no requires, no I/O): the one archive / retired-offer / completed-campaign
 // question every send path asks.
 const { outreachBlockForLead } = require('./lead-archive');
-const { isInsuranceMarked, insuranceC1Live } = require('./insurance-campaign');
-const { isCommercialRoofingMarked, commercialRoofingLive } = require('./commercial-roofing-campaign');
-const { isSecurityFirmsMarked, securityFirmsLive } = require('./security-firms-campaign');
+const { sendingPausedCampaign } = require('./paused-campaigns');
 
 // A queued lead of a campaign that is paused with only its queue open
-// (queueing only, sending paused): its send block refuses it on every run, so
-// it is no expected send. Read from the campaign marker and live flag, because
-// the dashboard snapshot omits the sealed profile.
-function sendingPausedCampaign(lead) {
-  return (isInsuranceMarked(lead) && !insuranceC1Live())
-    || (isCommercialRoofingMarked(lead) && !commercialRoofingLive())
-    || (isSecurityFirmsMarked(lead) && !securityFirmsLive());
-}
+// (queueing only, sending paused, see paused-campaigns.js): its send block
+// refuses it on every run, so it is no expected send.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COLD_SEND_TYPES = Object.freeze(['initial_email_sent', 'follow_up_sent', 'sequence_step_sent']);

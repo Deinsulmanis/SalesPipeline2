@@ -61,16 +61,24 @@ It returns:
 
 ## Inboxes
 
-The automatic assignment uses the existing rule (`allowedForLead`): a ScaleLab lead whose type is not staffing or dental
-may use the `primary` inbox only. So queued leads of these three campaigns are assigned to `primary`. Deciding which
-inboxes send each campaign is part of its launch. Once a campaign is live, its queued leads become movable and the
-sender refill spreads them across the inboxes it then allows.
+Owner decision 2026-12-10: a ScaleLab lead of any type may use any active ScaleLab inbox (`allowedForLead`). Before,
+every type other than staffing and dental went to `primary` only. Still excluded: warming, paused and held inboxes, the
+staffing-only inbox, and other clients' inboxes.
+
+The automatic assignment spreads a queued batch over the active inboxes by daily limit. Queued leads of a paused
+campaign are not send load, so the refill neither counts nor moves them, but admission counts them
+(`parkedFirstTouch` in `sender-balance.js`). Each 100-lead batch from the UI is therefore spread on top of the earlier
+ones, not as if they did not exist.
+
+An inbox that turns active later (the warming inboxes) gets none of the leads already queued while the campaign is
+paused. Once the campaign is live, its queued leads become movable and the 06:40/06:50 refill tops every active inbox
+up to its daily target from them.
 
 ## Still to do before any of them sends (each an owner decision)
 
 1. Send path in `outreach-agent.js` for Roofing and Security (render branch at step 1, the follow-ups and the body check).
    Insurance's is also not wired.
-2. Which inboxes send each campaign (`allowedForLead`).
+2. Which inboxes send each campaign: today every active ScaleLab inbox may (`allowedForLead`).
 3. Daily share. ScaleLab's cap is 245 and 170 is protected for Campaigns 3 and 4. Insurance has
    `INSURANCE_CAMPAIGN_1_DAILY_SENDS`; Roofing and Security have no share yet.
 4. Reply wording for each campaign.

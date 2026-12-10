@@ -94,12 +94,13 @@ function allowedForLead(sender, lead = {}, { preparation = false } = {}) {
   if (isStaffingOnlySender(sender)) {
     return normalizeNiche(lead.leadNiche || lead.tradeType) === STAFFING_CAMPAIGN.niche && sender.sendEligible;
   }
-  const niche = String(lead.leadNiche || lead.tradeType || '').toLowerCase();
-  // An explicit operator choice is available to staffing as well as dental.
-  // Unassigned legacy non-dental traffic retains its existing primary route.
-  if (niche.includes('staffing')) return sender.sendEligible;
-  if (niche.includes('dent')) return sender.sendEligible;
-  return sender.id === 'primary' && sender.sendEligible;
+  // Owner decision 2026-12-10: a ScaleLab lead of any type may use any active
+  // ScaleLab inbox. This replaced the rule that sent every lead other than
+  // staffing and dental to the primary inbox only (from when primary was the
+  // only inbox). What still narrows the choice: client isolation and the
+  // staffing-only reservation above, sendEligible (active, credentialed, a
+  // daily limit), and the cold sender pool and holds the balancer applies.
+  return sender.sendEligible;
 }
 
 // The canonical activity events that carry immutable sender attribution. Named

@@ -49,6 +49,7 @@ const { outreachBlockForLead } = require('./lead-archive');
 const { isFollowUpDue } = require('./sequence-timing');
 const { resolveLeadClient, resolveSenderClient } = require('./clients/ownership');
 const { coldSenderPool, coldSenderHolds } = require('./cold-delivery-policy');
+const { sendingPausedCampaign } = require('./paused-campaigns');
 
 const DEFAULT_BUFFER_RATIO = 0.15;
 const QUEUE_STAGE = 'Queued';
@@ -420,15 +421,35 @@ function assignNewLeads({ batch = [], workload, senders = [] }) {
 }
 
 /**
+ * Queued first-touch leads of a campaign whose sending is paused, per inbox.
+ * They are no send load, so senderWorkload (and the refill) skips them, but an
+ * inbox still holds them: admission counts them, or each batch queued from the
+ * UI would be spread as if the earlier batches did not exist. The batch's own
+ * leads are left out, as for the movable leads.
+ */
+function parkedFirstTouch(leads = [], batchIds = new Set()) {
+  const counts = new Map();
+  for (const lead of leads) {
+    if (!lead || lead.stage !== QUEUE_STAGE || batchIds.has(lead.id)) continue;
+    const inbox = text(lead.senderInboxId);
+    if (!inbox || !sendingPausedCampaign(lead)) continue;
+    if (text(lead.emailStatus) || Number(lead.emailStep || 0) > 0 || text(lead.lastEmailedAt)) continue;
+    counts.set(inbox, (counts.get(inbox) || 0) + 1);
+  }
+  return counts;
+}
+
+/**
  * Admission against live state: the batch's own leads are taken out of the
  * workload first, so re-queueing an already-queued lead does not count it twice.
  */
 function assignBatch({ batch = [], input }) {
   const workload = senderWorkload(input);
   const batchIds = new Set(batch.map(lead => lead.id));
+  const parked = parkedFirstTouch(input.leads || [], batchIds);
   const rows = workload.senders.map(row => {
     const own = workload.movable.filter(item => batchIds.has(item.lead.id) && item.current === row.id).length;
-    return { ...row, firstTouch: row.firstTouch - own, load: row.load - own };
+    return { ...row, firstTouch: row.firstTouch - own, load: row.load - own + (parked.get(row.id) || 0) };
   });
   return assignNewLeads({ batch, workload: { ...workload, senders: rows }, senders: input.senders });
 }
@@ -448,5 +469,5 @@ function nextSendDayHorizon(now = new Date()) {
 module.exports = {
   DEFAULT_BUFFER_RATIO, BLOCKING_ACTIVITY, balancingSenders, coldAssignableSenders, targetFor, senderCompatible,
   firstTouchMovability, projectedFollowUps, senderWorkload, planSenderRebalance, assignNewLeads,
-  assignBatch, nextSendDayHorizon, scopedBalanceInput,
+  assignBatch, parkedFirstTouch, nextSendDayHorizon, scopedBalanceInput,
 };
