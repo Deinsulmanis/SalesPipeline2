@@ -76,6 +76,9 @@ function needsYouAlert(record, text = '', env = process.env) {
   if (record?.mode !== 'apply' || record.step !== 'review') return false;
   const verdict = record.verdict || {};
   if ([verdict.intent, verdict.proposedIntent].some(intent => NO_ALERT_INTENTS.includes(intent))) return false;
+  // "<name> has moved on, mail is forwarded to <name>": a mailbox notice, not a
+  // person. The lead waits in the pipeline for a contact-change review instead.
+  if (verdict.reason === 'contact_departed') return false;
   if ([record.plan?.reason, record.outcome?.reason].some(reason => NO_ALERT_REASONS.includes(reason))) return false;
   return !OPT_OUT_TEXT.test(String(text || ''));
 }
