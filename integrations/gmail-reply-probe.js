@@ -18,26 +18,40 @@
 // to a lead. The rest are reported as nonLead and left for the :15/:45 pass.
 // A failed read or verdict counts the message, as before. Verdicts are kept by
 // message id, so a retried probe does not read the same message again.
+//
+// A message already deleted when the probe reads it (Gmail 404) is judged by
+// its thread alone: { id, threadId, deleted: true } (2026-12-10). It is
+// reported as deleted, not counted, unless it was in one of our lead threads.
+// Any other failed read still counts the message.
 
 const VERDICT_CACHE_LIMIT = 2000;
+
+const statusOf = error => Number(error?.code || error?.status || error?.response?.status);
 
 function createReplyProbe({ listInboxes, gmailFor, isReplyCandidate = null, candidateHeaders = [], log = () => {} }) {
   const position = new Map();
   const verdicts = new Map();
-  async function counts(gmail, inbox, item) {
+  // 'count' (it may be a lead's reply), 'nonLead' or 'deleted'.
+  async function verdictFor(gmail, inbox, item) {
     const id = item.message?.id;
-    if (!id) return true;
+    if (!id) return 'count';
     const key = `${inbox.id}:${id}`;
     if (verdicts.has(key)) return verdicts.get(key);
-    let verdict = true;
+    let verdict;
     try {
-      const res = await gmail.users.messages.get({ userId: 'me', id, format: 'metadata', metadataHeaders: candidateHeaders });
-      const message = { ...res.data, threadId: res.data?.threadId || item.message.threadId };
-      verdict = (await isReplyCandidate(message)).candidate !== false;
+      let message;
+      try {
+        const res = await gmail.users.messages.get({ userId: 'me', id, format: 'metadata', metadataHeaders: candidateHeaders });
+        message = { ...res.data, threadId: res.data?.threadId || item.message.threadId };
+      } catch (error) {
+        if (statusOf(error) !== 404) throw error;
+        message = { id, threadId: item.message.threadId || '', deleted: true };
+      }
+      const candidate = (await isReplyCandidate(message)).candidate !== false;
+      verdict = candidate ? 'count' : message.deleted ? 'deleted' : 'nonLead';
     } catch (error) {
-      const status = Number(error.code || error.status || error.response?.status);
-      log(`[fast-reply] probe ${inbox.id} could not read a new message (${status || error.message}); counting it`);
-      return true;                                   // not cached: the next probe may read it
+      log(`[fast-reply] probe ${inbox.id} could not read a new message (${statusOf(error) || error.message}); counting it`);
+      return 'count';                                // not cached: the next probe may read it
     }
     verdicts.set(key, verdict);
     if (verdicts.size > VERDICT_CACHE_LIMIT) verdicts.delete(verdicts.keys().next().value);
@@ -45,7 +59,7 @@ function createReplyProbe({ listInboxes, gmailFor, isReplyCandidate = null, cand
   }
   return async function probe() {
     const pending = new Map();
-    const summary = { inboxes: 0, newInbound: 0, nonLead: 0, errors: 0, initialized: 0,
+    const summary = { inboxes: 0, newInbound: 0, nonLead: 0, deleted: 0, errors: 0, initialized: 0,
       commit() { for (const [id, value] of pending) position.set(id, value); pending.clear(); } };
     for (const inbox of listInboxes()) {
       summary.inboxes += 1;
@@ -69,20 +83,22 @@ function createReplyProbe({ listInboxes, gmailFor, isReplyCandidate = null, cand
         if (typeof isReplyCandidate === 'function') {
           counted = 0;
           for (const item of added) {
-            if (await counts(gmail, inbox, item)) counted += 1;
-            else summary.nonLead += 1;
+            const verdict = await verdictFor(gmail, inbox, item);
+            if (verdict === 'count') counted += 1;
+            else summary[verdict] += 1;
           }
         }
         summary.newInbound += counted + (res.data.nextPageToken ? 1 : 0);
         if (res.data.historyId) pending.set(inbox.id, String(res.data.historyId));
       } catch (error) {
         summary.errors += 1;
-        const status = Number(error.code || error.status || error.response?.status);
+        const status = statusOf(error);
         if (status === 404) position.delete(inbox.id);   // history expired: re-initialize next time
         log(`[fast-reply] probe ${inbox.id} failed: ${status || error.message}`);
       }
     }
     if (summary.nonLead) log(`[fast-reply] ${summary.nonLead} new message(s) not from a lead; left for the :15/:45 check-only pass`);
+    if (summary.deleted) log(`[fast-reply] ${summary.deleted} new message(s) deleted before they could be read, none in a lead thread; left for the :15/:45 check-only pass`);
     return summary;
   };
 }

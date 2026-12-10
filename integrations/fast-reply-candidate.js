@@ -19,6 +19,12 @@
 // Every doubt counts the message (fail open): no From header, no lead index,
 // a failed index load. The index is rebuilt from the outreach snapshot at most
 // every few minutes, and only when a new message needs a verdict.
+//
+// A message deleted before the probe could read it (Gmail 404; warm-up tools
+// remove theirs within minutes) arrives as { id, threadId, deleted: true }.
+// The check-only pass cannot read it either: the observer records it as
+// unavailable and re-reads only its thread. So it starts a pass only when that
+// thread is one of ours (2026-12-10: four such messages started two passes).
 
 const { headerValue, parseAddr, normalizeRfcId, rfcIdsFromValue } = require('./gmail-mailbox-observer');
 const { isDeliveryNotice } = require('./delivery-status');
@@ -56,6 +62,12 @@ function buildSenderIndex(dataset) {
 
 // { candidate, reason } for one Gmail message (metadata format is enough).
 function classifyMessage(message, index) {
+  if (message && message.deleted) {
+    if (!index) return { candidate: true, reason: 'index_unavailable' };
+    const threadId = String(message.threadId || '').trim();
+    if (threadId && index.threads.has(threadId)) return { candidate: true, reason: 'deleted_in_lead_thread' };
+    return { candidate: false, reason: 'deleted_outside_lead_threads' };
+  }
   const payload = (message && message.payload) || {};
   const from = parseAddr(headerValue(payload, 'From'));
   if (!from) return { candidate: true, reason: 'no_from' };

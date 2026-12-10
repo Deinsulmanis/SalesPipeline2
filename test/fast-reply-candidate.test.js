@@ -63,6 +63,14 @@ test('C3. mail from anyone else waits for the :15/:45 pass; every doubt counts t
   assert.deepEqual(classifyMessage(msg({ from: 'hello@warmup-pool.example.com' }), null), { candidate: true, reason: 'index_unavailable' });
 });
 
+test('C7. a message deleted before it could be read starts a pass only in one of our lead threads', () => {
+  const index = buildSenderIndex(DATASET);
+  assert.deepEqual(classifyMessage({ id: 'g1', threadId: 't-lead-1', deleted: true }, index), { candidate: true, reason: 'deleted_in_lead_thread' });
+  assert.deepEqual(classifyMessage({ id: 'g2', threadId: 't-warm', deleted: true }, index), { candidate: false, reason: 'deleted_outside_lead_threads' });
+  assert.deepEqual(classifyMessage({ id: 'g3', threadId: '', deleted: true }, index), { candidate: false, reason: 'deleted_outside_lead_threads' });
+  assert.deepEqual(classifyMessage({ id: 'g4', threadId: 't-warm', deleted: true }, null), { candidate: true, reason: 'index_unavailable' });
+});
+
 test('C4. whatever the check-only pass would tie to a lead, the filter also lets through', () => {
   // The observer's own matcher on the same messages: a direct reply, a
   // colleague in our thread, a reply carrying only our Message-ID, a bounce,
@@ -136,7 +144,7 @@ test('C6. a failed or empty snapshot counts every message, keeps a previous inde
 });
 
 // ── the probe ────────────────────────────────────────────────────────────────
-function fakeGmail({ history, messages, failGet = new Set() }) {
+function fakeGmail({ history, messages, failGet = new Set(), gone = new Set() }) {
   const calls = { get: [] };
   const gmail = { users: {
     getProfile: async () => ({ data: { historyId: '100' } }),
@@ -144,6 +152,7 @@ function fakeGmail({ history, messages, failGet = new Set() }) {
     messages: { get: async params => {
       calls.get.push(params);
       if (failGet.has(params.id)) { const error = new Error('rate'); error.code = 429; throw error; }
+      if (gone.has(params.id)) { const error = new Error('Requested entity was not found.'); error.code = 404; throw error; }
       return { data: messages[params.id] };
     } },
   } };
@@ -196,6 +205,41 @@ test('P3. an unreadable message counts and is read again next time; a page overf
   assert.equal(calls.get.length, 2);
   page = 'more';
   assert.equal((await probe()).newInbound, 1, 'more than one page of history still starts a pass');
+});
+
+test('P5. deleted warm-up mail is reported as deleted and not read again; deleted mail in a lead thread still starts a pass', async () => {
+  const gone = new Set(['g1', 'g2']);
+  let added = [];
+  const { gmail, calls } = fakeGmail({ messages: {}, gone, history: () => ({ historyId: String(101 + added.length), history: [{ messagesAdded: added }] }) });
+  const logs = [];
+  const probe = createReplyProbe({ listInboxes: () => [{ id: 'outbox_a' }], gmailFor: () => gmail,
+    isReplyCandidate: createReplyCandidateFilter({ loadDataset: async () => DATASET }), candidateHeaders: CANDIDATE_HEADERS, log: line => logs.push(line) });
+  (await probe()).commit();
+  added = [{ message: { id: 'g1', threadId: 't-warm', labelIds: ['INBOX'] } }];
+  const warm = await probe();
+  assert.equal(warm.newInbound, 0, 'deleted warm-up mail does not start a pass');
+  assert.equal(warm.deleted, 1);
+  assert.equal(warm.nonLead, 0);
+  assert.equal(warm.errors, 0);
+  assert.deepEqual(logs, ['[fast-reply] 1 new message(s) deleted before they could be read, none in a lead thread; left for the :15/:45 check-only pass']);
+  warm.commit();
+  assert.equal((await probe()).deleted, 1, 'the cached verdict is reused');
+  assert.equal(calls.get.length, 1, 'a deleted message is not read again');
+  added = [{ message: { id: 'g1', threadId: 't-warm', labelIds: ['INBOX'] } }, { message: { id: 'g2', threadId: 't-lead-2', labelIds: ['INBOX'] } }];
+  const lead = await probe();
+  assert.equal(lead.newInbound, 1, 'a deleted message in one of our lead threads starts a pass');
+  assert.equal(lead.deleted, 1);
+});
+
+test('P6. without a lead index a deleted message still counts', async () => {
+  const { gmail } = fakeGmail({ messages: {}, gone: new Set(['g1']),
+    history: () => ({ historyId: '102', history: [{ messagesAdded: [{ message: { id: 'g1', threadId: 't-warm', labelIds: ['INBOX'] } }] }] }) });
+  const probe = createReplyProbe({ listInboxes: () => [{ id: 'outbox_a' }], gmailFor: () => gmail,
+    isReplyCandidate: createReplyCandidateFilter({ loadDataset: async () => { throw new Error('snapshot down'); } }), candidateHeaders: CANDIDATE_HEADERS });
+  (await probe()).commit();
+  const summary = await probe();
+  assert.equal(summary.newInbound, 1);
+  assert.equal(summary.deleted, 0);
 });
 
 test('P4. without the filter the probe never reads a message and counts every new INBOX message', async () => {
