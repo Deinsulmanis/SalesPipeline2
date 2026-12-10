@@ -79,6 +79,10 @@ function classifyScaleLabReply({ text = '', subject = '', autoSubmitted = '', de
     if (legacy.subtype === 'autoresponder') return result('automated_acknowledgment', 'automated_acknowledgment');
     return result('out_of_office', 'automated_absence');
   }
+  // The person left and the mailbox forwards (canonical-reply.js 1b). Not a
+  // referral: nobody handed us a buyer, and the forwarding address is never
+  // mailed. Checked after opt-out so an opt-out still wins.
+  if (legacy.subtype === 'contact_departed') return result('contact_change', 'contact_departed');
   if (machine) return result('automated_acknowledgment', 'auto_submitted_header');
   if (legacy.reason === 'explicit_rejection' || /\b(?:i(?:’|')?m|we(?:’|')?re|i am|we are)\s+go(?:ing|in)?\s+(?:to\s+)?pass on (?:your|the) (?:services|offer)\b/i.test(body)
       || /\b(?:will|going (?:to|o)) pass on (?:your|the) (?:services|offer)\b/i.test(body)) {

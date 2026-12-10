@@ -43,6 +43,7 @@ const AUTOMATED_SUBTYPE = Object.freeze({
   OUT_OF_OFFICE: 'out_of_office',             // a person is away
   TEMPORARY_CLOSURE: 'temporary_closure',     // the business is shut for a period
   MAILBOX_MIGRATION: 'mailbox_migration',     // the mailbox itself is going away
+  CONTACT_DEPARTED: 'contact_departed',       // the person left; the mailbox only forwards
 });
 
 // Why a human message still needs a person. Kept short on purpose.
@@ -76,7 +77,7 @@ const EVIDENCE_SOURCE = Object.freeze({
 
 // Bumped whenever the rules below change meaning, so a stored classification
 // can always be traced to the logic that produced it.
-const CLASSIFIER_VERSION = 'reply_v3_staffing_remediation';
+const CLASSIFIER_VERSION = 'reply_v4_departed_contact';
 
 /**
  * The instant canonical reply ingestion became LIVE in production.
@@ -203,6 +204,32 @@ const TEMPORARY_CLOSURE_MARKERS = [
 const MAILBOX_MIGRATION_MARKERS = [
   ['no_longer_monitored', /\b(?:this (?:e-?mail|address|inbox) is no longer (?:monitored|in use|active)|we will no longer (?:reply|respond) from this)\b/i],
   ['address_changed', /\b(?:new (?:e-?mail|email) address|(?:e-?mail|email) address has changed|we (?:have )?moved|now reach us at|(?:write to|contact) us at)\b/i],
+];
+
+// The person we wrote to has left. A real autoreply (2026-12-10, Campaign 4):
+// "Thank you for your email. Please note that <name> has moved on from <company>
+// as of 01/24/26. All emails are being forwarded to <name>, Controller. For
+// general assistance ... please contact <name> (<address>)". Without this rule
+// the forwarding line and the addresses made it a human referral, an urgent
+// alert and a "needs you" text. Two halves are both required: a statement that
+// the person left, and a sign that this is a notice rather than a conversation
+// (a forwarding or redirect line, or an effective date). "We have moved on to
+// another vendor" and "we no longer work with agencies" are refusals, not
+// departures, and match neither half.
+const DEPARTED_CONTACT_MARKERS = [
+  ['moved_on', /\bhas moved on from\b/i],
+  ['left_organization', /\b(?:has|have) (?:left|departed(?: from)?|retired from) (?:the |our |this )?(?:company|organi[sz]ation|firm|agency|business|practice)\b/i],
+  // A named organisation: case-sensitive on purpose, so "has left early" or
+  // "has left a message" never reads as a departure.
+  ['left_named_organization', /\b[Hh]as (?:left|departed|retired from) [A-Z][\w&.'’-]*/],
+  ['no_longer_with', /\b(?:is|was) no longer (?:with|employed (?:by|at|with)|working (?:at|for)) (?:the |our |this )?(?:company|organi[sz]ation|firm|agency|business|practice|us)\b/i],
+  ['no_longer_with_named', /\b(?:is|was) no longer (?:with|employed (?:by|at|with)|working (?:at|for)) [A-Z]/],
+  ['no_longer_employed', /\bno longer (?:employed|works) (?:here|at|by|for)\b/i],
+];
+const DEPARTURE_NOTICE_MARKERS = [
+  ['mail_forwarded', /\b(?:e-?mails?|messages?|mail|correspondence|this (?:e-?mail|inbox|mailbox|account))\b.{0,40}?\b(?:(?:is|are|will be|being) (?:forwarded|redirected|routed)|forward(?:ed|ing)? to)\b/is],
+  ['redirect', /\b(?:please (?:contact|reach out to|direct|email|send)|for (?:general |further |any )?(?:assistance|questions|inquiries|enquiries|help|matters)|in (?:her|his|their) absence|(?:her|his|their) (?:replacement|successor|responsibilities|duties))\b/i],
+  ['effective_date', /\b(?:as of|effective|since)\s+(?:\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)/i],
 ];
 
 // EXPLICIT commercial intent. This is the list that outranks negative wording,
@@ -610,6 +637,23 @@ function extractProposedEmail(text, { currentEmail = '' } = {}) {
   return '';
 }
 
+/**
+ * The two signals that make a departed-contact notice, or null. Refuses when the
+ * message also carries an opt-out, buying intent, a question, or a personal
+ * out-of-office line: those are read by the ordinary rules, exactly as before.
+ * The Outlook "Automatic reply" subject is not a refusal: departure notices are
+ * often sent with it.
+ */
+function departedContactSignals(body, text, { subject = '' } = {}) {
+  const departure = firstMatch(DEPARTED_CONTACT_MARKERS, body);
+  const notice = departure ? firstMatch(DEPARTURE_NOTICE_MARKERS, body) : '';
+  if (!departure || !notice) return null;
+  if (explicitOptOutSignal(text, { subject }) || firstMatch(BUYING_INTENT_MARKERS, body) || /\?/.test(body)) return null;
+  const personalAbsence = OUT_OF_OFFICE_MARKERS.filter(([name]) => name !== 'automatic_reply_header');
+  if (firstMatch(personalAbsence, body)) return null;
+  return [`departed:${departure}`, `notice:${notice}`];
+}
+
 // ── CLASSIFICATION ──────────────────────────────────────────────────────────
 
 /**
@@ -645,6 +689,27 @@ function classifyReplyText(text, { subject = '', currentEmail = '', year = null,
       // Explicitly recorded so no downstream code mistakes evidence for consent.
       identityMutationAllowed: false,
       confidence: proposedEmail ? 'high' : 'medium',
+    });
+  }
+
+  // 1b. The contact has left the company and the mailbox only forwards. This
+  //     is neither a referral (nobody handed us a buyer) nor a generic
+  //     autoresponder (the sequence must not keep writing to a person who is
+  //     gone). It becomes a contact-change review: a person decides, nothing
+  //     is mailed. Anything a person might still be saying falls through to the
+  //     rules below unchanged: an opt-out, buying intent, a question, or an
+  //     out-of-office for the contact themselves.
+  const departed = departedContactSignals(body, text, { subject });
+  if (departed) {
+    signals.push(...departed);
+    return result(REPLY_STATE.CONTACT_CHANGE_REVIEW, {
+      subtype: AUTOMATED_SUBTYPE.CONTACT_DEPARTED,
+      // The forwarding address belongs to someone else, so it is never offered
+      // as this lead's new address. It is kept as evidence for the owner only.
+      proposedEmail: null,
+      suppliedContact: extractProposedEmail(body, { currentEmail }) || null,
+      identityMutationAllowed: false,
+      confidence: 'high',
     });
   }
 
@@ -907,5 +972,5 @@ module.exports = {
   legacyTagsFrom, stateFromLegacyTag,
   hasExplicitUnsubscribePhrase, hasExplicitNegativePhrase, UNSUBSCRIBE_MARKERS, REJECTION_MARKERS,
   explicitOptOutSignal, bareOptOutCommand, isUnsubscribeTypo,
-  ALREADY_HANDLED_MARKERS, WRONG_PERSON_MARKERS,
+  ALREADY_HANDLED_MARKERS, WRONG_PERSON_MARKERS, DEPARTED_CONTACT_MARKERS, DEPARTURE_NOTICE_MARKERS,
 };
