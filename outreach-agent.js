@@ -253,7 +253,19 @@ const {
 const { isCampaign4Marked } = require('./integrations/staffing-campaign');
 // Insurance Campaign 1: its own share bucket (0 today), outside the Campaign 3 /
 // Campaign 4 split, and catch-all addresses last among its own queued leads.
-const { isInsuranceMarked, insuranceCatchAllsLast, insuranceC1Live } = require('./integrations/insurance-campaign');
+const { isInsuranceMarked, insuranceCatchAllsLast, insuranceC1Live, insuranceQueueBlock } = require('./integrations/insurance-campaign');
+const { commercialRoofingQueueBlock } = require('./integrations/commercial-roofing-campaign');
+const { securityFirmsQueueBlock } = require('./integrations/security-firms-campaign');
+
+// A queued lead of a paused campaign whose queue is open (queueing only,
+// sending paused) is held by its send block on every run by design: one log
+// line per campaign per run, not one warning per lead. Anything else such a
+// lead's queue block refuses still warns per lead.
+const PAUSED_QUEUE_GATES = Object.freeze({
+  insurance_campaign_1_held: Object.freeze({ label: 'Insurance Campaign 1', queueBlock: insuranceQueueBlock }),
+  commercial_roofing_held: Object.freeze({ label: 'Commercial Roofing', queueBlock: commercialRoofingQueueBlock }),
+  security_firms_held: Object.freeze({ label: 'Security Firms Campaign', queueBlock: securityFirmsQueueBlock }),
+});
 const {
   INSURANCE_BUCKET, insuranceShareFromEnv, capForCampaignSplit, insuranceSendsToday, insuranceShareLogLine,
   createInsuranceShareThrottle,
@@ -5004,6 +5016,7 @@ function selectQueued(leads) {
   const clientHeld = new Map();
   const personalizationHeld = new Map();
   const meetingHeld = new Map();
+  const pausedCampaignHeld = new Map();
   const selected = leads.filter(l => {
     if (l.stage !== QUEUE_STAGE) return false;   // you queued it
     if (!isValidEmail(l.email)) return false;    // sendable address
@@ -5018,6 +5031,11 @@ function selectQueued(leads) {
       const client = tenantOf(l);
       if (routing.code === 'client_sending_disabled' && client && client !== DEFAULT_CLIENT_ID) {
         clientHeld.set(client, (clientHeld.get(client) || 0) + 1);
+        return false;
+      }
+      const paused = PAUSED_QUEUE_GATES[routing.code];
+      if (paused && !paused.queueBlock(l)) {
+        pausedCampaignHeld.set(paused.label, { count: ((pausedCampaignHeld.get(paused.label) || {}).count || 0) + 1, reason: routing.reason });
         return false;
       }
       console.warn(`🧭 [routing] skipping queued lead ${l.email} (${l.company || l.id}) — ${routing.reason}`);
@@ -5061,6 +5079,9 @@ function selectQueued(leads) {
   }
   for (const [client, count] of meetingHeld) {
     console.log(`[client-hold] ${count} queued ${client} lead(s) held: a meeting is booked, or the meeting ledger is unreadable`);
+  }
+  for (const [label, { count, reason }] of pausedCampaignHeld) {
+    console.log(`[campaign-hold] ${count} queued ${label} lead(s) held: queueing only, sending paused (${reason})`);
   }
   return selected;
 }

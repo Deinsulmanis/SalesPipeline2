@@ -9,9 +9,9 @@ const {
   isStaffingCampaign, staffingReviewStatus, renderStaffingEmail, validateStaffingEmail, staffingV2SendBlock, staffingV4SendBlock, campaign4SendBlock,
 } = require('./staffing-campaign');
 const { hasStaffingHoldMarker } = require('./staffing-hold');
-const { insuranceSendBlock } = require('./insurance-campaign');
-const { commercialRoofingSendBlock } = require('./commercial-roofing-campaign');
-const { securityFirmsSendBlock } = require('./security-firms-campaign');
+const { insuranceQueueBlock } = require('./insurance-campaign');
+const { commercialRoofingQueueBlock } = require('./commercial-roofing-campaign');
+const { securityFirmsQueueBlock } = require('./security-firms-campaign');
 const { isClientTemplateId, renderClientLeadEmail, validateClientLeadEmail } = require('./clients/client-email');
 
 const normalize = value => String(value || '').trim().toLowerCase();
@@ -104,18 +104,21 @@ async function queueSelectedLeads({ ids, senderInboxId, emailTemplateId, campaig
   if (new Set(selected.map(lead => String(lead.campaign || '').trim())).size !== 1) return { status: 422, error: 'Queue leads from one campaign at a time' };
   // Insurance Campaign 1 first, before any sender is assigned or any
   // other check runs: a lead with no assigned copy variant stays in Import, "Awaiting
-  // copy". Checked on the lead as stored and as this request would route it.
+  // copy", and a lead without the owner's SEND_READY approval is not queued.
+  // Checked on the lead as stored and as this request would route it. These
+  // are the QUEUE blocks: a paused campaign whose queue is open admits an
+  // approved lead here, and its send block still refuses delivery.
   for (const lead of selected) {
-    const insuranceBlock = insuranceSendBlock(lead)
-      || insuranceSendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    const insuranceBlock = insuranceQueueBlock(lead)
+      || insuranceQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
     if (insuranceBlock) return { status: 422, code: 'insurance_campaign_1_held', error: `${lead.company || lead.id}: ${insuranceBlock}` };
-    // Commercial Roofing likewise: no assigned copy, never queued.
-    const roofingBlock = commercialRoofingSendBlock(lead)
-      || commercialRoofingSendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    // Commercial Roofing likewise.
+    const roofingBlock = commercialRoofingQueueBlock(lead)
+      || commercialRoofingQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
     if (roofingBlock) return { status: 422, code: 'commercial_roofing_held', error: `${lead.company || lead.id}: ${roofingBlock}` };
-    // Security Firms Campaign likewise: no assigned copy, never queued.
-    const securityBlock = securityFirmsSendBlock(lead)
-      || securityFirmsSendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    // Security Firms Campaign likewise.
+    const securityBlock = securityFirmsQueueBlock(lead)
+      || securityFirmsQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
     if (securityBlock) return { status: 422, code: 'security_firms_held', error: `${lead.company || lead.id}: ${securityBlock}` };
   }
   let assignments = null;

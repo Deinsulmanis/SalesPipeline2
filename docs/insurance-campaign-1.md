@@ -1,5 +1,7 @@
 # Insurance Campaign 1: build notes, how to assign copy, how to turn it on
 
+> **2026-12-10: queueing open, sending paused.** Approved (SEND_READY) leads can be queued from the pipeline UI and still cannot send. See [`campaign-queue-open.md`](campaign-queue-open.md) for the approval route, the read-only queue-readiness check and what remains before launch.
+
 Owner brief 2026-11-29; final copy locked 2026-12-02; the 3-email sequence with per-lead values replaced it on
 2026-12-08 (below). ScaleLab's own outreach to independent commercial P&C insurance agencies (ScaleLab's client
 prospects). **Paused. Copy is assigned for review only. Nothing is queued or sent, and no cap was changed.**

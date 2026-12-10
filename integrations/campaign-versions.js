@@ -15,10 +15,10 @@ const {
 } = require('./staffing-campaign');
 const { readStaffingV4Profile } = require('./staffing-v4-profile');
 const { readC4Profile } = require('./campaign-4-profile');
-const { INSURANCE_CAMPAIGN_1, insuranceC1Live, isInsuranceMarked } = require('./insurance-campaign');
+const { INSURANCE_CAMPAIGN_1, insuranceC1Live, insuranceC1QueueOpen, isInsuranceMarked } = require('./insurance-campaign');
 const { readInsuranceProfile } = require('./insurance-campaign-1-profile');
-const { COMMERCIAL_ROOFING, COMMERCIAL_ROOFING_IDENTITY_TEXTS, commercialRoofingLive, isCommercialRoofingMarked } = require('./commercial-roofing-campaign');
-const { SECURITY_FIRMS, SECURITY_FIRMS_IDENTITY_TEXTS, securityFirmsLive, isSecurityFirmsMarked } = require('./security-firms-campaign');
+const { COMMERCIAL_ROOFING, COMMERCIAL_ROOFING_IDENTITY_TEXTS, commercialRoofingLive, commercialRoofingQueueOpen, isCommercialRoofingMarked } = require('./commercial-roofing-campaign');
+const { SECURITY_FIRMS, SECURITY_FIRMS_IDENTITY_TEXTS, securityFirmsLive, securityFirmsQueueOpen, isSecurityFirmsMarked } = require('./security-firms-campaign');
 const { resolveV4CopyVersion } = require('./staffing-v4-copy-version');
 function staffingCampaign2Status() {
   const launch = staffingLaunchState().status;
@@ -106,6 +106,10 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     personalizationStrategy: INSURANCE_CAMPAIGN_1.personalizationStrategy,
     subjectStrategy: 'insurance_c1_subject', offerVersion: INSURANCE_CAMPAIGN_1.offerVersion,
     get status() { return insuranceC1Live() ? 'active' : 'draft'; },
+    // Queueing open, sending paused (owner go-ahead 2026-12-10): routing may
+    // offer this version for queueing while it is still draft. Status stays
+    // draft, so no send, analytics default or attribution treats it as live.
+    get queueOpen() { return insuranceC1QueueOpen(); },
     // The measurement boundary is set by a reviewed change after the first send.
     activatedAt: null,
     meaning: 'Insurance Campaign 1: independent commercial P&C insurance agencies, one Email 1 variant per hook (renewal list by market, or hiring growth) with Emails 2 and 3, assigned per lead with its copy version pinned. Paused, with no copy written yet.',
@@ -123,6 +127,10 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     personalizationStrategy: COMMERCIAL_ROOFING.personalizationStrategy,
     subjectStrategy: 'commercial_roofing_subject', offerVersion: COMMERCIAL_ROOFING.offerVersion,
     get status() { return commercialRoofingLive() ? 'active' : 'draft'; },
+    // Queueing open, sending paused (owner go-ahead 2026-12-10): routing may
+    // offer this version for queueing while it is still draft. Status stays
+    // draft, so no send, analytics default or attribution treats it as live.
+    get queueOpen() { return commercialRoofingQueueOpen(); },
     activatedAt: null,
     meaning: 'Commercial Roofing: US commercial roofing contractors (commercial-led and mixed commercial/residential, tagged per lead). A three-email sequence, variant assigned per lead. Paused, with no copy written yet.',
   }),
@@ -138,6 +146,10 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     personalizationStrategy: SECURITY_FIRMS.personalizationStrategy,
     subjectStrategy: 'security_firms_subject', offerVersion: SECURITY_FIRMS.offerVersion,
     get status() { return securityFirmsLive() ? 'active' : 'draft'; },
+    // Queueing open, sending paused (owner go-ahead 2026-12-10): routing may
+    // offer this version for queueing while it is still draft. Status stays
+    // draft, so no send, analytics default or attribution treats it as live.
+    get queueOpen() { return securityFirmsQueueOpen(); },
     activatedAt: null,
     meaning: 'Security Firms Campaign: independent US contract security guard and patrol firms with commercial clients, tagged per lead by buying signal (client-facing ads, in-house sales hiring). A three-email sequence, variant assigned per lead by signal. Paused, with no copy written yet.',
   }),

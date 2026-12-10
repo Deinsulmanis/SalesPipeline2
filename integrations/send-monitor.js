@@ -46,6 +46,19 @@ const { retractedBounceEventIds } = require('./delivery-status');
 // Pure (no requires, no I/O): the one archive / retired-offer / completed-campaign
 // question every send path asks.
 const { outreachBlockForLead } = require('./lead-archive');
+const { isInsuranceMarked, insuranceC1Live } = require('./insurance-campaign');
+const { isCommercialRoofingMarked, commercialRoofingLive } = require('./commercial-roofing-campaign');
+const { isSecurityFirmsMarked, securityFirmsLive } = require('./security-firms-campaign');
+
+// A queued lead of a campaign that is paused with only its queue open
+// (queueing only, sending paused): its send block refuses it on every run, so
+// it is no expected send. Read from the campaign marker and live flag, because
+// the dashboard snapshot omits the sealed profile.
+function sendingPausedCampaign(lead) {
+  return (isInsuranceMarked(lead) && !insuranceC1Live())
+    || (isCommercialRoofingMarked(lead) && !commercialRoofingLive())
+    || (isSecurityFirmsMarked(lead) && !securityFirmsLive());
+}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COLD_SEND_TYPES = Object.freeze(['initial_email_sent', 'follow_up_sent', 'sequence_step_sent']);
@@ -618,7 +631,7 @@ function buildSendMonitorModel({
   const blockedFollowUps = [];
   const readiness = {};
   const readinessCell = campaign => readiness[campaign] || (readiness[campaign] = {
-    campaign, queuedReady: 0, queuedNoInbox: 0, onHold: 0, sendReadyUnassigned: 0, reviewReady: 0, profileInvalid: 0,
+    campaign, queuedReady: 0, queuedNoInbox: 0, queuedPaused: 0, onHold: 0, sendReadyUnassigned: 0, reviewReady: 0, profileInvalid: 0,
   });
   for (const lead of scalelabLeads) {
     const campaign = campaignOfLead(lead);
@@ -634,7 +647,9 @@ function buildSendMonitorModel({
     }
     if (isQueuedEmail1(lead)) {
       const cell = readinessCell(campaign);
-      if (inbox && eligibleIds.has(inbox)) {
+      if (sendingPausedCampaign(lead)) {
+        cell.queuedPaused++;
+      } else if (inbox && eligibleIds.has(inbox)) {
         cell.queuedReady++;
         email1Queue.push({ leadId: text(lead.id), campaign, bucket, inbox });
       } else {
@@ -835,7 +850,7 @@ function sendMonitorView(model, { campaign = '', inbox = '', from = '', to = '' 
   }
   const readiness = model.queue.readiness.filter(row => !wantCampaign || row.campaign === wantCampaign)
     .map(row => ({ ...row, label: campaignLabel(row.campaign) }))
-    .filter(row => row.queuedReady || row.queuedNoInbox || row.onHold || row.sendReadyUnassigned || row.reviewReady || row.profileInvalid)
+    .filter(row => row.queuedReady || row.queuedNoInbox || row.queuedPaused || row.onHold || row.sendReadyUnassigned || row.reviewReady || row.profileInvalid)
     .sort((a, b) => a.label.localeCompare(b.label));
   const upNext = {
     runs: runsSoon,

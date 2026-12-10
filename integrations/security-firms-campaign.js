@@ -35,6 +35,7 @@ const {
   COPY_STATUS, IMPORTED_FIELDS,
 } = require('./security-firms-profile');
 const { copyVersionText, copyVarsProblem } = require('./security-firms-copy');
+const { isSendReadyApprovalReseal } = require('./send-ready-approval-reseal');
 
 // Paused. Turning it on is a reviewed source change.
 const SECURITY_FIRMS_LIVE = false;
@@ -45,6 +46,20 @@ function securityFirmsLive() {
 /** Tests only: model the campaign live (true) or paused (false); null restores the source value. */
 function setSecurityFirmsLiveForTests(value) {
   liveOverride = value === null ? null : Boolean(value);
+}
+
+// Queueing open, sending paused (owner go-ahead 2026-12-10): a SEND_READY lead
+// may be queued from the outreach screen, and it still cannot send while the
+// campaign is paused (securityFirmsSendBlock is unchanged). Closing the queue
+// again is a reviewed source change.
+const SECURITY_FIRMS_QUEUE_OPEN = true;
+let queueOpenOverride = null;
+function securityFirmsQueueOpen() {
+  return queueOpenOverride === null ? SECURITY_FIRMS_QUEUE_OPEN : queueOpenOverride;
+}
+/** Tests only: model the queue open (true) or closed (false); null restores the source value. */
+function setSecurityFirmsQueueOpenForTests(value) {
+  queueOpenOverride = value === null ? null : Boolean(value);
 }
 
 const SECURITY_FIRMS = Object.freeze({
@@ -60,6 +75,8 @@ const SECURITY_FIRMS = Object.freeze({
   owner: 'scalelab',
   get status() { return securityFirmsLive() ? 'approved' : 'draft'; },
   get ready() { return securityFirmsLive(); },
+  // Queueable (never sendable) while the campaign is paused and its queue is open.
+  get queueReady() { return securityFirmsLive() || securityFirmsQueueOpen(); },
 });
 
 // The exact strings (lower-cased) that name this campaign. campaign-versions.js
@@ -87,14 +104,39 @@ function isSecurityFirmsMarked(lead = {}) {
 }
 
 /**
- * Why a Security Firms Campaign lead may not be queued or sent, or null (null for
- * every other lead). In order: complete Security Firms Campaign identity, a verified
- * profile for this address, a clean contact status, assigned copy, the owner's
- * SEND_READY approval, and the campaign live. Today every lead stops at
- * "awaiting copy". A refusal is a hold: nothing falls back to another campaign.
+ * Why a Security Firms Campaign lead may not be SENT, or null (null for every
+ * other lead). In order: complete Security Firms Campaign identity, a verified
+ * profile for this address, a clean contact status, assigned copy that renders,
+ * the owner's SEND_READY approval, and the campaign live. Even then it refuses:
+ * there is no send path yet. A refusal is a hold: nothing falls back to
+ * another campaign.
  */
 function securityFirmsSendBlock(lead = {}) {
   if (!isSecurityFirmsMarked(lead)) return null;
+  const notReady = securityFirmsReadinessBlock(lead);
+  if (notReady) return notReady;
+  if (!securityFirmsLive()) return 'Security Firms Campaign is paused';
+  // No agent render branch or daily share exists yet: nothing may send.
+  return 'Security Firms Campaign has no send path yet';
+}
+
+/**
+ * Why a Security Firms Campaign lead may not be QUEUED, or null (null for every
+ * other lead): the same checks as securityFirmsSendBlock up to and including
+ * the owner's SEND_READY approval, then the campaign live or its queue open.
+ * Queueing is preparation only: delivery still answers to
+ * securityFirmsSendBlock, which refuses every lead today.
+ */
+function securityFirmsQueueBlock(lead = {}) {
+  if (!isSecurityFirmsMarked(lead)) return null;
+  const notReady = securityFirmsReadinessBlock(lead);
+  if (notReady) return notReady;
+  if (!securityFirmsLive() && !securityFirmsQueueOpen()) return 'Security Firms Campaign is paused';
+  return null;
+}
+
+/** The checks queueing and sending share, in order; null when they all pass. Marked leads only. */
+function securityFirmsReadinessBlock(lead) {
   if (text(lead.campaign) !== SECURITY_FIRMS.name
     || text(lead.emailTemplateId) !== SECURITY_FIRMS.emailTemplateId
     || text(lead.intendedCampaignVersion) !== SECURITY_FIRMS.id
@@ -109,9 +151,7 @@ function securityFirmsSendBlock(lead = {}) {
   const renderProblem = securityFirmsRenderProblem(read);
   if (renderProblem) return `Security Firms Campaign lead cannot render its copy: ${renderProblem}`;
   if (read.profile.review_status !== REVIEW_STATUS.SEND) return 'Security Firms Campaign lead is awaiting the owner\'s SEND_READY approval';
-  if (!securityFirmsLive()) return 'Security Firms Campaign is paused';
-  // No agent render branch or daily share exists yet: nothing may send.
-  return 'Security Firms Campaign has no send path yet';
+  return null;
 }
 
 /** Why a verified profile's assigned copy cannot be rendered, or null. Pure. */
@@ -139,8 +179,10 @@ function securityFirmsCopyState(lead = {}) {
 // assignment re-seal on a never-contacted Import lead: every imported field
 // unchanged, the same address, the assignment either back to awaiting copy or
 // to a renderable variant as REVIEW_READY (never SEND_READY: the owner's
-// approval is a separate, later path). No writer can put a Security Firms
-// Campaign profile on any other lead.
+// approval is a separate path). The owner's approval is the other allowed
+// re-seal: the same profile with only review_status moved from REVIEW_READY to
+// SEND_READY, on a never-contacted Import lead whose copy renders. No writer
+// can put a Security Firms Campaign profile on any other lead.
 const SECURITY_FIRMS_PROFILE_READ_ONLY = 'security_firms_profile_read_only';
 
 const neverContacted = lead => !text(lead.lastEmailedAt) && !text(lead.emailStatus) && !(Number(lead.emailStep) > 0);
@@ -159,13 +201,25 @@ function securityFirmsAssignmentAllowed(current = {}, next) {
   return true;
 }
 
+/**
+ * Is `next` exactly the owner's SEND_READY approval of `current`'s profile:
+ * the same sealed profile with only review_status moved from REVIEW_READY to
+ * SEND_READY, on a never-contacted Import lead whose copy renders? Pure.
+ */
+function securityFirmsApprovalAllowed(current = {}, next) {
+  const before = readSecurityFirmsProfile(current, { campaignId: SECURITY_FIRMS.id });
+  const after = readSecurityFirmsProfile({ campaign_notes: next }, { campaignId: SECURITY_FIRMS.id });
+  if (!isSendReadyApprovalReseal({ current, before, after, reviewStatus: REVIEW_STATUS })) return false;
+  return !securityFirmsRenderProblem(after);
+}
+
 /** Why writing `nextNotes` over `current`'s campaign_notes is refused, or null. Pure. */
 function securityFirmsCampaignNotesRefusal(current = {}, nextNotes) {
   const next = String(nextNotes ?? '');
   if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
   if (isSecurityFirmsMarked(current)) {
-    return securityFirmsAssignmentAllowed(current, next) ? null
-      : `${SECURITY_FIRMS_PROFILE_READ_ONLY}: a Security Firms Campaign lead's campaign_notes is its sealed profile; only the import, or a copy assignment on an uncontacted Import lead, may write it`;
+    return securityFirmsAssignmentAllowed(current, next) || securityFirmsApprovalAllowed(current, next) ? null
+      : `${SECURITY_FIRMS_PROFILE_READ_ONLY}: a Security Firms Campaign lead's campaign_notes is its sealed profile; only the import, a copy assignment, or the owner's SEND_READY approval on an uncontacted Import lead may write it`;
   }
   if (next.includes(SF_SCHEMA_MARKER)) {
     return `${SECURITY_FIRMS_PROFILE_READ_ONLY}: a Security Firms Campaign profile is written only by the Security Firms Campaign import`;
@@ -176,19 +230,19 @@ function securityFirmsCampaignNotesRefusal(current = {}, nextNotes) {
 // ── queue guard ──────────────────────────────────────────────────────────────
 // The hard gate at the one place every lead write passes (outreach-state.js
 // applyLeadChange) and at the dashboard's full-row edit: a Security Firms Campaign
-// lead moves to Queued only when securityFirmsSendBlock allows it. Pure.
+// lead moves to Queued only when securityFirmsQueueBlock allows it. Pure.
 const SECURITY_FIRMS_QUEUE_REFUSED = 'security_firms_queue_refused';
 function securityFirmsQueueRefusal(current = {}, patch = {}) {
   if (!Object.prototype.hasOwnProperty.call(patch || {}, 'stage') || text(patch.stage) !== 'Queued') return null;
   const after = { ...current, ...patch };
   if (!isSecurityFirmsMarked(current) && !isSecurityFirmsMarked(after)) return null;
-  const block = securityFirmsSendBlock(after);
+  const block = securityFirmsQueueBlock(after);
   return block ? `${SECURITY_FIRMS_QUEUE_REFUSED}: ${block}` : null;
 }
 
 module.exports = {
   SECURITY_FIRMS, SECURITY_FIRMS_IDENTITY_TEXTS, SECURITY_FIRMS_PROFILE_READ_ONLY, SECURITY_FIRMS_QUEUE_REFUSED,
-  securityFirmsLive, setSecurityFirmsLiveForTests,
-  isSecurityFirmsMarked, securityFirmsSendBlock, securityFirmsCopyState, securityFirmsRenderProblem,
-  securityFirmsAssignmentAllowed, securityFirmsCampaignNotesRefusal, securityFirmsQueueRefusal,
+  securityFirmsLive, setSecurityFirmsLiveForTests, securityFirmsQueueOpen, setSecurityFirmsQueueOpenForTests,
+  isSecurityFirmsMarked, securityFirmsSendBlock, securityFirmsQueueBlock, securityFirmsReadinessBlock, securityFirmsCopyState, securityFirmsRenderProblem,
+  securityFirmsAssignmentAllowed, securityFirmsApprovalAllowed, securityFirmsCampaignNotesRefusal, securityFirmsQueueRefusal,
 };

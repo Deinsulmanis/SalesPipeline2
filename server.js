@@ -171,7 +171,7 @@ const { isStaffingV4Marked, STAFFING_CAMPAIGN_V4, isCampaign4Marked, STAFFING_CA
 const { importCampaign3Leads } = require('./integrations/staffing-campaign-3-import');
 const { importCampaign4Leads } = require('./integrations/campaign-4-import');
 // Insurance Campaign 1: its own import, copy assignment and status (paused, no copy yet).
-const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQueueRefusal, insuranceSendBlock, insuranceC1Live, insuranceRenderProblem } = require('./integrations/insurance-campaign');
+const { INSURANCE_CAMPAIGN_1, isInsuranceMarked, insuranceCopyState, insuranceQueueRefusal, insuranceSendBlock, insuranceQueueBlock, insuranceC1Live, insuranceC1QueueOpen, insuranceRenderProblem } = require('./integrations/insurance-campaign');
 const { importInsuranceLeads } = require('./integrations/insurance-campaign-1-import');
 const { assignInsuranceCopy } = require('./integrations/insurance-campaign-1-assign');
 const { assignInsuranceSequence } = require('./integrations/insurance-campaign-1-sequence-assign');
@@ -180,11 +180,11 @@ const { SEQUENCE_VARIANT: INSURANCE_SEQUENCE_VARIANT, currentSequenceVersion: cu
 const { INSURANCE_C1_HOOKS, currentCopyVersion } = require('./integrations/insurance-campaign-1-copy');
 const { insuranceShareFromEnv, C3_C4_PROTECTED_DAILY_SENDS } = require('./integrations/insurance-campaign-1-share');
 // Commercial Roofing: its own import and status (paused, no copy yet).
-const { COMMERCIAL_ROOFING, isCommercialRoofingMarked, commercialRoofingCopyState, commercialRoofingQueueRefusal, commercialRoofingSendBlock, commercialRoofingLive } = require('./integrations/commercial-roofing-campaign');
+const { COMMERCIAL_ROOFING, isCommercialRoofingMarked, commercialRoofingCopyState, commercialRoofingQueueRefusal, commercialRoofingSendBlock, commercialRoofingQueueBlock, commercialRoofingLive, commercialRoofingQueueOpen } = require('./integrations/commercial-roofing-campaign');
 const { importCommercialRoofingLeads } = require('./integrations/commercial-roofing-import');
 const { assignCommercialRoofingCopy } = require('./integrations/commercial-roofing-assign');
 // Security Firms Campaign: its own import and status (paused, no copy yet).
-const { SECURITY_FIRMS, isSecurityFirmsMarked, securityFirmsCopyState, securityFirmsQueueRefusal, securityFirmsSendBlock, securityFirmsLive } = require('./integrations/security-firms-campaign');
+const { SECURITY_FIRMS, isSecurityFirmsMarked, securityFirmsCopyState, securityFirmsQueueRefusal, securityFirmsSendBlock, securityFirmsQueueBlock, securityFirmsLive, securityFirmsQueueOpen } = require('./integrations/security-firms-campaign');
 const { importSecurityFirmsLeads } = require('./integrations/security-firms-import');
 const { assignSecurityFirmsCopy } = require('./integrations/security-firms-assign');
 const { convertCampaign3Leads } = require('./integrations/staffing-campaign-3-convert');
@@ -192,7 +192,7 @@ const { staffingReviewStatus, isStaffingV2Marked, STAFFING_CAMPAIGN_V2,
   staffingV2CampaignNotesRefusal, STAFFING_V2_PROFILE_READ_ONLY } = require('./integrations/staffing-campaign');
 const { importStaffingV2Leads } = require('./integrations/staffing-v2-import');
 const { staffingHoldStatus } = require('./integrations/staffing-hold');
-const { EMAIL_TEMPLATES, LEAD_TYPES, LEAD_TYPE_IDS, normalizeNiche, leadTypeLabel, isKnownLeadType, campaignVersionsForRoute, validateCampaignVersionRoute, validateRoute, routedLeadReady } = require('./integrations/campaign-routing');
+const { EMAIL_TEMPLATES, LEAD_TYPES, LEAD_TYPE_IDS, CAMPAIGN_LEAD_TYPES, ROUTING_LEAD_TYPE_IDS, normalizeNiche, leadTypeLabel, isKnownLeadType, campaignVersionsForRoute, validateCampaignVersionRoute, validateRoute, routedLeadReady } = require('./integrations/campaign-routing');
 const {
   ARCHIVE_MARKER_PREFIX, ARCHIVE_EVENT_TYPE, ARCHIVED_REPLY_EVENT_TYPE, ARCHIVE_REASONS, ARCHIVE_REASON_LABELS,
   isArchivedLead, archiveReasonFromNotes, retiredOfferBlock, retiredOfferById, retiredOfferFor, currentArchiveRecord, isProtectedRecord,
@@ -3083,6 +3083,7 @@ app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
     const contacted = lead => Boolean(String(lead.lastEmailedAt || '').trim() || String(lead.emailStatus || '').trim() || Number(lead.emailStep) > 0);
     res.json({
       campaignId: COMMERCIAL_ROOFING.id, campaign: COMMERCIAL_ROOFING.name, live: commercialRoofingLive(), paused: !commercialRoofingLive(),
+      queueOpen: commercialRoofingQueueOpen(),
       leads: leads.length,
       byStage: tally(lead => String(lead.stage || '').trim()),
       byCopyState: tally(lead => states.get(lead)?.state),
@@ -3097,6 +3098,9 @@ app.get('/api/commercial-roofing/status', requireAuth, async (_req, res) => {
       withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
       contacted: leads.filter(contacted).length,
       sendable: leads.filter(lead => !commercialRoofingSendBlock(lead)).length,
+      // Pass the campaign's queue gate (SEND_READY, renders, queue open). The
+      // queue route's other checks: GET /api/outreach/campaigns/:id/queue-readiness.
+      queueGateOpen: leads.filter(lead => !commercialRoofingQueueBlock(lead)).length,
     });
   } catch (e) {
     if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
@@ -3199,6 +3203,7 @@ app.get('/api/security-firms/status', requireAuth, async (_req, res) => {
     const contacted = lead => Boolean(String(lead.lastEmailedAt || '').trim() || String(lead.emailStatus || '').trim() || Number(lead.emailStep) > 0);
     res.json({
       campaignId: SECURITY_FIRMS.id, campaign: SECURITY_FIRMS.name, live: securityFirmsLive(), paused: !securityFirmsLive(),
+      queueOpen: securityFirmsQueueOpen(),
       leads: leads.length,
       byStage: tally(lead => String(lead.stage || '').trim()),
       byCopyState: tally(lead => states.get(lead)?.state),
@@ -3213,6 +3218,7 @@ app.get('/api/security-firms/status', requireAuth, async (_req, res) => {
       withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
       contacted: leads.filter(contacted).length,
       sendable: leads.filter(lead => !securityFirmsSendBlock(lead)).length,
+      queueGateOpen: leads.filter(lead => !securityFirmsQueueBlock(lead)).length,
     });
   } catch (e) {
     if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
@@ -3404,6 +3410,8 @@ app.get('/api/insurance/campaign-1/status', requireAuth, async (_req, res) => {
       withSender: leads.filter(lead => String(lead.senderInboxId || '').trim()).length,
       contacted: leads.filter(contacted).length,
       sendable: leads.filter(lead => !insuranceSendBlock(lead)).length,
+      queueOpen: insuranceC1QueueOpen(),
+      queueGateOpen: leads.filter(lead => !insuranceQueueBlock(lead)).length,
     });
   } catch (e) {
     if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
@@ -6161,7 +6169,7 @@ app.patch('/api/leads/:id/call-details', requireAuth, rejectArchived('board'), a
   }
 });
 
-const { queueSelectedLeads, AUTO_SENDER } = require('./integrations/outreach-queue');
+const { queueSelectedLeads, queueEligibility, AUTO_SENDER } = require('./integrations/outreach-queue');
 const {
   createProviderClassifier, admitByRecipientProvider, coldSenderPool, coldSenderHolds, coldDeliveryVerdict,
   recipientProviderPolicy, coldInboxDailyCap, describeColdDeliveryPolicy,
@@ -6273,6 +6281,119 @@ app.post('/api/coldemail/queue', requireAuth, async (req, res) => {
     if (error.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
     console.error('[ColdEmail Queue]', error.message);
     res.status(500).json({ error: 'Could not queue selected leads' });
+  }
+});
+
+// ── SEND_READY approval and queue readiness: Commercial Roofing, Insurance
+// Campaign 1, Security Firms Campaign (integrations/campaign-send-ready-approval.js)
+// Approval re-seals each eligible lead's profile from REVIEW_READY to
+// SEND_READY through applyLeadChanges and changes nothing else; dry run unless
+// dry_run is false. It never queues and never sends: these campaigns are
+// paused, with only their queue open (queueing only, sending paused).
+const { approveSendReady, APPROVABLE_CAMPAIGN_IDS } = require('./integrations/campaign-send-ready-approval');
+app.post('/api/outreach/campaigns/send-ready-approval', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (!dryRun && (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase')) {
+    return res.status(409).json({ error: 'SEND_READY approval requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => approveSendReady({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('send_ready_approval'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[SEND_READY Approval]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Read-only: would this campaign's Import-stage leads be accepted by the queue
+// route right now? The queue route's own checks in its own order (campaign
+// queue gate, queue eligibility, automatic inbox assignment, route, campaign
+// version, cold sender pool), for every lead at once. Writes nothing and
+// reserves nothing. Counts and lead ids only. The recipient-provider policy is
+// reported, not run (it resolves each domain's MX; off by default).
+app.get('/api/outreach/campaigns/:campaignId/queue-readiness', requireAuth, async (req, res) => {
+  const campaignId = String(req.params.campaignId || '').trim();
+  if (!APPROVABLE_CAMPAIGN_IDS.includes(campaignId)) return res.status(404).json({ error: `campaign must be one of ${APPROVABLE_CAMPAIGN_IDS.join(', ')}` });
+  try {
+    const version = CAMPAIGN_VERSIONS[campaignId];
+    const result = await withAuth(async () => {
+      const [dataset, corpus] = await Promise.all([getOutreachDataset({ force: false }), readOutreachCorpus()]);
+      if (!corpus.ok) throw Object.assign(new Error(`outreach corpus unreadable: ${corpus.reason}`), { code: 'corpus_unavailable' });
+      const lockedLeadIds = await unresolvedReservationLeadIds();
+      const state = { ...dataset, leads: corpus.leads, lockedLeadIds };
+      const routed = lead => ({ ...lead, emailTemplateId: version.emailTemplateId, intendedCampaignVersion: campaignId });
+      const queueBlockFor = { [COMMERCIAL_ROOFING.id]: commercialRoofingQueueBlock, [INSURANCE_CAMPAIGN_1.id]: insuranceQueueBlock, [SECURITY_FIRMS.id]: securityFirmsQueueBlock }[campaignId];
+      const leads = corpus.leads.filter(lead => String(lead.intendedCampaignVersion || '').trim() === campaignId || String(lead.campaign || '').trim() === version.label);
+      const atImport = leads.filter(lead => String(lead.stage || '').trim() === 'Import');
+      const refused = [];
+      const candidates = [];
+      for (const lead of atImport) {
+        const block = queueBlockFor(lead) || queueBlockFor(routed(lead));
+        if (block) { refused.push({ leadId: lead.id, check: 'campaign', reason: block }); continue; }
+        const eligible = queueEligibility(lead, state);
+        if (!eligible.ok) { refused.push({ leadId: lead.id, check: 'eligibility', reason: eligible.reason }); continue; }
+        candidates.push(lead);
+      }
+      const assigned = candidates.length ? assignBatch({ batch: candidates.map(routed), input: { ...state,
+        senders: coldAssignableSenders(configuredSenders()), horizon: nextSendDayHorizon(new Date()), now: Date.now(), env: process.env } })
+        : { assignments: new Map(), refused: [] };
+      const assignRefused = new Map((assigned.refused || []).map(item => [item.leadId, item.reason]));
+      const pool = coldSenderPool(); const holds = coldSenderHolds();
+      const bySender = {};
+      let queueable = 0;
+      for (const lead of candidates) {
+        if (assignRefused.has(lead.id)) { refused.push({ leadId: lead.id, check: 'sender', reason: assignRefused.get(lead.id) }); continue; }
+        const sender = assigned.assignments.get(lead.id);
+        const route = validateRoute({ niche: lead.leadNiche || lead.tradeType, senderInboxId: sender, emailTemplateId: version.emailTemplateId, inboxes: gmailInboxOptions(), lead, campaignVersionId: campaignId, preparation: true });
+        if (!route.ok) { refused.push({ leadId: lead.id, check: 'route', reason: route.reason }); continue; }
+        const versionRoute = validateCampaignVersionRoute({ niche: lead.leadNiche || lead.tradeType, emailTemplateId: version.emailTemplateId, campaignVersionId: campaignId });
+        if (!versionRoute.ok) { refused.push({ leadId: lead.id, check: 'version', reason: versionRoute.reason }); continue; }
+        if ((pool && !pool.has(sender)) || holds.has(sender)) { refused.push({ leadId: lead.id, check: 'sender', reason: `${sender} is not in the cold sender pool or is held` }); continue; }
+        queueable += 1;
+        bySender[sender] = (bySender[sender] || 0) + 1;
+      }
+      const tally = keyOf => refused.reduce((acc, item) => { const key = keyOf(item); acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+      return {
+        campaignId, campaign: version.label, emailTemplateId: version.emailTemplateId, versionStatus: version.status,
+        queueOpen: version.queueOpen === true, sendable: version.status === 'active',
+        leads: leads.length, atImport: atImport.length, queueable, notQueueable: refused.length,
+        notQueueableByReason: tally(item => `${item.check}: ${item.reason}`),
+        notQueueableLeadIds: refused.map(item => item.leadId),
+        autoSenderPreview: bySender, recipientProviderPolicy: recipientProviderPolicy(),
+      };
+    });
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Queue Readiness]', e.message);
+    res.status(500).json({ error: e.message });
   }
 });
 
@@ -8544,14 +8665,18 @@ app.post('/api/ops/send-reconciliation', requireAuth, async (req, res) => {
 
 app.get('/api/outreach/routing-options', requireAuth, (_req, res) => {
   try {
-    const versions = LEAD_TYPE_IDS.flatMap(niche => campaignVersionsForRoute({ niche }))
+    // ROUTING_LEAD_TYPE_IDS adds Insurance Campaign 1, Commercial Roofing and
+    // Security Firms Campaign, so a version whose queue is open can be chosen.
+    // queueOnly marks a version that can take queued leads but cannot send.
+    const versions = ROUTING_LEAD_TYPE_IDS.flatMap(niche => campaignVersionsForRoute({ niche }))
       .map(version => ({
         id: version.id, label: version.label, niche: version.niche, family: version.family,
         emailTemplateId: version.emailTemplateId, copyVersion: version.copyVersion,
         subjectStrategy: version.subjectStrategy, personalizationStrategy: version.personalizationStrategy,
         offerVersion: version.offerVersion, status: version.status,
+        queueOnly: version.status !== 'active' && version.queueOpen === true,
       }));
-    res.json({ niches: LEAD_TYPE_IDS, leadTypes: LEAD_TYPES.map(type => ({ id: type.id, label: type.label })),
+    res.json({ niches: LEAD_TYPE_IDS, leadTypes: [...LEAD_TYPES, ...CAMPAIGN_LEAD_TYPES].map(type => ({ id: type.id, label: type.label })),
       inboxes: listedSenders(gmailInboxOptions()), versions, templates: EMAIL_TEMPLATES, staffingLaunch: staffingLaunchState() });
   }
   catch (error) { res.status(500).json({ error: error.message }); }

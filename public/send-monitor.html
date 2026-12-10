@@ -314,7 +314,7 @@
     const today = data.today;
     const email1 = u.email1.map(row => `<tr><td>${esc(row.label)}</td><td class="n">${fmt(row.queued)}</td><td class="n">${fmt(row.estimatedToday)}</td><td class="n">${fmt(row.estimatedNextSendDay)}</td></tr>`).join('');
     const follow = u.followUps.map(row => `<tr><td>${esc(row.label)}</td><td>Email ${row.step}</td><td class="n">${fmt(row.dueToday)}${row.overdue ? ` <span class="muted">(${fmt(row.overdue)} due now)</span>` : ''}</td><td class="n">${fmt(row.dueTomorrow)}</td><td class="n">${fmt(row.later)}</td></tr>`).join('');
-    const ready = u.readiness.map(row => `<tr><td>${esc(row.label)}</td><td class="n">${fmt(row.queuedReady)}</td><td class="n">${fmt(row.queuedNoInbox)}</td><td class="n">${fmt(row.onHold)}</td><td class="n">${fmt(row.sendReadyUnassigned)}</td><td class="n">${fmt(row.reviewReady)}</td></tr>`).join('');
+    const ready = u.readiness.map(row => `<tr><td>${esc(row.label)}</td><td class="n">${fmt(row.queuedReady)}</td><td class="n">${fmt(row.queuedNoInbox)}</td><td class="n">${fmt(row.queuedPaused || 0)}</td><td class="n">${fmt(row.onHold)}</td><td class="n">${fmt(row.sendReadyUnassigned)}</td><td class="n">${fmt(row.reviewReady)}</td></tr>`).join('');
     return `<section class="card" aria-labelledby="h-next">
       <div class="card-head"><h2 id="h-next">Up next</h2><span class="pill est">Expected sends are an estimate</span></div>
       <div class="two">
@@ -329,9 +329,9 @@
         <tbody>${follow || '<tr><td colspan="5" class="muted">No follow-ups pending.</td></tr>'}</tbody></table></div>
       ${u.followUpsBlocked ? `<p class="foot">${fmt(u.followUpsBlocked)} follow-up(s) are pinned to an inbox that is not sending, so they are not in the runs above.</p>` : ''}
       <h3>Readiness</h3>
-      <div class="tbl-wrap"><table><thead><tr><th>Campaign</th><th class="n">Queued, inbox active</th><th class="n">Queued, inbox not sending</th><th class="n">On MANUAL HOLD</th><th class="n">SEND_READY, no inbox</th><th class="n">REVIEW_READY</th></tr></thead>
-        <tbody>${ready || '<tr><td colspan="5" class="muted">Nothing waiting.</td></tr>'}</tbody></table></div>
-      <p class="foot">Follow-ups go from the inbox that sent Email 1: Email 2 at +3 days, Email 3 at +7 days (and at least 3 days after Email 2). Each run's estimate applies the per-run, per-inbox and daily caps and the Campaign 3 / 4 split. Archived leads, retired offers, completed campaigns and leads on MANUAL HOLD are left out, as the send path leaves them out.</p>
+      <div class="tbl-wrap"><table><thead><tr><th>Campaign</th><th class="n">Queued, inbox active</th><th class="n">Queued, inbox not sending</th><th class="n">Queued, sending paused</th><th class="n">On MANUAL HOLD</th><th class="n">SEND_READY, no inbox</th><th class="n">REVIEW_READY</th></tr></thead>
+        <tbody>${ready || '<tr><td colspan="7" class="muted">Nothing waiting.</td></tr>'}</tbody></table></div>
+      <p class="foot">Follow-ups go from the inbox that sent Email 1: Email 2 at +3 days, Email 3 at +7 days (and at least 3 days after Email 2). Each run's estimate applies the per-run, per-inbox and daily caps and the Campaign 3 / 4 split. Archived leads, retired offers, completed campaigns and leads on MANUAL HOLD are left out, as the send path leaves them out. "Queued, sending paused" is a campaign whose queue is open while its sending is paused: those leads are not in the runs above.</p>
     </section>`;
   }
 

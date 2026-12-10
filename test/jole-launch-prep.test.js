@@ -433,7 +433,12 @@ test('source: preparation readiness is requested only by queueing and balancing'
   // reporting.js: a read-only "prepared for launch" count on the client overview.
   assert.deepEqual(users.sort(), ['integrations/clients/reporting.js', 'integrations/sender-balance.js', 'server.js']);
   const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  assert.equal((server.match(/preparation\s*:\s*true/g) || []).length, 1, 'the queue route only');
+  // The queue route, and its read-only queue-readiness preview (which runs the
+  // queue route's own checks and writes nothing).
+  assert.equal((server.match(/preparation\s*:\s*true/g) || []).length, 2, 'the queue route and its read-only preview only');
+  const preview = server.slice(server.indexOf("app.get('/api/outreach/campaigns/:campaignId/queue-readiness'"));
+  assert.match(preview.slice(0, preview.indexOf('\n});\n')), /preparation\s*:\s*true/, 'the second use is the read-only preview');
+  assert.doesNotMatch(preview.slice(0, preview.indexOf('\n});\n')), /applyLeadChanges|applyChanges|queueSelectedLeads/, 'the preview writes nothing');
 });
 
 // ── Requirement 6: client-aware capacity ─────────────────────────────────────

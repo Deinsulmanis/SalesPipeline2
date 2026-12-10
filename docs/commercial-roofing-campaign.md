@@ -1,5 +1,7 @@
 # Commercial Roofing: build notes, import, how to turn it on
 
+> **2026-12-10: queueing open, sending paused.** Approved (SEND_READY) leads can be queued from the pipeline UI and still cannot send. See [`campaign-queue-open.md`](campaign-queue-open.md) for the approval route, the read-only queue-readiness check and what remains before launch.
+
 Owner brief 2026-12-05. ScaleLab's own outreach to US commercial roofing contractors: commercial-led firms
 (`COMMERCIAL_CORE`) and mixed commercial/residential firms (`MIXED_COMMERCIAL_RESIDENTIAL`), tagged per lead. The leads
 come from the 2026-12-05 sourcing run (`docs/scalelab-sourcing/runs/roofing-full-2026-12-05/run-report.md`, branch

@@ -1,5 +1,7 @@
 # Security Firms Campaign: build notes, import, how to turn it on
 
+> **2026-12-10: queueing open, sending paused.** Approved (SEND_READY) leads can be queued from the pipeline UI and still cannot send. See [`campaign-queue-open.md`](campaign-queue-open.md) for the approval route, the read-only queue-readiness check and what remains before launch.
+
 **Owner brief:** 2026-12-06. ScaleLab's own outreach to independent US contract security guard and patrol firms with commercial clients.
 
 **Where the leads come from:** the security sourcing runs on branch `claude/security-qe-grow-2026-12-04`, in particular `docs/scalelab-sourcing/runs/security-final-2026-12-05/run-report.md`.

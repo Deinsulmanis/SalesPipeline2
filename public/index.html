@@ -7621,7 +7621,12 @@ function updateBulkQueueBtn() {
 
 // ── CE ACTIONS ───────────────────────────────────────────────────────────────
 
-const LEAD_TYPE_LABELS = { dental: 'Dental', roofing: 'Roofing', industrial_staffing: 'Staffing Agency' };
+const LEAD_TYPE_LABELS = { dental: 'Dental', roofing: 'Roofing', industrial_staffing: 'Staffing Agency',
+  commercial_roofing: 'Commercial Roofing', insurance_agency: 'Insurance Agency', security_firms: 'Security Firms' };
+// ScaleLab campaign lead types stored as their campaign's exact niche. Matched
+// whole before the keyword rules, so Commercial Roofing never reads as the
+// retired roofing offer.
+const CAMPAIGN_ROUTE_NICHES = ['commercial_roofing', 'insurance_agency', 'security_firms'];
 /** Display name for a stored lead type; unknown values render as themselves. */
 function leadTypeLabel(value) {
   const key = String(value || '').trim();
@@ -7629,6 +7634,7 @@ function leadTypeLabel(value) {
 }
 function normalizedRouteNiche(lead) {
   const value = String(lead.leadNiche || lead.tradeType || '').trim().toLowerCase();
+  if (CAMPAIGN_ROUTE_NICHES.includes(value)) return value;
   if (value.includes('roof')) return 'roofing';
   // Before the dental check, so staffing never routes as dental.
   if (value.includes('staffing')) return 'industrial_staffing';
@@ -7696,8 +7702,11 @@ function updateQueueRouteCompatibility() {
   const niche = lead ? normalizedRouteNiche(lead) : '';
   const version = outreachRoutingOptions?.versions?.find(item => item.id === versionId);
   const compatible = (outreachRoutingOptions?.templates || []).filter(template => template.niche === niche && (!version || template.id === version.emailTemplateId));
-  templateSelect.innerHTML = '<option value="">Choose email copy…</option>' + compatible.map(template => `<option value="${escAttr(template.id)}" ${template.ready ? '' : 'disabled'}>${esc(template.name)}${template.ready ? '' : ' — unavailable'}</option>`).join('');
-  const ready = compatible.filter(template => template.ready);
+  // A paused campaign whose queue is open: its copy can be chosen for queueing;
+  // the leads cannot send until the campaign goes live.
+  const usable = template => template.ready || template.queueReady === true;
+  templateSelect.innerHTML = '<option value="">Choose email copy…</option>' + compatible.map(template => `<option value="${escAttr(template.id)}" ${usable(template) ? '' : 'disabled'}>${esc(template.name)}${template.ready ? '' : usable(template) ? ' — queueing only, sending paused' : ' — unavailable'}</option>`).join('');
+  const ready = compatible.filter(usable);
   if (version && ready.length === 1) templateSelect.value = ready[0].id;
   updateQueueRouteLine();
 }
@@ -7716,6 +7725,8 @@ function updateQueueRouteLine() {
   const version = outreachRoutingOptions?.versions?.find(item => item.id === versionSelect.value);
   document.getElementById('queue-route-attribution').textContent = version?.niche === 'industrial_staffing'
     ? (outreachRoutingOptions.staffingLaunch?.sendable ? 'Active: queued leads may send in the next normal window.' : 'Ready: queueing only. Staffing sending is paused until separate launch approval.')
+    : version?.queueOnly
+    ? `Queueing only: ${version.label} sending is paused. Queued leads wait, and nothing is sent, until the campaign's launch is approved.`
     : version
     ? `Copy ${version.copyVersion} · Subject ${version.subjectStrategy} · Personalization ${version.personalizationStrategy} · Offer ${version.offerVersion}`
     : 'Choose a campaign version to review its canonical attribution facets.';

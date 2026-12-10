@@ -38,6 +38,7 @@ const {
   COPY_STATUS, IMPORTED_FIELDS,
 } = require('./commercial-roofing-profile');
 const { copyVersionText, copyVarsProblem } = require('./commercial-roofing-copy');
+const { isSendReadyApprovalReseal } = require('./send-ready-approval-reseal');
 
 // Paused. Turning it on is a reviewed source change.
 const COMMERCIAL_ROOFING_LIVE = false;
@@ -48,6 +49,20 @@ function commercialRoofingLive() {
 /** Tests only: model the campaign live (true) or paused (false); null restores the source value. */
 function setCommercialRoofingLiveForTests(value) {
   liveOverride = value === null ? null : Boolean(value);
+}
+
+// Queueing open, sending paused (owner go-ahead 2026-12-10): a SEND_READY lead
+// may be queued from the outreach screen, and it still cannot send while the
+// campaign is paused (commercialRoofingSendBlock is unchanged). Closing the
+// queue again is a reviewed source change.
+const COMMERCIAL_ROOFING_QUEUE_OPEN = true;
+let queueOpenOverride = null;
+function commercialRoofingQueueOpen() {
+  return queueOpenOverride === null ? COMMERCIAL_ROOFING_QUEUE_OPEN : queueOpenOverride;
+}
+/** Tests only: model the queue open (true) or closed (false); null restores the source value. */
+function setCommercialRoofingQueueOpenForTests(value) {
+  queueOpenOverride = value === null ? null : Boolean(value);
 }
 
 const COMMERCIAL_ROOFING = Object.freeze({
@@ -63,6 +78,8 @@ const COMMERCIAL_ROOFING = Object.freeze({
   owner: 'scalelab',
   get status() { return commercialRoofingLive() ? 'approved' : 'draft'; },
   get ready() { return commercialRoofingLive(); },
+  // Queueable (never sendable) while the campaign is paused and its queue is open.
+  get queueReady() { return commercialRoofingLive() || commercialRoofingQueueOpen(); },
 });
 
 // The exact strings (lower-cased) that name this campaign. campaign-versions.js
@@ -90,14 +107,39 @@ function isCommercialRoofingMarked(lead = {}) {
 }
 
 /**
- * Why a Commercial Roofing lead may not be queued or sent, or null (null for
- * every other lead). In order: complete Commercial Roofing identity, a verified
- * profile for this address, a clean contact status, assigned copy, the owner's
- * SEND_READY approval, and the campaign live. Today every lead stops at
- * "awaiting copy". A refusal is a hold: nothing falls back to another campaign.
+ * Why a Commercial Roofing lead may not be SENT, or null (null for every other
+ * lead). In order: complete Commercial Roofing identity, a verified profile for
+ * this address, a clean contact status, assigned copy that renders, the
+ * owner's SEND_READY approval, and the campaign live. Even then it refuses:
+ * there is no send path yet. A refusal is a hold: nothing falls back to
+ * another campaign.
  */
 function commercialRoofingSendBlock(lead = {}) {
   if (!isCommercialRoofingMarked(lead)) return null;
+  const notReady = commercialRoofingReadinessBlock(lead);
+  if (notReady) return notReady;
+  if (!commercialRoofingLive()) return 'Commercial Roofing campaign is paused';
+  // No agent render branch or daily share exists yet: nothing may send.
+  return 'Commercial Roofing has no send path yet';
+}
+
+/**
+ * Why a Commercial Roofing lead may not be QUEUED, or null (null for every
+ * other lead): the same checks as commercialRoofingSendBlock up to and
+ * including the owner's SEND_READY approval, then the campaign live or its
+ * queue open. Queueing is preparation only: delivery still answers to
+ * commercialRoofingSendBlock, which refuses every lead today.
+ */
+function commercialRoofingQueueBlock(lead = {}) {
+  if (!isCommercialRoofingMarked(lead)) return null;
+  const notReady = commercialRoofingReadinessBlock(lead);
+  if (notReady) return notReady;
+  if (!commercialRoofingLive() && !commercialRoofingQueueOpen()) return 'Commercial Roofing campaign is paused';
+  return null;
+}
+
+/** The checks queueing and sending share, in order; null when they all pass. Marked leads only. */
+function commercialRoofingReadinessBlock(lead) {
   if (text(lead.campaign) !== COMMERCIAL_ROOFING.name
     || text(lead.emailTemplateId) !== COMMERCIAL_ROOFING.emailTemplateId
     || text(lead.intendedCampaignVersion) !== COMMERCIAL_ROOFING.id
@@ -112,9 +154,7 @@ function commercialRoofingSendBlock(lead = {}) {
   const renderProblem = commercialRoofingRenderProblem(read);
   if (renderProblem) return `Commercial Roofing lead cannot render its copy: ${renderProblem}`;
   if (read.profile.review_status !== REVIEW_STATUS.SEND) return 'Commercial Roofing lead is awaiting the owner\'s SEND_READY approval';
-  if (!commercialRoofingLive()) return 'Commercial Roofing campaign is paused';
-  // No agent render branch or daily share exists yet: nothing may send.
-  return 'Commercial Roofing has no send path yet';
+  return null;
 }
 
 /** Why a verified profile's assigned copy cannot be rendered, or null. Pure. */
@@ -143,8 +183,10 @@ function commercialRoofingCopyState(lead = {}) {
 // assignment re-seal on a never-contacted Import lead: every imported field
 // unchanged, the same address, the assignment either back to awaiting copy or
 // to a renderable variant as REVIEW_READY (never SEND_READY: the owner's
-// approval is a separate, later path). No writer can put a Commercial Roofing
-// profile on any other lead.
+// approval is a separate path). The owner's approval is the other allowed
+// re-seal: the same profile with only review_status moved from REVIEW_READY to
+// SEND_READY, on a never-contacted Import lead whose copy renders. No writer
+// can put a Commercial Roofing profile on any other lead.
 const COMMERCIAL_ROOFING_PROFILE_READ_ONLY = 'commercial_roofing_profile_read_only';
 
 const neverContacted = lead => !text(lead.lastEmailedAt) && !text(lead.emailStatus) && !(Number(lead.emailStep) > 0);
@@ -163,13 +205,21 @@ function commercialRoofingAssignmentAllowed(current = {}, next) {
   return true;
 }
 
+/** Is `next` exactly the owner's SEND_READY approval of `current`'s profile? Pure. */
+function commercialRoofingApprovalAllowed(current = {}, next) {
+  const before = readCommercialRoofingProfile(current, { campaignId: COMMERCIAL_ROOFING.id });
+  const after = readCommercialRoofingProfile({ campaign_notes: next }, { campaignId: COMMERCIAL_ROOFING.id });
+  if (!isSendReadyApprovalReseal({ current, before, after, reviewStatus: REVIEW_STATUS })) return false;
+  return !commercialRoofingRenderProblem(after);
+}
+
 /** Why writing `nextNotes` over `current`'s campaign_notes is refused, or null. Pure. */
 function commercialRoofingCampaignNotesRefusal(current = {}, nextNotes) {
   const next = String(nextNotes ?? '');
   if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
   if (isCommercialRoofingMarked(current)) {
-    return commercialRoofingAssignmentAllowed(current, next) ? null
-      : `${COMMERCIAL_ROOFING_PROFILE_READ_ONLY}: a Commercial Roofing lead's campaign_notes is its sealed profile; only the import, or a copy assignment on an uncontacted Import lead, may write it`;
+    return commercialRoofingAssignmentAllowed(current, next) || commercialRoofingApprovalAllowed(current, next) ? null
+      : `${COMMERCIAL_ROOFING_PROFILE_READ_ONLY}: a Commercial Roofing lead's campaign_notes is its sealed profile; only the import, a copy assignment, or the owner's SEND_READY approval on an uncontacted Import lead may write it`;
   }
   if (next.includes(CR_SCHEMA_MARKER)) {
     return `${COMMERCIAL_ROOFING_PROFILE_READ_ONLY}: a Commercial Roofing profile is written only by the Commercial Roofing import`;
@@ -180,19 +230,19 @@ function commercialRoofingCampaignNotesRefusal(current = {}, nextNotes) {
 // ── queue guard ──────────────────────────────────────────────────────────────
 // The hard gate at the one place every lead write passes (outreach-state.js
 // applyLeadChange) and at the dashboard's full-row edit: a Commercial Roofing
-// lead moves to Queued only when commercialRoofingSendBlock allows it. Pure.
+// lead moves to Queued only when commercialRoofingQueueBlock allows it. Pure.
 const COMMERCIAL_ROOFING_QUEUE_REFUSED = 'commercial_roofing_queue_refused';
 function commercialRoofingQueueRefusal(current = {}, patch = {}) {
   if (!Object.prototype.hasOwnProperty.call(patch || {}, 'stage') || text(patch.stage) !== 'Queued') return null;
   const after = { ...current, ...patch };
   if (!isCommercialRoofingMarked(current) && !isCommercialRoofingMarked(after)) return null;
-  const block = commercialRoofingSendBlock(after);
+  const block = commercialRoofingQueueBlock(after);
   return block ? `${COMMERCIAL_ROOFING_QUEUE_REFUSED}: ${block}` : null;
 }
 
 module.exports = {
   COMMERCIAL_ROOFING, COMMERCIAL_ROOFING_IDENTITY_TEXTS, COMMERCIAL_ROOFING_PROFILE_READ_ONLY, COMMERCIAL_ROOFING_QUEUE_REFUSED,
-  commercialRoofingLive, setCommercialRoofingLiveForTests,
-  isCommercialRoofingMarked, commercialRoofingSendBlock, commercialRoofingCopyState, commercialRoofingRenderProblem,
-  commercialRoofingAssignmentAllowed, commercialRoofingCampaignNotesRefusal, commercialRoofingQueueRefusal,
+  commercialRoofingLive, setCommercialRoofingLiveForTests, commercialRoofingQueueOpen, setCommercialRoofingQueueOpenForTests,
+  isCommercialRoofingMarked, commercialRoofingSendBlock, commercialRoofingQueueBlock, commercialRoofingReadinessBlock, commercialRoofingCopyState, commercialRoofingRenderProblem,
+  commercialRoofingAssignmentAllowed, commercialRoofingApprovalAllowed, commercialRoofingCampaignNotesRefusal, commercialRoofingQueueRefusal,
 };

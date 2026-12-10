@@ -102,7 +102,7 @@ const assigned = (lead, { variant = 'renewal_list_tx', sendReady = true } = {}) 
   return { ...lead, ...plan.changes[0].patch };
 };
 
-test.afterEach(() => { setInsuranceC1LiveForTests(null); copy.setInsuranceCopyForTests(null); });
+test.afterEach(() => { setInsuranceC1LiveForTests(null); insurance.setInsuranceC1QueueOpenForTests(null); copy.setInsuranceCopyForTests(null); });
 
 // ── Identity: its own campaign, not staffing ────────────────────────────────
 
@@ -120,7 +120,14 @@ test('I1. Insurance Campaign 1 has its own id, family, lead type and template, r
   assert.equal(template.sequenceSteps, 3, 'day 0 / +3 / +7, as Campaign 4');
   assert.equal(template.ready, false);
   assert.match(template.reason, /paused/);
-  assert.deepEqual(campaignVersionsForRoute({ niche: INSURANCE_CAMPAIGN_1.niche }), [], 'a draft version is not offered for routing');
+  // Queueing open, sending paused (owner go-ahead 2026-12-10): the draft
+  // version is offered for queueing only while its queue is open, and its copy
+  // is queueable but never ready.
+  assert.equal(template.queueReady, true, 'queueing only');
+  assert.deepEqual(campaignVersionsForRoute({ niche: INSURANCE_CAMPAIGN_1.niche }).map(v => v.id), [INSURANCE_CAMPAIGN_1.id], 'offered for queueing only while the queue is open');
+  insurance.setInsuranceC1QueueOpenForTests(false);
+  assert.equal(template.queueReady, false);
+  assert.deepEqual(campaignVersionsForRoute({ niche: INSURANCE_CAMPAIGN_1.niche }), [], 'a draft version with its queue closed is not offered for routing');
   assert.ok(!LEAD_TYPE_IDS.includes(INSURANCE_CAMPAIGN_1.niche), 'the legacy import dropdowns are unchanged');
 });
 

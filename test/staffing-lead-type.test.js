@@ -17,7 +17,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { LEAD_TYPES, LEAD_TYPE_IDS, normalizeNiche, leadTypeLabel, isKnownLeadType,
-  routedLeadReady, templateById, campaignVersionsForRoute, validateRoute } = require('../integrations/campaign-routing');
+  routedLeadReady, templateById, campaignVersionsForRoute, validateRoute, ROUTING_LEAD_TYPE_IDS } = require('../integrations/campaign-routing');
 const { CAMPAIGN_VERSIONS, ACTIVE_CAMPAIGN_VERSION, familyForLead,
   activeVersionForLead, coldSendAttribution } = require('../integrations/campaign-versions');
 const { offerForLead } = require('../integrations/offer-config');
@@ -57,7 +57,10 @@ test('B. industrial_staffing is accepted wherever dental and roofing are', () =>
   assert.equal(leadTypeLabel('industrial_staffing'), 'Staffing Agency');
   assert.equal(templateById(STAFFING_CAMPAIGN.emailTemplateId).niche, 'industrial_staffing');
   // The routing-options endpoint serves every registered type, not a hardcoded pair.
-  assert.match(server, /const versions = LEAD_TYPE_IDS\.flatMap/);
+  // ROUTING_LEAD_TYPE_IDS is every registered type plus the ScaleLab campaigns'
+  // own lead types (queue dialog only); LEAD_TYPE_IDS itself is unchanged.
+  assert.match(server, /const versions = ROUTING_LEAD_TYPE_IDS\.flatMap/);
+  assert.deepEqual(ROUTING_LEAD_TYPE_IDS.slice(0, LEAD_TYPE_IDS.length), [...LEAD_TYPE_IDS]);
   assert.match(server, /res\.json\(\{ niches: LEAD_TYPE_IDS,/);
   assert.doesNotMatch(server, /\['dental','roofing'\]/, 'no hardcoded lead-type pair remains');
 });

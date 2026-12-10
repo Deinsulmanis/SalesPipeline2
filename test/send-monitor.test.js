@@ -429,8 +429,11 @@ test('no writes: the feature\'s code calls no send, queue, cap, lead or inbox wr
   assert.match(page, /fetch\(`\/api\/send-monitor\?/);
   // The pure module needs nothing that could write.
   const requires = [...fs.readFileSync(path.join(root, 'integrations/send-monitor.js'), 'utf8').matchAll(/require\('([^']+)'\)/g)].map(m => m[1]).sort();
-  assert.deepEqual(requires, ['./automation-ownership', './business-clock', './campaign-4-share', './campaign-versions', './day-key',
-    './delivery-status', './gmail-sender-capacity', './lead-archive', './send-calendar', './sequence-timing']);
+  // The three campaign modules are read for their marker and live flag only
+  // (queued leads of a paused campaign are no expected send).
+  assert.deepEqual(requires, ['./automation-ownership', './business-clock', './campaign-4-share', './campaign-versions',
+    './commercial-roofing-campaign', './day-key', './delivery-status', './gmail-sender-capacity', './insurance-campaign', './lead-archive',
+    './security-firms-campaign', './send-calendar', './sequence-timing']);
 });
 
 test('the page sits behind the dashboard login and is linked from the dashboard nav', () => {

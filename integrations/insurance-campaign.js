@@ -41,6 +41,7 @@ const {
   SEQUENCE_VARIANT, sequenceCopyVersion, sequenceVarsProblem, sequenceCopyProblem, renderInsuranceSequence,
 } = require('./insurance-campaign-1-sequence');
 const { appendStaffingComplianceFooter, staffingSenderIdentity, staffingComplianceError } = require('./staffing-compliance');
+const { isSendReadyApprovalReseal } = require('./send-ready-approval-reseal');
 
 // Paused. Turning it on is a reviewed source change (docs/insurance-campaign-1.md).
 const INSURANCE_C1_LIVE = false;
@@ -51,6 +52,20 @@ function insuranceC1Live() {
 /** Tests only: model the campaign live (true) or paused (false); null restores the source value. */
 function setInsuranceC1LiveForTests(value) {
   liveOverride = value === null ? null : Boolean(value);
+}
+
+// Queueing open, sending paused (owner go-ahead 2026-12-10): a SEND_READY lead
+// may be queued from the outreach screen, and it still cannot send while the
+// campaign is paused (insuranceSendBlock is unchanged). Closing the queue again
+// is a reviewed source change.
+const INSURANCE_C1_QUEUE_OPEN = true;
+let queueOpenOverride = null;
+function insuranceC1QueueOpen() {
+  return queueOpenOverride === null ? INSURANCE_C1_QUEUE_OPEN : queueOpenOverride;
+}
+/** Tests only: model the queue open (true) or closed (false); null restores the source value. */
+function setInsuranceC1QueueOpenForTests(value) {
+  queueOpenOverride = value === null ? null : Boolean(value);
 }
 
 const INSURANCE_CAMPAIGN_1 = Object.freeze({
@@ -67,6 +82,8 @@ const INSURANCE_CAMPAIGN_1 = Object.freeze({
   owner: 'scalelab',
   get status() { return insuranceC1Live() ? 'approved' : 'draft'; },
   get ready() { return insuranceC1Live(); },
+  // Queueable (never sendable) while the campaign is paused and its queue is open.
+  get queueReady() { return insuranceC1Live() || insuranceC1QueueOpen(); },
 });
 
 const text = value => String(value == null ? '' : value).trim();
@@ -110,6 +127,29 @@ function assignedRenderProblem(read) {
  */
 function insuranceSendBlock(lead = {}) {
   if (!isInsuranceMarked(lead)) return null;
+  const notReady = insuranceReadinessBlock(lead);
+  if (notReady) return notReady;
+  if (!insuranceC1Live()) return `${INSURANCE_CAMPAIGN_1.name} is paused`;
+  return null;
+}
+
+/**
+ * Why an insurance-marked lead may not be QUEUED, or null (null for every
+ * other lead): the same checks as insuranceSendBlock up to and including the
+ * owner's SEND_READY approval, then the campaign live or its queue open.
+ * Queueing is preparation only: delivery still answers to insuranceSendBlock,
+ * which refuses every lead while the campaign is paused.
+ */
+function insuranceQueueBlock(lead = {}) {
+  if (!isInsuranceMarked(lead)) return null;
+  const notReady = insuranceReadinessBlock(lead);
+  if (notReady) return notReady;
+  if (!insuranceC1Live() && !insuranceC1QueueOpen()) return `${INSURANCE_CAMPAIGN_1.name} is paused`;
+  return null;
+}
+
+/** The checks queueing and sending share, in order; null when they all pass. Marked leads only. */
+function insuranceReadinessBlock(lead) {
   if (text(lead.campaign) !== INSURANCE_CAMPAIGN_1.name
     || text(lead.emailTemplateId) !== INSURANCE_CAMPAIGN_1.emailTemplateId
     || text(lead.intendedCampaignVersion) !== INSURANCE_CAMPAIGN_1.id
@@ -131,7 +171,6 @@ function insuranceSendBlock(lead = {}) {
   const renderProblem = assignedRenderProblem(read);
   if (renderProblem) return `Insurance Campaign 1 lead cannot be rendered: ${renderProblem}`;
   if (read.profile.review_status !== REVIEW_STATUS.SEND) return 'Insurance Campaign 1 lead is REVIEW READY, not SEND READY';
-  if (!insuranceC1Live()) return `${INSURANCE_CAMPAIGN_1.name} is paused`;
   return null;
 }
 
@@ -201,9 +240,10 @@ function insuranceCatchAllsLast(leads = []) {
 // version, review status and who assigned it), on a lead that has never been
 // contacted and is still in Import. Assigning a variant needs a slot that holds
 // copy, and pins that slot's version. Assigning the sequence (sequence_1) needs
-// its values to fill it and never seals SEND_READY: the owner's approval for a
-// sequence lead is a later, reviewed change. No writer can put an insurance
-// profile on any other lead.
+// its values to fill it and never seals SEND_READY. The owner's approval of a
+// sequence lead is its own re-seal: the same profile with only review_status
+// moved from REVIEW_READY to SEND_READY, on a never-contacted Import lead
+// whose copy renders. No writer can put an insurance profile on any other lead.
 const INSURANCE_PROFILE_READ_ONLY = 'insurance_campaign_1_profile_read_only';
 
 function insuranceAssignmentAllowed(current = {}, next) {
@@ -218,13 +258,21 @@ function insuranceAssignmentAllowed(current = {}, next) {
   return true;
 }
 
+/** Is `next` exactly the owner's SEND_READY approval of `current`'s profile? Pure. */
+function insuranceApprovalAllowed(current = {}, next) {
+  const before = readInsuranceProfile(current, { campaignId: INSURANCE_CAMPAIGN_1.id });
+  const after = readInsuranceProfile({ campaign_notes: next }, { campaignId: INSURANCE_CAMPAIGN_1.id });
+  if (!isSendReadyApprovalReseal({ current, before, after, reviewStatus: REVIEW_STATUS })) return false;
+  return assignedCopyExists(after.variant, after.copyVersion) && !assignedRenderProblem(after);
+}
+
 /** Why writing `nextNotes` over `current`'s campaign_notes is refused, or null. Pure. */
 function insuranceCampaignNotesRefusal(current = {}, nextNotes) {
   const next = String(nextNotes ?? '');
   if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
   if (isInsuranceMarked(current)) {
-    return insuranceAssignmentAllowed(current, next) ? null
-      : `${INSURANCE_PROFILE_READ_ONLY}: an Insurance Campaign 1 lead's campaign_notes is its sealed profile; only a copy assignment on an uncontacted Import lead may re-seal it`;
+    return insuranceAssignmentAllowed(current, next) || insuranceApprovalAllowed(current, next) ? null
+      : `${INSURANCE_PROFILE_READ_ONLY}: an Insurance Campaign 1 lead's campaign_notes is its sealed profile; only a copy assignment or the owner's SEND_READY approval on an uncontacted Import lead may re-seal it`;
   }
   if (next.includes(INS_SCHEMA_MARKER)) {
     return `${INSURANCE_PROFILE_READ_ONLY}: an Insurance Campaign 1 profile is written only by the Insurance Campaign 1 import`;
@@ -235,7 +283,7 @@ function insuranceCampaignNotesRefusal(current = {}, nextNotes) {
 // ── queue guard ──────────────────────────────────────────────────────────────
 // The hard gate, at the one place every lead write passes (outreach-state.js
 // applyLeadChange) and at the dashboard's stage endpoints: an Insurance
-// Campaign 1 lead moves to Queued only when insuranceSendBlock allows it. A
+// Campaign 1 lead moves to Queued only when insuranceQueueBlock allows it. A
 // lead with no assigned copy variant therefore stays where it is, "Awaiting
 // copy", whichever path asks. Pure.
 const INSURANCE_QUEUE_REFUSED = 'insurance_campaign_1_queue_refused';
@@ -243,7 +291,7 @@ function insuranceQueueRefusal(current = {}, patch = {}) {
   if (!Object.prototype.hasOwnProperty.call(patch || {}, 'stage') || text(patch.stage) !== 'Queued') return null;
   const after = { ...current, ...patch };
   if (!isInsuranceMarked(current) && !isInsuranceMarked(after)) return null;
-  const block = insuranceSendBlock(after);
+  const block = insuranceQueueBlock(after);
   return block ? `${INSURANCE_QUEUE_REFUSED}: ${block}` : null;
 }
 
@@ -297,9 +345,9 @@ function validateInsuranceEmail({ subject, body, core, leadId, step: stepInput, 
 
 module.exports = {
   INSURANCE_CAMPAIGN_1, INSURANCE_C1_HOOKS, INSURANCE_PROFILE_READ_ONLY,
-  insuranceC1Live, setInsuranceC1LiveForTests,
-  isInsuranceMarked, isInsuranceTemplateId, insuranceSendBlock, insuranceCopyState, insuranceRenderProblem,
+  insuranceC1Live, setInsuranceC1LiveForTests, insuranceC1QueueOpen, setInsuranceC1QueueOpenForTests,
+  isInsuranceMarked, isInsuranceTemplateId, insuranceSendBlock, insuranceQueueBlock, insuranceReadinessBlock, insuranceCopyState, insuranceRenderProblem,
   isInsuranceCatchAll, insuranceCatchAllsLast,
-  insuranceAssignmentAllowed, insuranceCampaignNotesRefusal, INSURANCE_QUEUE_REFUSED, insuranceQueueRefusal,
+  insuranceAssignmentAllowed, insuranceApprovalAllowed, insuranceCampaignNotesRefusal, INSURANCE_QUEUE_REFUSED, insuranceQueueRefusal,
   renderInsuranceEmail, validateInsuranceEmail, hookHasCopy,
 };
