@@ -22,6 +22,7 @@
  * capacity whatever the numbers say, and its reservation holds nothing back.
  */
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
 const { getClient, listClients, resolveClientId } = require('./registry');
 const { clientSendBlock } = require('./send-policy');
 const { tenantOf } = require('./email-scope');
@@ -38,7 +39,7 @@ const nonNegative = value => Math.max(0, value);
  * before managed clients existed was ScaleLab's, and uncertainty must never
  * turn a real send into free capacity.
  */
-function clientSendCountsToday(activities = [], { dayKey, leadsById = new Map(), timeZone = 'America/Vancouver', defaultClientId } = {}) {
+function clientSendCountsToday(activities = [], { dayKey, leadsById = new Map(), timeZone = BUSINESS_TIMEZONE, defaultClientId } = {}) {
   const fallback = defaultClientId || listClients().find(client => client.isDefault).id;
   const counts = new Map();
   const seen = new Set();

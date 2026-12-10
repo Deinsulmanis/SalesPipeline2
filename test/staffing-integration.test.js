@@ -139,7 +139,7 @@ test('I. staffing replies are answered from staffing offer facts', () => {
   assert.equal(offer.id, STAFFING_CAMPAIGN.id);
   assert.equal(offer.targetCustomer, 'industrial staffing agencies');
   assert.ok(offer.approvedClaims.some(c => /employer acquisition, not candidate sourcing/i.test(c)));
-  assert.ok(offer.approvedClaims.some(c => /no qualified employer meetings.*no meeting fees/i.test(c)));
+  assert.ok(offer.approvedClaims.includes(require('../guarantee').OFFER_STATEMENT), 'the owner offer wording, verbatim');
   assert.ok(OFFERS.industrial_staffing, 'a staffing offer family is registered');
 });
 
@@ -235,7 +235,7 @@ test('R. a ready but paused staffing campaign cannot pass the routing gate', () 
     inboxes: [{ id: 'primary', email: 'd@x.ca', sendEligible: true, deliveryImplemented: true }] }).ok, true);
   assert.equal(validateCampaignVersionRoute({ niche: 'industrial_staffing',
     emailTemplateId: STAFFING_CAMPAIGN.emailTemplateId, campaignVersionId: STAFFING_CAMPAIGN.id }).ok, true);
-  assert.equal(campaignVersionsForRoute({ niche: 'industrial_staffing' }).length, 3, 'V1, Staffing Outreach Campaign 2 and Industrial Campaign 3 can be selected');
+  assert.equal(campaignVersionsForRoute({ niche: 'industrial_staffing' }).length, 4, 'V1, Staffing Outreach Campaign 2, Industrial Campaign 3 and HOLD Company Test can be selected');
 });
 
 test('S. importing alone leaves a lead unqueued and unroutable', () => {

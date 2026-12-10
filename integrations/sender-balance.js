@@ -38,6 +38,7 @@
 // Follow-ups are counted, never moved: a follow-up belongs to the mailbox that
 // sent step 1, and that is decided by delivered-message evidence elsewhere.
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { allowedForLead, sentSenderEvidence, senderCountsToday } = require('./gmail-sender-routing');
 const { isStaffingOnlySender } = require('./gmail-inbox-registry');
 const { normalizeNiche, validateRoute, routedLeadReady } = require('./campaign-routing');
@@ -205,13 +206,13 @@ function remainingWindowCapacity(sender, planningDayKey, now) {
   if (now === undefined) return Infinity;
   const date = new Date(now);
   if (!Number.isFinite(date.getTime())) throw new Error('invalid sender planning clock');
-  const today = date.toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const today = date.toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   if (planningDayKey > today) return Infinity;
   if (planningDayKey < today) return 0;
   const owner = resolveSenderClient(sender);
   if (!owner.ok) throw new Error('sender planning client is unresolved');
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone: owner.clientId === 'jole' ? 'America/Chicago' : 'America/Vancouver',
+    timeZone: owner.clientId === 'jole' ? 'America/Chicago' : BUSINESS_TIMEZONE,
     weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatToParts(date).filter(part => part.type !== 'literal').map(part => [part.type, part.value]));
   if (['Sat', 'Sun'].includes(parts.weekday)) return 0;
@@ -232,7 +233,7 @@ function senderWorkload(input) {
   const ctx = planContext(input);
   const inboxes = routeInboxes(senders);
   const horizon = Number(input.horizon ?? Date.now());
-  const planningDayKey = new Date(horizon).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  const planningDayKey = new Date(horizon).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
   // Keep the full activity snapshot: a mailbox's usage is shared across clients.
   // A future planning day naturally starts at zero; today's usage must not
   // strand uncontacted leads on an inbox that has already reached its cap.
@@ -434,7 +435,7 @@ function assignBatch({ batch = [], input }) {
 
 /** End of the next Pacific send day (11:59:59 PT), the follow-up horizon. */
 function nextSendDayHorizon(now = new Date()) {
-  const pacific = new Date(now.toLocaleString('en-US', { timeZone: 'America/Vancouver' }));
+  const pacific = new Date(now.toLocaleString('en-US', { timeZone: BUSINESS_TIMEZONE }));
   const offsetMs = now.getTime() - pacific.getTime();
   const day = new Date(pacific);
   // Once the last window (11:30) has started, today's sending is spoken for.

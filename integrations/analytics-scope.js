@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { calendarDay } = require('./day-key');
 
 /**
@@ -21,10 +22,10 @@ const { calendarDay } = require('./day-key');
 
 const { outreachBlockForLead, RETIRED_OFFERS, completedCampaigns } = require('./lead-archive');
 const { CAMPAIGN_VERSIONS } = require('./campaign-versions');
-const { retractedBounceEventIds } = require('./delivery-status');
+const { retractedBounceEventIds, DELIVERY_FAILED_EVENT } = require('./delivery-status');
 
 const ANALYTICS_SCOPE = Object.freeze({ ACTIVE: 'active', HISTORICAL: 'historical' });
-const REPORTING_TIMEZONE = 'America/Vancouver';
+const REPORTING_TIMEZONE = BUSINESS_TIMEZONE;
 
 function parseAnalyticsScope(value) {
   return String(value || '').trim().toLowerCase() === ANALYTICS_SCOPE.HISTORICAL
@@ -67,9 +68,18 @@ function liveCampaignVersions() {
     .map(version => version.id);
 }
 
-/** The default campaign for "Current campaign" views, or '' when none is live. */
+/**
+ * The default campaign for "Current campaign" views, or '' when none is live:
+ * the most recently activated live version (registry order breaks ties and
+ * covers versions without an activation time), so a newer campaign takes over
+ * the default as soon as it goes live.
+ */
 function currentLiveCampaignVersion() {
-  return liveCampaignVersions()[0] || '';
+  const live = liveCampaignVersions();
+  const activated = id => Date.parse(CAMPAIGN_VERSIONS[id]?.activatedAt || '');
+  const ranked = live.map((id, index) => ({ id, index, at: activated(id) }))
+    .sort((a, b) => (Number.isFinite(b.at) ? b.at : -Infinity) - (Number.isFinite(a.at) ? a.at : -Infinity) || a.index - b.index);
+  return ranked[0]?.id || '';
 }
 
 /**
@@ -106,20 +116,30 @@ function parseMetadata(value) {
  *   sentToday                the same, Vancouver day of `now`, for active leads
  *   repliedLeads             leads with an inbound message observed on the inbox
  *   bouncedLeads             leads with a bounce attributed to the inbox
+ *   deliveryFailedLeads      leads with any FINAL delivery failure on the inbox:
+ *                            hard bounces (not retracted), policy refusals,
+ *                            final temporary failures and code-less gateway
+ *                            failures. Delay notices and our own sender-auth
+ *                            failures are not counted.
+ *   bounceRate / deliveryFailureRate  those leads per first send (lead grain)
  *   queued / inSequence      active workload assigned to the inbox
  *
  * replyCategoryByLead maps a lead to its canonical reply category so
  * genuine/positive use the same classification as every other surface.
  */
-function buildSenderAnalytics({ leads = [], activities = [], senders = [], replyCategoryByLead = new Map(), now = new Date() } = {}) {
+function buildSenderAnalytics({ leads = [], activities = [], senders = [], replyCategoryByLead = new Map(), now = new Date(), holds = new Map() } = {}) {
   const active = leads.filter(isActiveOutreachLead);
   const activeIds = new Set(active.map(lead => lead.id));
   const today = vancouverDay(now);
   const rows = new Map(senders.map(sender => [sender.id, {
     id: sender.id, email: sender.email || '', dailyLimit: Number(sender.dailyLimit) || 0,
-    staffingOnly: Boolean(sender.staffingOnly), status: sender.status || '',
+    staffingOnly: Boolean(sender.staffingOnly),
+    // A cold hold (COLD_SENDER_HOLDS) overrides the registry status: the inbox
+    // cannot cold-send, so it reads as archived / held, not active or paused.
+    status: holds.has(sender.id) ? (/archived/.test(holds.get(sender.id)) ? 'archived' : 'held') : (sender.status || ''),
+    coldHold: holds.get(sender.id) || null,
     firstSends: 0, followUps: 0, sentToday: 0,
-    repliedLeads: new Set(), genuineReplyLeads: new Set(), positiveLeads: new Set(), bouncedLeads: new Set(),
+    repliedLeads: new Set(), genuineReplyLeads: new Set(), positiveLeads: new Set(), bouncedLeads: new Set(), deliveryFailedLeads: new Set(),
     queued: 0, inSequence: 0,
   }]));
   const seenMessages = new Set();
@@ -146,6 +166,9 @@ function buildSenderAnalytics({ leads = [], activities = [], senders = [], reply
     } else if (type === 'email_bounced') {
       if (retractedBounces.has(String(row.eventId || ''))) continue;
       entry.bouncedLeads.add(leadId);
+      entry.deliveryFailedLeads.add(leadId);
+    } else if (type === DELIVERY_FAILED_EVENT) {
+      if (meta.finalFailure === true) entry.deliveryFailedLeads.add(leadId);
     }
   }
   for (const lead of active) {
@@ -157,21 +180,27 @@ function buildSenderAnalytics({ leads = [], activities = [], senders = [], reply
   const result = [...rows.values()].map(entry => {
     const sends = entry.firstSends + entry.followUps;
     return {
-      id: entry.id, email: entry.email, status: entry.status, dailyLimit: entry.dailyLimit, staffingOnly: entry.staffingOnly,
-      sentToday: entry.sentToday, remainingToday: Math.max(0, entry.dailyLimit - entry.sentToday),
+      id: entry.id, email: entry.email, status: entry.status, coldHold: entry.coldHold, dailyLimit: entry.dailyLimit, staffingOnly: entry.staffingOnly,
+      sentToday: entry.sentToday, remainingToday: entry.status === 'active' ? Math.max(0, entry.dailyLimit - entry.sentToday) : 0,
       firstSends: entry.firstSends, followUps: entry.followUps, sends,
       repliedLeads: entry.repliedLeads.size, genuineReplyLeads: entry.genuineReplyLeads.size,
       positiveLeads: entry.positiveLeads.size, bouncedLeads: entry.bouncedLeads.size,
+      deliveryFailedLeads: entry.deliveryFailedLeads.size,
       queued: entry.queued, inSequence: entry.inSequence,
       genuineReplyRate: safePercent(entry.genuineReplyLeads.size, entry.firstSends - entry.bouncedLeads.size),
       bounceRate: safePercent(entry.bouncedLeads.size, entry.firstSends),
+      deliveryFailureRate: safePercent(entry.deliveryFailedLeads.size, entry.firstSends),
     };
   });
   const totals = result.reduce((sum, row) => {
-    for (const key of ['dailyLimit', 'sentToday', 'firstSends', 'followUps', 'sends', 'repliedLeads', 'genuineReplyLeads',
-      'positiveLeads', 'bouncedLeads', 'queued', 'inSequence']) sum[key] = (sum[key] || 0) + row[key];
+    for (const key of ['sentToday', 'firstSends', 'followUps', 'sends', 'repliedLeads', 'genuineReplyLeads',
+      'positiveLeads', 'bouncedLeads', 'deliveryFailedLeads', 'queued', 'inSequence']) sum[key] = (sum[key] || 0) + row[key];
+    // Capacity counts only inboxes that can send today: active and not held.
+    sum.dailyLimit = (sum.dailyLimit || 0) + (row.status === 'active' ? row.dailyLimit : 0);
     return sum;
   }, {});
+  totals.bounceRate = safePercent(totals.bouncedLeads || 0, totals.firstSends || 0);
+  totals.deliveryFailureRate = safePercent(totals.deliveryFailedLeads || 0, totals.firstSends || 0);
   return { scope: ANALYTICS_SCOPE.ACTIVE, day: today, senders: result, totals };
 }
 

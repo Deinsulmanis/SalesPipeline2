@@ -26,7 +26,7 @@
 // that sends. SAME_TOUCH_RECOVERY_ENABLED (default off) is reported by the plan
 // so a future executor has one switch to read; flipping it alone sends nothing.
 
-const { DELIVERY_FAILED_EVENT } = require('./delivery-status');
+const { DELIVERY_FAILED_EVENT, deliveryBlocksLaterTouches } = require('./delivery-status');
 
 const FAILED_TOUCH_EVENT = 'sender_auth_failed_touch_reconciled';
 const SENDER_AUTH_FAILURE_EVENT = 'sender_auth_delivery_failure';
@@ -113,7 +113,7 @@ function provenFailedTouches(activities = [], leadId) {
   for (const row of rows) {
     if (row.eventType !== DELIVERY_FAILED_EVENT) continue;
     const m = meta(row);
-    if (m.finalFailure !== true || m.blocksLaterTouches !== true) continue;
+    if (m.finalFailure !== true || !deliveryBlocksLaterTouches(m)) continue;
     const step = Number(m.step);
     out.push({ step: Number.isInteger(step) && step >= 1 ? step : null, originalGmailMessageId: String(m.originalGmailMessageId || ''),
       originalGmailThreadId: String(m.originalGmailThreadId || ''), originalSendAt: m.originalSendAt || '',

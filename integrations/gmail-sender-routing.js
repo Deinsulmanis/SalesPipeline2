@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const {
   parseRegistry, withDefaultInboxes, parseRuntimeOverlay, applySenderRuntime, isStaffingOnlySender,
 } = require('./gmail-inbox-registry');
@@ -196,7 +197,7 @@ function senderCountsToday(activities = [], dayKey) {
   const seen = new Set();
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
-    const occurredDay = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+    const occurredDay = row.occurredAt ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
     if (dayKey && occurredDay !== dayKey) continue;
     const eventKey = String(row.eventId || `${row.leadId}:${row.eventType}:${row.occurredAt}:${row.metadata || ''}`);
     if (seen.has(eventKey)) continue;
@@ -216,7 +217,7 @@ function successfulSendCountToday(activities = [], dayKey) {
   for (const row of activities) {
     if (!SUCCESSFUL_SEND_EVENTS.includes(String(row.eventType || ''))) continue;
     const occurredDay = row.occurredAt
-      ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+      ? new Date(row.occurredAt).toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
     if (dayKey && occurredDay !== dayKey) continue;
     const eventKey = String(row.eventId || `${row.leadId}:${row.eventType}:${row.occurredAt}:${row.metadata || ''}`);
     if (seen.has(eventKey)) continue;

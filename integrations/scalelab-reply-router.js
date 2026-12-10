@@ -7,9 +7,11 @@ const { isArchivedLead } = require('./lead-archive');
 const { displayStageFor } = require('./cold-call-pipeline');
 const { resolvePromotionIdentity, promotionSuppressionReason } = require('./promotion-policy');
 const { hasManualHold, resumeAtFromNotes } = require('./pipeline-state');
+const { assumedRecontactDate } = require('./recontact-date');
 
 const TASK_EVENT = 'scalelab_reply_follow_up_task';
-const ROUTABLE = new Set(['interest', 'meeting_request', 'reschedule_request', 'information_request', 'pricing_request', 'future_contact']);
+const ROUTABLE = new Set(['interest', 'meeting_request', 'reschedule_request', 'information_request', 'pricing_request',
+  'future_contact', 'sample_list_request']);
 const FINAL_STEPS = new Set(['complete', 'review']);
 const POLICY_VERSION = 'scalelab_follow_up_v1';
 const skillPath = join(__dirname, '..', 'docs', 'skills', 'scalelab-crm-routing', 'SKILL.md');
@@ -50,10 +52,14 @@ function planScaleLabRoute(candidate, { lead, boards, suppressed, twins = 1, new
   if (resumeAtFromNotes(lead.notes) !== null) return { action: 'review', reason: 'existing_reactivation' };
   if (newer || candidate.historical) return { action: 'review', reason: 'stale_or_recovered_message' };
   if (!ROUTABLE.has(candidate.verdict.intent)) return { action: 'review', reason: candidate.verdict.intent };
-  if (candidate.verdict.intent === 'future_contact' && Date.parse(candidate.verdict.revisitDate) <= Date.parse(candidate.at)) {
+  // A stated date must be in the future. No date at all: the task is due in
+  // 30 days and marked "date assumed" (booking flow, 2026-11-30).
+  const statedDate = candidate.verdict.intent === 'future_contact' ? candidate.verdict.revisitDate : null;
+  if (statedDate && !(Date.parse(statedDate) > Date.parse(candidate.at))) {
     return { action: 'review', reason: 'recontact_date_not_proven' };
   }
-  if (candidate.verdict.intent === 'future_contact' && !Number.isFinite(Date.parse(candidate.verdict.revisitDate))) {
+  const assumedDate = candidate.verdict.intent === 'future_contact' && !statedDate ? assumedRecontactDate(candidate.at) : '';
+  if (candidate.verdict.intent === 'future_contact' && !statedDate && !assumedDate) {
     return { action: 'review', reason: 'recontact_date_not_proven' };
   }
   if (!Array.isArray(boards) || twins !== 1) return { action: 'review', reason: 'board_identity_unavailable' };
@@ -65,7 +71,8 @@ function planScaleLabRoute(candidate, { lead, boards, suppressed, twins = 1, new
   }
   return { action: board ? 'attach_task' : 'create_follow_up', boardId: board?.id || `CE-${lead.id}`,
     priorStage: board?.stage || null, targetStage: board?.stage || 'follow_up',
-    dueAt: candidate.verdict.intent === 'future_contact' ? candidate.verdict.revisitDate : candidate.at };
+    dueAt: candidate.verdict.intent === 'future_contact' ? (statedDate || assumedDate) : candidate.at,
+    ...(assumedDate ? { dateAssumed: true } : {}) };
 }
 
 function loadRoutingPolicy() {
@@ -123,7 +130,9 @@ async function executeScaleLabRoute(candidate, { store, readState, hold, appendC
     company: state.lead.company, occurredAt: candidate.at, subject: 'ScaleLab follow-up task',
     content: '', metadata: JSON.stringify({ clientId: 'scalelab', routingActionId: candidate.id,
       inboundMessageId: candidate.messageId, sourceEventId: candidate.eventId, intent: candidate.verdict.intent,
-      dueAt: initial.dueAt, owner: 'human', autoSendAllowed: false, policyVersion: POLICY_VERSION }) });
+      dueAt: initial.dueAt, ...(initial.dateAssumed ? { dateAssumed: true } : {}),
+      owner: 'human', autoSendAllowed: false, policyVersion: POLICY_VERSION,
+      campaign: String(state.lead.campaign || '') }) });
   return store.advance(record, 'complete', { boardId: state.plan.boardId, stage: state.plan.targetStage });
 }
 

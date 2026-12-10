@@ -6,6 +6,7 @@ const express = require('express');
 const fs = require('node:fs');
 const path = require('node:path');
 const { clientOutreachView } = require('../integrations/clients/outreach-view');
+const { getClient } = require('../integrations/clients/registry');
 const { buildJoleDailyReport, createJoleDailyReportService, due, reportDate, reportPeriod, REPORT_TITLE } = require('../integrations/clients/daily-report');
 const { createMemoryDailyReportStore, createSupabaseDailyReportStore } = require('../integrations/clients/daily-report-store');
 const { registerClientRoutes } = require('../integrations/clients/routes');
@@ -61,7 +62,7 @@ const filterOutreachRows = new Function('matchesSenderFilter', 'GENUINE_REPLY_CA
 
 test('mixed corpus: both tenant projections isolate leads, totals, replies, senders, campaigns, opens and search/page inputs', () => {
   const jole = clientOutreachView(dataset, 'jole', senders, 'America/Chicago');
-  const scale = clientOutreachView(dataset, 'scalelab', senders, 'America/Vancouver');
+  const scale = clientOutreachView(dataset, 'scalelab', senders, getClient('scalelab').timezone);
   assert.deepEqual(jole.rows.map(row => row.id), ['j1', 'j2']);
   assert.deepEqual(scale.rows.map(row => row.id), ['s1', 's2']);
   assert.equal(jole.counts.total, 2);

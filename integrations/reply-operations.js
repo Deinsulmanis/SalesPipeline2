@@ -233,7 +233,9 @@ function deriveReplyOperation(lead = {}, {
   if (resolved.state === REPLY_STATE.CONTACT_CHANGE_REVIEW) {
     return operation({
       action: REPLY_ACTION.CONTACT_CHANGE_REVIEW,
-      reason: 'a new mailbox was proposed and needs human approval before use',
+      reason: resolved.subtype === 'contact_departed'
+        ? 'the contact has left the company; a person decides whether to replace them, nothing is mailed'
+        : 'a new mailbox was proposed and needs human approval before use',
       owner: ACTION_OWNER.HUMAN, waitingOn: WAITING_ON.HUMAN_REVIEW,
       priority: PRIORITY.NORMAL, requiresHumanReview: true,
       evidence: { ...evidence, proposedEmail: resolved.proposedEmail || null,

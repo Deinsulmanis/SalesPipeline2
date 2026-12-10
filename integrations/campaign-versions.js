@@ -11,12 +11,21 @@ const { staffingLaunchState, staffingCampaign2Open, STAFFING_CAMPAIGN_2_SEND_NOT
 const {
   STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_2, STAFFING_CAMPAIGN_V2, staffingV2Live, isStaffingV2Marked,
   STAFFING_CAMPAIGN_V4, staffingV4Live, isStaffingV4Marked,
+  STAFFING_CAMPAIGN_C4, staffingC4Live, isCampaign4Marked,
 } = require('./staffing-campaign');
 const { readStaffingV4Profile } = require('./staffing-v4-profile');
+const { readC4Profile } = require('./campaign-4-profile');
+const { INSURANCE_CAMPAIGN_1, insuranceC1Live, insuranceC1QueueOpen, isInsuranceMarked } = require('./insurance-campaign');
+const { readInsuranceProfile } = require('./insurance-campaign-1-profile');
+const { COMMERCIAL_ROOFING, COMMERCIAL_ROOFING_IDENTITY_TEXTS, commercialRoofingLive, commercialRoofingQueueOpen, isCommercialRoofingMarked } = require('./commercial-roofing-campaign');
+const { SECURITY_FIRMS, SECURITY_FIRMS_IDENTITY_TEXTS, securityFirmsLive, securityFirmsQueueOpen, isSecurityFirmsMarked } = require('./security-firms-campaign');
+const { resolveV4CopyVersion } = require('./staffing-v4-copy-version');
 function staffingCampaign2Status() {
   const launch = staffingLaunchState().status;
   return launch === 'active' && !staffingCampaign2Open() ? 'approved' : launch;
 }
+const STAFFING_CAMPAIGN_V4_ACTIVATED_AT = '2026-11-20T15:00:00.000Z';
+
 const CAMPAIGN_VERSIONS = Object.freeze({
   [STAFFING_CAMPAIGN.id]: Object.freeze({
     id: STAFFING_CAMPAIGN.id, label: STAFFING_CAMPAIGN.name, niche: STAFFING_CAMPAIGN.niche,
@@ -64,8 +73,85 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     personalizationStrategy: STAFFING_CAMPAIGN_V4.personalizationStrategy,
     subjectStrategy: 'industrial_staffing_v4_variant_subject', offerVersion: 'employer_meetings_performance_v1',
     get status() { return staffingV4Live() ? staffingLaunchState().status : 'draft'; },
-    activatedAt: null,
+    // Owner approval 2026-11-20; first Email 1 sent 2026-11-20 07:01 America/Vancouver.
+    get activatedAt() { return this.status === 'active' ? STAFFING_CAMPAIGN_V4_ACTIVATED_AT : null; },
     meaning: 'Industrial Campaign 3: one campaign whose Email 1 is chosen from six approved variants by verified evidence (employer ads, internal sales hiring, expansion, new commercial leader, candidate ads, specialization), with shared Emails 2 and 3.',
+  }),
+  // Campaign 4 "HOLD Company Test" (owner brief 2026-11-27): the HOLD reply-test
+  // cohort, sent Campaign 3's copy v2 exactly (same variants, selector, Emails 2
+  // and 3). Every send records campaignVersion hold_company_test_campaign_4 and
+  // its variant (hold_company_test_c4_e1_v2_copy_c, ...), so its replies are
+  // measured apart from Campaign 3. Live, it follows the shared staffing launch gate.
+  [STAFFING_CAMPAIGN_C4.id]: Object.freeze({
+    id: STAFFING_CAMPAIGN_C4.id, label: STAFFING_CAMPAIGN_C4.name, niche: STAFFING_CAMPAIGN_C4.niche,
+    emailTemplateId: STAFFING_CAMPAIGN_C4.emailTemplateId, family: 'industrial_staffing',
+    copyVersion: 'hold_company_test_c4_e1', followUpCopyVersion: 'hold_company_test_c4_follow_up',
+    personalizationStrategy: STAFFING_CAMPAIGN_C4.personalizationStrategy,
+    subjectStrategy: 'hold_company_test_c4_subject', offerVersion: 'employer_meetings_performance_v1',
+    get status() { return staffingC4Live() ? staffingLaunchState().status : 'draft'; },
+    // The measurement boundary is set by a reviewed change after the first send.
+    activatedAt: null,
+    meaning: 'Campaign 4 HOLD Company Test: the HOLD-gate reply test cohort, sent Campaign 3 copy v2 exactly: the evidence-selected Email 1 variant and the shared Emails 2 and 3, including the sample-list offer.',
+  }),
+  // Insurance Campaign 1 (owner brief 2026-11-29): ScaleLab's outreach to
+  // independent commercial P&C insurance agencies. Its own family, lead type,
+  // template, sealed profile and copy module (an empty shell today). Draft while
+  // the campaign is paused (insurance-campaign.js INSURANCE_C1_LIVE), so no send
+  // can be attributed to it. Every send would record campaignVersion
+  // insurance_campaign_1 and its hook variant, apart from Campaigns 3 and 4.
+  [INSURANCE_CAMPAIGN_1.id]: Object.freeze({
+    id: INSURANCE_CAMPAIGN_1.id, label: INSURANCE_CAMPAIGN_1.name, niche: INSURANCE_CAMPAIGN_1.niche,
+    emailTemplateId: INSURANCE_CAMPAIGN_1.emailTemplateId, family: INSURANCE_CAMPAIGN_1.family,
+    copyVersion: 'insurance_c1_e1', followUpCopyVersion: 'insurance_c1_follow_up',
+    personalizationStrategy: INSURANCE_CAMPAIGN_1.personalizationStrategy,
+    subjectStrategy: 'insurance_c1_subject', offerVersion: INSURANCE_CAMPAIGN_1.offerVersion,
+    get status() { return insuranceC1Live() ? 'active' : 'draft'; },
+    // Queueing open, sending paused (owner go-ahead 2026-12-10): routing may
+    // offer this version for queueing while it is still draft. Status stays
+    // draft, so no send, analytics default or attribution treats it as live.
+    get queueOpen() { return insuranceC1QueueOpen(); },
+    // The measurement boundary is set by a reviewed change after the first send.
+    activatedAt: null,
+    meaning: 'Insurance Campaign 1: independent commercial P&C insurance agencies, one Email 1 variant per hook (renewal list by market, or hiring growth) with Emails 2 and 3, assigned per lead with its copy version pinned. Paused, with no copy written yet.',
+  }),
+  // Commercial Roofing (owner brief 2026-12-05): ScaleLab's outreach to US
+  // commercial roofing contractors. Its own family, lead type, template and
+  // sealed profile; not the retired roofing-survey offer (no identifier of that
+  // offer appears here). Draft while the campaign is paused
+  // (commercial-roofing-campaign.js COMMERCIAL_ROOFING_LIVE) and has no copy, so
+  // no send can be attributed to it.
+  [COMMERCIAL_ROOFING.id]: Object.freeze({
+    id: COMMERCIAL_ROOFING.id, label: COMMERCIAL_ROOFING.name, niche: COMMERCIAL_ROOFING.niche,
+    emailTemplateId: COMMERCIAL_ROOFING.emailTemplateId, family: COMMERCIAL_ROOFING.family,
+    copyVersion: 'commercial_roofing_e1', followUpCopyVersion: 'commercial_roofing_follow_up',
+    personalizationStrategy: COMMERCIAL_ROOFING.personalizationStrategy,
+    subjectStrategy: 'commercial_roofing_subject', offerVersion: COMMERCIAL_ROOFING.offerVersion,
+    get status() { return commercialRoofingLive() ? 'active' : 'draft'; },
+    // Queueing open, sending paused (owner go-ahead 2026-12-10): routing may
+    // offer this version for queueing while it is still draft. Status stays
+    // draft, so no send, analytics default or attribution treats it as live.
+    get queueOpen() { return commercialRoofingQueueOpen(); },
+    activatedAt: null,
+    meaning: 'Commercial Roofing: US commercial roofing contractors (commercial-led and mixed commercial/residential, tagged per lead). A three-email sequence, variant assigned per lead. Paused, with no copy written yet.',
+  }),
+  // Security Firms Campaign (owner brief 2026-12-06): ScaleLab's outreach to
+  // independent US contract security guard and patrol firms. Its own family,
+  // lead type, template and sealed profile. Draft while the campaign is paused
+  // (security-firms-campaign.js SECURITY_FIRMS_LIVE) and has no copy, so no
+  // send can be attributed to it.
+  [SECURITY_FIRMS.id]: Object.freeze({
+    id: SECURITY_FIRMS.id, label: SECURITY_FIRMS.name, niche: SECURITY_FIRMS.niche,
+    emailTemplateId: SECURITY_FIRMS.emailTemplateId, family: SECURITY_FIRMS.family,
+    copyVersion: 'security_firms_e1', followUpCopyVersion: 'security_firms_follow_up',
+    personalizationStrategy: SECURITY_FIRMS.personalizationStrategy,
+    subjectStrategy: 'security_firms_subject', offerVersion: SECURITY_FIRMS.offerVersion,
+    get status() { return securityFirmsLive() ? 'active' : 'draft'; },
+    // Queueing open, sending paused (owner go-ahead 2026-12-10): routing may
+    // offer this version for queueing while it is still draft. Status stays
+    // draft, so no send, analytics default or attribution treats it as live.
+    get queueOpen() { return securityFirmsQueueOpen(); },
+    activatedAt: null,
+    meaning: 'Security Firms Campaign: independent US contract security guard and patrol firms with commercial clients, tagged per lead by buying signal (client-facing ads, in-house sales hiring). A three-email sequence, variant assigned per lead by signal. Paused, with no copy written yet.',
   }),
   dental_v1_measured: Object.freeze({
     id: 'dental_v1_measured',
@@ -148,6 +234,12 @@ function parseMetadata(value) {
 function familyFromText(value) {
   const text = String(value || '').toLowerCase();
   if (!text) return null;
+  // Commercial Roofing's own identifiers, compared whole and before the keyword
+  // rules: its label contains "roofing" but it is not the retired roofing-survey
+  // family. No other value changes family.
+  if (COMMERCIAL_ROOFING_IDENTITY_TEXTS.includes(text.trim())) return COMMERCIAL_ROOFING.family;
+  // Security Firms Campaign's own identifiers likewise, compared whole.
+  if (SECURITY_FIRMS_IDENTITY_TEXTS.includes(text.trim())) return SECURITY_FIRMS.family;
   if (text.includes('staffing')) return CAMPAIGN_FAMILY.STAFFING;
   if (text.includes('roof')) return CAMPAIGN_FAMILY.ROOFING;
   if (text.includes('dent')) return CAMPAIGN_FAMILY.DENTAL;
@@ -256,6 +348,24 @@ function activeVersionForLead(lead = {}, { evidenceOnly = false } = {}) {
   if (family === CAMPAIGN_FAMILY.STAFFING && isStaffingV4Marked(lead) && version.id !== STAFFING_CAMPAIGN_V4.id) {
     throw new Error(`staffing V4 lead requires campaign version ${STAFFING_CAMPAIGN_V4.id}; it never falls back to V1 or V2`);
   }
+  if (family === CAMPAIGN_FAMILY.STAFFING && isCampaign4Marked(lead) && version.id !== STAFFING_CAMPAIGN_C4.id) {
+    throw new Error(`Campaign 4 lead requires campaign version ${STAFFING_CAMPAIGN_C4.id}; it never falls back to another campaign`);
+  }
+  if (version.id === STAFFING_CAMPAIGN_C4.id && !isCampaign4Marked(lead)) {
+    throw new Error(`campaign version ${STAFFING_CAMPAIGN_C4.id} needs a Campaign 4 lead`);
+  }
+  // Insurance Campaign 1 likewise: an insurance lead is that version or nothing.
+  if (isInsuranceMarked(lead) !== (version.id === INSURANCE_CAMPAIGN_1.id)) {
+    throw new Error(`campaign version ${INSURANCE_CAMPAIGN_1.id} and Insurance Campaign 1 leads go only together`);
+  }
+  // Commercial Roofing likewise.
+  if (isCommercialRoofingMarked(lead) !== (version.id === COMMERCIAL_ROOFING.id)) {
+    throw new Error(`campaign version ${COMMERCIAL_ROOFING.id} and Commercial Roofing leads go only together`);
+  }
+  // Security Firms Campaign likewise.
+  if (isSecurityFirmsMarked(lead) !== (version.id === SECURITY_FIRMS.id)) {
+    throw new Error(`campaign version ${SECURITY_FIRMS.id} and Security Firms Campaign leads go only together`);
+  }
   return version;
 }
 
@@ -286,13 +396,52 @@ function coldSendAttribution(lead = {}, step = 1, sendMeta = {}, { evidenceOnly 
     const read = readStaffingV4Profile(lead);
     if (!read.ok || read.profile.copy_status !== 'SELECTED') throw new Error('staffing V4 send has no sealed copy variant');
     const variant = read.profile.copy_variant;
+    // Copy version pinned per lead (staffing-v4-copy-version.js). It is recorded
+    // on every send as staffingCopyVersion, which also pins the thread's later
+    // touches, and named in copyVersion so reply rates compare v1 vs v2 by
+    // variant: industrial_staffing_v4_e1_copy_c (v1), ..._e1_v2_copy_c (v2),
+    // industrial_staffing_v4_follow_up (v1), ..._follow_up_v2 (v2).
+    const staffingCopyVersion = sendMeta.staffingCopyVersion
+      || resolveV4CopyVersion(lead, sendMeta.activities, { sealedCopyVersion: read.sealedCopyVersion }).copyVersion;
+    const suffix = staffingCopyVersion === 'v1' ? '' : `_${staffingCopyVersion}`;
     return {
       campaignVersion: version.id, campaignFamily: version.family, sequenceId: `${version.family}_cold`,
-      sequenceStep: Number(step),
-      copyVersion: initial ? `${version.copyVersion}_${variant.toLowerCase()}` : version.followUpCopyVersion,
+      sequenceStep: Number(step), staffingCopyVersion,
+      copyVersion: initial ? `${version.copyVersion}${suffix}_${variant.toLowerCase()}` : `${version.followUpCopyVersion}${suffix}`,
       subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
       personalizationStrategy: version.personalizationStrategy,
       personalizationLevel: null, personalizationAngle: variant, copyVariant: variant,
+      offerVersion: version.offerVersion,
+    };
+  }
+  if (version.id === STAFFING_CAMPAIGN_C4.id) {
+    // The sealed profile's copy version; an unreadable profile cannot be attributed (or sent).
+    const read = readC4Profile(lead, { campaignId: STAFFING_CAMPAIGN_C4.id });
+    if (!read.ok) throw new Error('Campaign 4 send has no sealed profile');
+    const staffingCopyVersion = sendMeta.staffingCopyVersion || read.copyVersion;
+    if (staffingCopyVersion !== read.copyVersion) throw new Error('Campaign 4 send copy version differs from its sealed profile');
+    const variant = read.variant;
+    return {
+      campaignVersion: version.id, campaignFamily: version.family, sequenceId: `${version.family}_cold`,
+      sequenceStep: Number(step), staffingCopyVersion,
+      copyVersion: initial ? `${version.copyVersion}_${staffingCopyVersion}_${variant.toLowerCase()}` : `${version.followUpCopyVersion}_${staffingCopyVersion}`,
+      subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
+      personalizationStrategy: version.personalizationStrategy,
+      personalizationLevel: null, personalizationAngle: variant, copyVariant: variant,
+      offerVersion: version.offerVersion,
+    };
+  }
+  if (version.id === INSURANCE_CAMPAIGN_1.id) {
+    // The lead's assigned variant and pinned copy version; a lead awaiting copy cannot be attributed (or sent).
+    const read = readInsuranceProfile(lead, { campaignId: INSURANCE_CAMPAIGN_1.id });
+    if (!read.ok || read.awaitingCopy) throw new Error('Insurance Campaign 1 send has no assigned copy variant');
+    return {
+      campaignVersion: version.id, campaignFamily: version.family, sequenceId: `${version.family}_cold`,
+      sequenceStep: Number(step), insuranceCopyVersion: read.copyVersion,
+      copyVersion: initial ? `${version.copyVersion}_${read.copyVersion}_${read.variant}` : `${version.followUpCopyVersion}_${read.copyVersion}_${read.variant}`,
+      subjectStrategy: initial ? version.subjectStrategy : 'thread_follow_up_v1',
+      personalizationStrategy: version.personalizationStrategy,
+      personalizationLevel: null, personalizationAngle: read.variant, copyVariant: read.variant,
       offerVersion: version.offerVersion,
     };
   }

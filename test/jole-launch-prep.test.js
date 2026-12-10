@@ -398,7 +398,15 @@ test('source: one Gmail send call in production code, behind sendEmail → withG
     const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
     return (source.match(/\.messages\.send\(|\.drafts\.send\(/g) || []).map(() => file);
   });
-  assert.deepEqual(sendSites, ['outreach-agent.js']);
+  // Two sanctioned Gmail send sites: sendEmail (automation) and the owner's
+  // reply-screen Send (integrations/scalelab-reply-send.js), which is gated by
+  // the human_reply final gate, the placeholder refusal and withGmailProviderSend.
+  assert.deepEqual(sendSites, ['outreach-agent.js', path.join('integrations', 'scalelab-reply-send.js')]);
+  const replySend = fs.readFileSync(path.join(ROOT, 'integrations', 'scalelab-reply-send.js'), 'utf8');
+  const screenSend = replySend.slice(replySend.indexOf('async function sendFromReplyScreen('), replySend.indexOf('async function saveToGmailDrafts('));
+  const order = ['hasPlaceholder(text)', "purpose: 'human_reply'", 'deps.withGmailProviderSend(', '.messages.send('].map(token => screenSend.indexOf(token));
+  assert.ok(order.every(index => index > 0), 'placeholder check, human_reply gate, reservation and send are all present');
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'in that order');
   const agent = fs.readFileSync(path.join(ROOT, 'outreach-agent.js'), 'utf8');
   const sendEmail = agent.slice(agent.indexOf('async function sendEmail('), agent.indexOf('async function loadOutreachProviderState('));
   assert.match(sendEmail, /if \(!senderMayStillSend\(sender\)\) throw preDeliveryRefusal/);
@@ -425,7 +433,12 @@ test('source: preparation readiness is requested only by queueing and balancing'
   // reporting.js: a read-only "prepared for launch" count on the client overview.
   assert.deepEqual(users.sort(), ['integrations/clients/reporting.js', 'integrations/sender-balance.js', 'server.js']);
   const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  assert.equal((server.match(/preparation\s*:\s*true/g) || []).length, 1, 'the queue route only');
+  // The queue route, and its read-only queue-readiness preview (which runs the
+  // queue route's own checks and writes nothing).
+  assert.equal((server.match(/preparation\s*:\s*true/g) || []).length, 2, 'the queue route and its read-only preview only');
+  const preview = server.slice(server.indexOf("app.get('/api/outreach/campaigns/:campaignId/queue-readiness'"));
+  assert.match(preview.slice(0, preview.indexOf('\n});\n')), /preparation\s*:\s*true/, 'the second use is the read-only preview');
+  assert.doesNotMatch(preview.slice(0, preview.indexOf('\n});\n')), /applyLeadChanges|applyChanges|queueSelectedLeads/, 'the preview writes nothing');
 });
 
 // ── Requirement 6: client-aware capacity ─────────────────────────────────────
@@ -484,7 +497,7 @@ test('capacity at launch: ScaleLab 170/22 + Jole 120/12 = physical 290/34, each 
 
 test('ScaleLab roster is byte-identical with Jole prepared or launched', () => {
   // (the outreachplateau.co inboxes added 2026-11-19 are covered by outreachplateau-inboxes.test.js)
-  const view = env => configuredSenders(env).filter(s => isScaleLab(s) && !s.id.startsWith('outreachplateau_'));
+  const view = env => configuredSenders(env).filter(s => isScaleLab(s) && !/^(?:outreachplateau|scalelabaigroup|meetscaleawaylabai|scalelabaidigital|scalelabaipartners)_/.test(s.id));
   const before = JSON.stringify(view(SCALELAB_ENV));
   assert.equal(JSON.stringify(view(HELD_ENV)), before);
   assert.equal(JSON.stringify(view(LAUNCH_ENV)), before);

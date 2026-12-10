@@ -1,6 +1,7 @@
 'use strict';
 
 require('dotenv').config();
+const { BUSINESS_TIMEZONE } = require('../integrations/business-clock');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -15,7 +16,7 @@ const ROOFING_SURVEY_TEMPLATE = 'roofing-survey-v1';
 const { isFollowUpDue } = require('../integrations/sequence-timing');
 
 const DATE = (process.argv.find(arg => arg.startsWith('--date=')) || '').slice(7)
-  || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' });
+  || new Date().toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE });
 // --client=<id> audits exactly that managed client's inboxes, including the ones
 // the code registers by default. Without it the audit is the ScaleLab one.
 const CLIENT = (process.argv.find(arg => arg.startsWith('--client=')) || '').slice(9).trim();
@@ -25,7 +26,7 @@ const missingCredentials = [];
 function dayInVancouver(value) {
   const date = new Date(value);
   return Number.isFinite(date.getTime())
-    ? date.toLocaleDateString('en-CA', { timeZone: 'America/Vancouver' }) : '';
+    ? date.toLocaleDateString('en-CA', { timeZone: BUSINESS_TIMEZONE }) : '';
 }
 
 function header(payload, name) {

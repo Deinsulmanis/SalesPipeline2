@@ -75,6 +75,25 @@ Every variant also requires a valid `first_name` and `company`, because Emails 2
 
 The supporting excerpt and URL are stored with the lead and shown in the preview.
 
+### Copy v2 (owner-approved 2026-11-24; on branch `claude/campaign3-copy-v2-2026-11-24`, not deployed until the owner says so)
+
+- **What changed:** all six Email 1 variants and both follow-ups (`EMAIL_1_V2`, `COPY_C_V2_FALLBACK`, `FOLLOW_UPS_V2` in `integrations/staffing-v4-copy.js`). v1 stays verbatim beside it. Precedence is unchanged: A > D > E > F > B > C > HOLD.
+- **COPY_C** has a primary form, "Saw you place {{specialty_line}}.", and a fallback, "Saw {{company}} focuses on {{verified_specialization}} staffing.". `specialty_line` is "<2 or 3 plural roles> for <client type>", built from the words of one first-party excerpt (`tools/copy_v2_evidence.py`). The selector re-checks that every word is in the quote, the line is lowercase (acronyms excepted), 90 characters or less, with no trailing period. With neither form valid, HOLD.
+- **COPY_B** may also come from the agency's own job postings within 30 days (`<run>/job_postings.json`): the single most common hands-on title, singular, with at least 2 postings, and its most common "City, ST".
+- **Locked text:**
+  - Email 1: "only get paid for the meetings we book", exactly once, no bold.
+  - Email 2: "We only get paid for the qualified meetings we book.", bold.
+  - Email 3: reply "later", no bold.
+  - A body mixing v1 and v2 lines is refused.
+- **Footer:** Campaign 3 drops the website line on every touch (`appendStaffingComplianceFooter(..., { includeWebsite: false })`). "Ref: SA-48271" stays the last line.
+- **Version pin per lead** (`integrations/staffing-v4-copy-version.js`):
+  1. A profile sealed under v2 (`copy_version` in `campaign_notes`) uses v2.
+  2. Otherwise the version recorded on the lead's Email 1 in the send ledger (`staffingCopyVersion`; Campaign 3 sends from before v2 have none, so they are v1).
+  3. Otherwise a row with any send is v1, and a row never sent is v2.
+
+  So leads mid-sequence on v1 finish on v1 Emails 2 and 3, and every Email 1 sent after deploy is v2 for all three touches.
+- **Reply-rate comparison:** every send records `staffingCopyVersion`. Its `copyVersion` reads `industrial_staffing_v4_e1_copy_c` (v1) or `industrial_staffing_v4_e1_v2_copy_c` (v2), and `industrial_staffing_v4_follow_up` or `..._follow_up_v2`.
+
 ## 4. Where the variant is stored
 
 Each lead's `campaign_notes` column holds a sealed JSON profile (schema `staffing_v4_lead_profile_v1`, `integrations/staffing-v4-profile.js`). It contains:
@@ -109,7 +128,7 @@ Notes on the emails:
 Campaign 3 uses the shared schedule and gates. Nothing about timing is specific to it:
 
 - **Send windows:** weekdays, every :00 and :30 from 07:00 to 11:30 Pacific. A follow-up that falls due outside a window waits for the next one, and the system never catches up by breaking the spacing.
-- **Spacing:** Email 2 is due 3 Vancouver calendar days after Email 1. Email 3 is due 7 days after Email 1 and never sooner than 3 days after Email 2 (`integrations/sequence-timing.js`).
+- **Spacing:** Email 2 is due 3 calendar days (US Pacific) after Email 1. Email 3 is due 7 days after Email 1 and never sooner than 3 days after Email 2 (`integrations/sequence-timing.js`).
 - **Caps:** ScaleLab's existing limits apply: 170/day and 27 per run, plus per-inbox daily and per-run limits. Campaign 3 changed none of them.
 - **Fairness:** each inbox sends roughly 4 follow-ups for every 1 new Email 1. On inboxes busy with Campaign 2 follow-ups, Campaign 3's first emails can therefore take more than one day.
 
@@ -169,7 +188,7 @@ Production runs from Railway's `SalesPipeline2` service on branch `fix/send-thro
 
 - The service is **pinned to a commit**, so a push alone does not deploy. After a fast-forward push, re-pin the service source to the new commit on the same branch (Railway "connect service source" with the commit SHA). That starts the build.
 - Follow `.claude/skills/salespipeline2-outreach-safety/references/runbooks.md` §6: re-read the live commit, stay outside send windows, confirm `/api/agent/status` is not running, and check boot logs, crons, send-lock and caps afterwards.
-- Expected test baseline: 3 pre-existing failures (2 Vancouver timezone fixtures, 1 sender-refill window test). Anything more is new.
+- Expected test baseline: 0 failures on any Node version (7 skips need `SEND_LOCK_TEST_DATABASE_URL`). The date and timezone tests that used to fail in cloud sessions were fixed on 2026-12-01; see `docs/business-clock-decision.md`.
 
 ## 10. Known issues
 

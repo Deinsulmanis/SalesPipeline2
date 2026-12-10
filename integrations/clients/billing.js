@@ -13,7 +13,7 @@
  *   discard       draft → deleted; its meetings are billable again
  *   invoiceNow    one meeting → draft → sent, in one operator action
  *   reconcile     Stripe's invoice → client_invoices row + its meetings
- *   runScheduled  on the 1st and 15th (America/Vancouver): a DRAFT, never sent
+ *   runScheduled  on the 1st and 15th (business clock): a DRAFT, never sent
  *
  * A meeting is on at most one live invoice: client_meetings.stripe_invoice_id
  * links it; a void or deleted invoice clears the link. Invoices Stripe holds
@@ -21,6 +21,7 @@
  * touched.
  */
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
 const crypto = require('node:crypto');
 const { getClient, listClients, resolveClientId } = require('./registry');
 const ledger = require('./ledger');
@@ -67,7 +68,7 @@ function clientBillingConfig(clientId, env = process.env) {
     feeCents: client.billing.performanceFeeCents,
     schedule: spec.schedule || 'none', draftsRequireSend: spec.draftsRequireSend !== false,
     daysUntilDue: Number(spec.daysUntilDue) || 7, lineLabel: spec.lineLabel || 'Qualified meeting',
-    timezone: 'America/Vancouver',
+    timezone: BUSINESS_TIMEZONE,
     reason: missing.length ? `billing is not configured: ${missing.join(', ')} not set` : (enabled ? 'ready' : `${FLAG} is off`),
   };
 }
@@ -105,12 +106,12 @@ function lineDescription(meeting, { label, employer, timeZone }) {
 }
 
 /** '2026-12-01' on the 1st–14th, '2026-12-15' on the 15th–end, in the client's zone. */
-function periodKeyFor(now = new Date(), timeZone = 'America/Vancouver') {
+function periodKeyFor(now = new Date(), timeZone = BUSINESS_TIMEZONE) {
   const [y, m, d] = new Date(now).toLocaleDateString('en-CA', { timeZone }).split('-');
   return `${y}-${m}-${Number(d) >= 15 ? '15' : '01'}`;
 }
 
-function isScheduledDay(now = new Date(), timeZone = 'America/Vancouver') {
+function isScheduledDay(now = new Date(), timeZone = BUSINESS_TIMEZONE) {
   const day = Number(new Date(now).toLocaleDateString('en-CA', { timeZone }).split('-')[2]);
   return day === 1 || day === 15;
 }

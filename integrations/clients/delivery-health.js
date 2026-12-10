@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('../business-clock');
 const { calendarDay } = require('../day-key');
 
 /**
@@ -52,7 +53,7 @@ function clientDeliveryHealth({ clientId, senders = [], activities = [], leads =
   const mine = (senders || []).filter(sender => resolveSenderClient(sender).clientId === client.id || historicalIds.has(sender.id));
   const ids = new Set(mine.map(sender => sender.id));
   const domainOf = id => String(mine.find(sender => sender.id === id)?.email || '').split('@')[1] || 'unknown';
-  const dayOf = at => calendarDay(at, client.timezone || 'America/Vancouver');
+  const dayOf = at => calendarDay(at, client.timezone || BUSINESS_TIMEZONE);
   const totals = emptyCounts();
   const inboxes = new Map(mine.map(sender => [sender.id, emptyCounts()]));
   const domains = new Map([...new Set(mine.map(sender => domainOf(sender.id)))].map(domain => [domain, emptyCounts()]));

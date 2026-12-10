@@ -1,0 +1,482 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Send Monitor · ScaleLab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap" rel="stylesheet">
+<!--
+  Send Monitor — READ-ONLY. This page only reads GET /api/send-monitor (behind
+  the dashboard's login). It has no form that posts, no button that sends,
+  queues or changes anything. Same palette and type as the dashboard.
+-->
+<style>
+  :root {
+    --bg: #020D18; --surface: #0A1628; --surface-2: #0D1E35; --surface-3: #010810;
+    --text: #F2F2F2; --text-secondary: #94A3B8; --text-muted: #7C93AB;
+    --primary: #00D4FF; --violet: #7C5CFF; --on-primary: #020D18;
+    --border: rgba(0,212,255,0.12); --border-hover: rgba(0,212,255,0.30); --tint-soft: rgba(0,212,255,0.08);
+    --success: #10B981; --success-bg: rgba(16,185,129,0.12);
+    --warn: #F59E0B; --warn-bg: rgba(245,158,11,0.12);
+    --danger: #F15A5A; --danger-bg: rgba(241,90,90,0.14);
+    --series-1: #00D4FF; --series-2: #7C5CFF; --series-3: #F59E0B; --series-4: #10B981; --series-5: #94A3B8;
+    --radius: 12px; --radius-sm: 8px;
+    --ease: cubic-bezier(0.4, 0, 0.2, 1);
+    --font: 'Outfit', system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.45; }
+  body.embed { background: transparent; }
+  a { color: var(--primary); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 16px; }
+  body.embed .wrap { padding: 0 0 16px; }
+
+  .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 16px; margin-bottom: 16px; }
+  .head h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.01em; }
+  .head p { color: var(--text-secondary); font-size: 13px; }
+  body.embed .head h1 { display: none; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 20px; padding: 2px 10px; font-size: 12px; color: var(--text-secondary); background: var(--surface); }
+  .pill.ro { color: var(--success); border-color: rgba(16,185,129,0.35); }
+  .pill.est { color: var(--warn); border-color: rgba(245,158,11,0.4); }
+  .btn { font: inherit; font-weight: 600; color: var(--on-primary); background: var(--primary); border: 0; border-radius: var(--radius-sm); min-height: 44px; padding: 0 16px; cursor: pointer; transition: transform 200ms var(--ease), box-shadow 200ms var(--ease); }
+  .btn:hover { transform: translateY(-1px); box-shadow: 0 0 20px rgba(0,212,255,0.35); }
+  .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--border-hover); }
+  .btn:focus-visible, select:focus-visible, input:focus-visible, .bar:focus-visible, summary:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; margin-bottom: 16px; }
+  .filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--text-secondary); font-weight: 600; }
+  .filters select, .filters input { font: inherit; color: var(--text); background: var(--surface-3); border: 1px solid var(--border-hover); border-radius: var(--radius-sm); min-height: 44px; padding: 0 10px; width: 100%; color-scheme: dark; }
+  .filters .actions { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
+  .filters .note { grid-column: 1 / -1; font-size: 12px; color: var(--text-muted); }
+
+  section.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; opacity: 0; transform: translateY(8px); animation: rise 400ms var(--ease) forwards; }
+  section.card:nth-of-type(2) { animation-delay: 60ms; } section.card:nth-of-type(3) { animation-delay: 120ms; }
+  section.card:nth-of-type(4) { animation-delay: 180ms; } section.card:nth-of-type(5) { animation-delay: 240ms; }
+  @keyframes rise { to { opacity: 1; transform: none; } }
+  .card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; margin-bottom: 12px; }
+  .card-head h2 { font-size: 17px; font-weight: 700; }
+  .card-head .sub { color: var(--text-muted); font-size: 12px; }
+  h3 { font-size: 13px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.04em; margin: 16px 0 8px; }
+
+  .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .tile { background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; min-width: 0; }
+  .tile .k { font-size: 12px; color: var(--text-secondary); font-weight: 600; }
+  .tile .v { font-size: 24px; font-weight: 700; line-height: 1.15; margin-top: 2px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .tile .s { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+  .tile.bad { border-color: rgba(241,90,90,0.55); background: var(--danger-bg); }
+  .tile.bad .v { color: var(--danger); }
+  .meter { height: 6px; border-radius: 3px; background: var(--surface-3); margin-top: 8px; overflow: hidden; }
+  .meter > span { display: block; height: 100%; background: var(--primary); border-radius: 3px; transform-origin: left; }
+
+  .tbl-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; border: 1px solid var(--border); border-radius: var(--radius-sm); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--text-muted); font-weight: 600; font-size: 12px; background: var(--surface-2); position: sticky; top: 0; }
+  td.n, th.n { text-align: right; }
+  tr:last-child td { border-bottom: 0; }
+  tfoot td { font-weight: 700; background: var(--surface-2); }
+  tr.sub td { white-space: normal; font-size: 12px; color: var(--text-secondary); padding-top: 0; }
+  tr:has(+ tr.sub) td { border-bottom: 0; }
+  .warn-cell { color: var(--danger); font-weight: 700; }
+  .warn-cell::before { content: '▲ '; font-size: 10px; }
+  .muted { color: var(--text-muted); }
+  .chip { display: inline-block; border-radius: 20px; padding: 1px 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); color: var(--text-secondary); }
+  .chip.active { color: var(--success); border-color: rgba(16,185,129,0.4); background: var(--success-bg); }
+  .chip.warming, .chip.ready { color: var(--warn); border-color: rgba(245,158,11,0.4); background: var(--warn-bg); }
+  .chip.paused, .chip.held, .chip.error, .chip.not-connected, .chip.not-configured { color: var(--text-secondary); }
+  .alert { border: 1px solid rgba(241,90,90,0.55); background: var(--danger-bg); color: var(--text); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 12px; font-size: 13px; }
+  .alert strong { color: var(--danger); }
+  .info { border: 1px solid var(--border-hover); background: var(--tint-soft); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13px; color: var(--text-secondary); margin-top: 12px; }
+  .key { display: inline-flex; align-items: center; gap: 6px; margin-right: 12px; font-size: 12px; color: var(--text-secondary); }
+  .key i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+  .runs { display: grid; gap: 8px; }
+  .run { display: grid; grid-template-columns: 76px 1fr auto; align-items: center; gap: 8px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 8px 10px; }
+  .run .t { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .run .d { font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+  .run .c { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .run.next { border-color: var(--primary); }
+  details summary { cursor: pointer; color: var(--text-secondary); font-size: 13px; min-height: 44px; display: flex; align-items: center; }
+
+  .chart { position: relative; }
+  .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .chart .axis text { fill: var(--text-muted); font-size: 11px; font-family: var(--font); }
+  .chart .grid line { stroke: var(--border); }
+  .bar { cursor: pointer; transition: opacity 200ms var(--ease); }
+  .chart:hover .bar-group:not(:hover) .bar { opacity: 0.55; }
+  .tip { position: absolute; z-index: 5; pointer-events: none; background: var(--surface-3); border: 1px solid var(--border-hover); border-radius: var(--radius-sm); padding: 8px 10px; font-size: 12px; min-width: 180px; max-width: 280px; box-shadow: 0 8px 24px rgba(0,0,0,0.5); }
+  .tip b { display: block; margin-bottom: 4px; font-size: 13px; }
+  .tip table { font-size: 12px; } .tip th, .tip td { padding: 2px 4px; border: 0; background: none; position: static; }
+
+  .fbar { display: flex; height: 10px; border-radius: 3px; overflow: hidden; background: var(--surface-3); min-width: 80px; }
+  .fbar span { display: block; height: 100%; }
+  .err { color: var(--danger); }
+  .loading { color: var(--text-secondary); padding: 24px 0; }
+  .foot { color: var(--text-muted); font-size: 12px; margin-top: 8px; }
+  .foot li { margin-left: 18px; }
+
+  @media (min-width: 640px) {
+    .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .run { grid-template-columns: 90px 1fr auto; }
+  }
+  @media (min-width: 1000px) {
+    .tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .two > div { min-width: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    section.card { opacity: 1; transform: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>Send Monitor</h1>
+      <p><span class="pill ro">Read-only</span> <span id="tz-label" class="pill">Times in Pacific time (PT)</span> <span id="updated" class="muted"></span></p>
+    </div>
+    <button type="button" class="btn ghost" id="refresh">Refresh</button>
+  </div>
+
+  <form class="filters" id="filters" onsubmit="return false" aria-label="Filters">
+    <label for="f-campaign">Campaign<select id="f-campaign"><option value="">All ScaleLab campaigns</option></select></label>
+    <label for="f-inbox">Inbox<select id="f-inbox"><option value="">All inboxes</option></select></label>
+    <label for="f-from">History from<input type="date" id="f-from"></label>
+    <label for="f-to">History to<input type="date" id="f-to"></label>
+    <div class="actions"><button type="button" class="btn ghost" id="reset">Reset filters</button></div>
+    <p class="note">Jole is excluded everywhere. Campaign and inbox filter every section; the dates set the History range.</p>
+  </form>
+
+  <div id="root"><p class="loading">Loading send data…</p></div>
+</div>
+
+<script>
+'use strict';
+(function () {
+  const params = new URLSearchParams(location.search);
+  const embed = params.get('embed') === '1';
+  if (embed) document.body.classList.add('embed');
+  const $ = id => document.getElementById(id);
+  const esc = value => String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const fmt = n => (Number(n) || 0).toLocaleString('en-US');
+  const pct = r => (r === null || r === undefined ? '—' : `${(r * 100).toFixed(1)}%`);
+  let data = null;
+  let zone = 'UTC';
+  let loading = false;
+
+  const SERIES = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)', 'var(--series-5)'];
+  const colorFor = (() => {
+    const fixed = { industrial_staffing_campaign_3: SERIES[0], hold_company_test_campaign_4: SERIES[1] };
+    const seen = [];
+    return id => {
+      if (fixed[id]) return fixed[id];
+      if (!seen.includes(id)) seen.push(id);
+      return SERIES[2 + (seen.indexOf(id) % 3)];
+    };
+  })();
+
+  function timeOf(iso) {
+    if (!iso) return '—';
+    return new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) + ' PT';
+  }
+  function dateTimeOf(iso) {
+    if (!iso) return '—';
+    return new Intl.DateTimeFormat('en-US', { timeZone: zone, weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)) + ' PT';
+  }
+  function dayLabel(key, opts = { weekday: 'short', month: 'short', day: 'numeric' }) {
+    return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(new Date(`${key}T12:00:00Z`));
+  }
+  function rateCell(cell) {
+    if (!cell || cell.rate === null) return '<td class="n muted">—</td>';
+    return `<td class="n${cell.warning ? ' warn-cell' : ''}" ${cell.warning ? 'title="Bounce rate at or above 3%"' : ''}>${pct(cell.rate)}</td>`;
+  }
+  const chip = status => `<span class="chip ${esc(String(status).replace(/\s+/g, '-'))}">${esc(status)}</span>`;
+
+  function query() {
+    const q = new URLSearchParams();
+    for (const [key, id] of [['campaign', 'f-campaign'], ['inbox', 'f-inbox'], ['from', 'f-from'], ['to', 'f-to']]) {
+      if ($(id).value) q.set(key, $(id).value);
+    }
+    return q;
+  }
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    $('refresh').disabled = true;
+    try {
+      const response = await fetch(`/api/send-monitor?${query()}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+      if (!response.ok) throw new Error(response.status === 503 ? 'Send data is unavailable right now. Try again in a minute.' : `Request failed (${response.status}).`);
+      data = await response.json();
+      zone = data.timezone && data.timezone.id ? data.timezone.id : 'UTC';
+      render();
+    } catch (error) {
+      $('root').innerHTML = `<p class="err">${esc(error.message || 'Could not load send data.')}</p>`;
+    } finally {
+      loading = false;
+      $('refresh').disabled = false;
+      postHeight();
+    }
+  }
+
+  function fillSelect(select, options, value, allLabel) {
+    select.innerHTML = `<option value="">${esc(allLabel)}</option>` + options
+      .map(option => `<option value="${esc(option.id)}"${option.id === value ? ' selected' : ''}>${esc(option.label)}</option>`).join('');
+  }
+
+  function render() {
+    const f = data.filters;
+    fillSelect($('f-campaign'), f.options.campaigns, f.campaign, 'All ScaleLab campaigns');
+    fillSelect($('f-inbox'), f.options.inboxes, f.inbox, 'All inboxes');
+    if (!$('f-from').value) $('f-from').value = f.from;
+    if (!$('f-to').value) $('f-to').value = f.to;
+    $('tz-label').textContent = `Times in ${data.timezone.label}`;
+    $('updated').textContent = `· updated ${timeOf(data.generatedAt)}`;
+    $('root').innerHTML = [renderToday(), renderUpNext(), renderForecast(), renderHistory(), renderHealth(), renderFoot()].join('');
+    wireChart();
+  }
+
+  // ── 1. Today ─────────────────────────────────────────────────────────────
+  function renderToday() {
+    const t = data.todaySection;
+    const cap = t.capacity.total;
+    const used = cap.cap > 0 ? Math.min(1, cap.sent / cap.cap) : 0;
+    const warnCampaigns = t.bounces.byCampaign.filter(row => row.warning);
+    const warnInboxes = t.bounces.byInbox.filter(row => row.warning);
+    const alerts = [...warnCampaigns.map(row => `${esc(row.label)} ${pct(row.rate)}`), ...warnInboxes.map(row => `${esc(row.id)} ${pct(row.rate)}`)];
+    const byStep = Object.fromEntries(t.sends.byStep.map(row => [row.step, row.count]));
+    const bounceBad = t.bounces.total.warning;
+    const campaignRows = t.sends.byCampaignStep.map(row => {
+      const b = t.bounces.byCampaign.find(entry => entry.id === row.id) || {};
+      const r = t.replies.byCampaign.find(entry => entry.id === row.id) || { human: 0, positive: 0 };
+      return `<tr><td><span class="key"><i style="background:${colorFor(row.id)}"></i>${esc(row.label)}</span></td><td class="n">${fmt(row.total)}</td><td class="n">${fmt(row.steps[1])}</td><td class="n">${fmt(row.steps[2])}</td><td class="n">${fmt(row.steps[3])}</td><td class="n">${fmt(b.bounces || 0)}</td>${rateCell(b)}<td class="n">${fmt(r.human)}</td><td class="n">${fmt(r.positive)}</td></tr>`;
+    });
+    // Campaigns with replies or bounces but no sends today still get a row.
+    for (const b of t.bounces.byCampaign) {
+      if (t.sends.byCampaignStep.some(row => row.id === b.id)) continue;
+      const r = t.replies.byCampaign.find(entry => entry.id === b.id) || { human: 0, positive: 0 };
+      campaignRows.push(`<tr><td>${esc(b.label)}</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">0</td><td class="n">${fmt(b.bounces)}</td>${rateCell(b)}<td class="n">${fmt(r.human)}</td><td class="n">${fmt(r.positive)}</td></tr>`);
+    }
+    const inboxRows = t.capacity.byInbox.filter(row => row.cap > 0 || row.sent > 0).map(row => {
+      const b = t.bounces.byInbox.find(entry => entry.id === row.id) || {};
+      return `<tr><td>${esc(row.id)}</td><td>${chip(row.status)}</td><td class="n">${fmt(row.sent)}</td><td class="n">${fmt(row.cap)}</td><td class="n">${fmt(row.remaining)}</td><td class="n">${fmt(b.bounces || 0)}</td>${rateCell(b)}</tr>`;
+    });
+    return `<section class="card" aria-labelledby="h-today">
+      <div class="card-head"><h2 id="h-today">Today at a glance</h2><span class="sub">${esc(dayLabel(t.day, { weekday: 'long', month: 'long', day: 'numeric' }))} · Pacific time</span></div>
+      ${alerts.length ? `<div class="alert" role="alert"><strong>Bounce rate at or above 3%:</strong> ${alerts.join(' · ')}</div>` : ''}
+      <div class="tiles">
+        <div class="tile"><div class="k">Sent today</div><div class="v">${fmt(t.sends.total)}</div><div class="s">E1 ${fmt(byStep[1])} · E2 ${fmt(byStep[2])} · E3 ${fmt(byStep[3])}</div></div>
+        <div class="tile"><div class="k">Capacity used</div><div class="v">${fmt(cap.sent)}<span class="muted" style="font-size:15px"> / ${fmt(cap.cap)}</span></div><div class="meter" role="img" aria-label="${Math.round(used * 100)}% of today's cap used"><span style="width:${(used * 100).toFixed(1)}%"></span></div></div>
+        <div class="tile"><div class="k">Remaining today</div><div class="v">${fmt(cap.remaining)}</div><div class="s">across sending inboxes</div></div>
+        <div class="tile${bounceBad ? ' bad' : ''}"><div class="k">Bounces today</div><div class="v">${fmt(t.bounces.total.bounces)}</div><div class="s">${bounceBad ? '▲ ' : ''}${pct(t.bounces.total.rate)} of today's sends</div></div>
+        <div class="tile"><div class="k">Human replies</div><div class="v">${fmt(t.replies.total.human)}</div><div class="s">${fmt(t.replies.total.positive)} positive · no out-of-office</div></div>
+        <div class="tile"><div class="k">Last send · next run</div><div class="v" style="font-size:18px">${esc(timeOf(t.lastSendAt))}</div><div class="s">Next run ${esc(t.nextRunAt ? dateTimeOf(t.nextRunAt) : 'none scheduled')}</div></div>
+      </div>
+      <div class="two">
+        <div><h3>By campaign</h3><div class="tbl-wrap"><table><thead><tr><th>Campaign</th><th class="n">Sent</th><th class="n">E1</th><th class="n">E2</th><th class="n">E3</th><th class="n">Bounces</th><th class="n">Rate</th><th class="n">Replies</th><th class="n">Positive</th></tr></thead>
+          <tbody>${campaignRows.join('') || '<tr><td colspan="9" class="muted">Nothing sent yet today.</td></tr>'}</tbody></table></div></div>
+        <div><h3>By inbox</h3><div class="tbl-wrap"><table><thead><tr><th>Inbox</th><th>Status</th><th class="n">Sent</th><th class="n">Cap</th><th class="n">Left</th><th class="n">Bounces</th><th class="n">Rate</th></tr></thead>
+          <tbody>${inboxRows.join('') || '<tr><td colspan="7" class="muted">No sending inbox.</td></tr>'}</tbody>
+          <tfoot><tr><td colspan="2">Total</td><td class="n">${fmt(cap.sent)}</td><td class="n">${fmt(cap.cap)}</td><td class="n">${fmt(cap.remaining)}</td><td class="n">${fmt(t.bounces.total.bounces)}</td>${rateCell(t.bounces.total)}</tr></tfoot></table></div></div>
+      </div>
+      <p class="foot">${esc(t.capacity.note)} The total cap is ScaleLab's daily cap, which can be lower than the sum of inbox caps.</p>
+    </section>`;
+  }
+
+  // ── 2. Up next ───────────────────────────────────────────────────────────
+  function runList(runs, dayKey) {
+    const list = runs.filter(run => run.day === dayKey);
+    if (!list.length) return '<p class="muted">No scheduled runs.</p>';
+    const nextAt = data.todaySection.nextRunAt;
+    return `<div class="runs">${list.map(run => {
+      const campaigns = Object.entries(run.byCampaign).filter(([, n]) => n > 0)
+        .map(([id, n]) => `${esc(labelOf(id))} ${fmt(n)}`).join(' · ');
+      const inboxes = Object.entries(run.byInbox).filter(([, n]) => n > 0).map(([id, n]) => `${esc(id)} ${fmt(n)}`).join(' · ');
+      return `<div class="run${run.at === nextAt ? ' next' : ''}"><div class="t">${esc(timeOf(run.at).replace(' PT', ''))}</div>
+        <div class="d">${campaigns || '<span class="muted">nothing expected</span>'}${inboxes ? `<br><span class="muted">${inboxes}</span>` : ''}</div>
+        <div class="c" aria-label="expected sends">${fmt(run.total)}</div></div>`;
+    }).join('')}</div>`;
+  }
+  function labelOf(id) {
+    const option = data.filters.options.campaigns.find(entry => entry.id === id);
+    return option ? option.label : id;
+  }
+  function renderUpNext() {
+    const u = data.upNext;
+    const today = data.today;
+    const email1 = u.email1.map(row => `<tr><td>${esc(row.label)}</td><td class="n">${fmt(row.queued)}</td><td class="n">${fmt(row.estimatedToday)}</td><td class="n">${fmt(row.estimatedNextSendDay)}</td></tr>`).join('');
+    const follow = u.followUps.map(row => `<tr><td>${esc(row.label)}</td><td>Email ${row.step}</td><td class="n">${fmt(row.dueToday)}${row.overdue ? ` <span class="muted">(${fmt(row.overdue)} due now)</span>` : ''}</td><td class="n">${fmt(row.dueTomorrow)}</td><td class="n">${fmt(row.later)}</td></tr>`).join('');
+    const ready = u.readiness.map(row => `<tr><td>${esc(row.label)}</td><td class="n">${fmt(row.queuedReady)}</td><td class="n">${fmt(row.queuedNoInbox)}</td><td class="n">${fmt(row.queuedPaused || 0)}</td><td class="n">${fmt(row.onHold)}</td><td class="n">${fmt(row.sendReadyUnassigned)}</td><td class="n">${fmt(row.reviewReady)}</td></tr>`).join('');
+    return `<section class="card" aria-labelledby="h-next">
+      <div class="card-head"><h2 id="h-next">Up next</h2><span class="pill est">Expected sends are an estimate</span></div>
+      <div class="two">
+        <div><h3>Today's runs · ${esc(dayLabel(today))}</h3>${runList(u.runs, today)}</div>
+        <div><h3>Next send day · ${esc(dayLabel(u.nextSendDay))}</h3>${runList(u.runs, u.nextSendDay)}</div>
+      </div>
+      <h3>Queued Email 1</h3>
+      <div class="tbl-wrap"><table><thead><tr><th>Campaign</th><th class="n">Queued (active inbox)</th><th class="n">Expected today</th><th class="n">Expected ${esc(dayLabel(u.nextSendDay, { weekday: 'short' }))}</th></tr></thead>
+        <tbody>${email1 || '<tr><td colspan="4" class="muted">No Email 1 queued.</td></tr>'}</tbody></table></div>
+      <h3>Follow-ups by due date</h3>
+      <div class="tbl-wrap"><table><thead><tr><th>Campaign</th><th>Step</th><th class="n">Due today</th><th class="n">Tomorrow</th><th class="n">Later</th></tr></thead>
+        <tbody>${follow || '<tr><td colspan="5" class="muted">No follow-ups pending.</td></tr>'}</tbody></table></div>
+      ${u.followUpsBlocked ? `<p class="foot">${fmt(u.followUpsBlocked)} follow-up(s) are pinned to an inbox that is not sending, so they are not in the runs above.</p>` : ''}
+      <h3>Readiness</h3>
+      <div class="tbl-wrap"><table><thead><tr><th>Campaign</th><th class="n">Queued, inbox active</th><th class="n">Queued, inbox not sending</th><th class="n">Queued, sending paused</th><th class="n">On MANUAL HOLD</th><th class="n">SEND_READY, no inbox</th><th class="n">REVIEW_READY</th></tr></thead>
+        <tbody>${ready || '<tr><td colspan="7" class="muted">Nothing waiting.</td></tr>'}</tbody></table></div>
+      <p class="foot">Follow-ups go from the inbox that sent Email 1: Email 2 at +3 days, Email 3 at +7 days (and at least 3 days after Email 2). Each run's estimate applies the per-run, per-inbox and daily caps and the Campaign 3 / 4 split. Archived leads, retired offers, completed campaigns and leads on MANUAL HOLD are left out, as the send path leaves them out. "Queued, sending paused" is a campaign whose queue is open while its sending is paused: those leads are not in the runs above.</p>
+    </section>`;
+  }
+
+  // ── 3. Forecast ──────────────────────────────────────────────────────────
+  function renderForecast() {
+    const days = data.forecast.days;
+    const max = Math.max(1, ...days.map(day => day.total));
+    const rows = days.map(day => {
+      const note = day.blackout ? 'Holiday — no sends' : !day.sendDay ? 'Weekend — no sends' : day.email1Freeze ? 'Email 1 paused (holidays)' : '';
+      const sent = day.sentSoFar;
+      const parts = [
+        sent ? `<span style="width:${(sent / max) * 100}%;background:var(--text-muted)" title="Already sent"></span>` : '',
+        `<span style="width:${(day.followUps / max) * 100}%;background:var(--series-2)" title="Follow-ups"></span>`,
+        `<span style="width:${(day.email1 / max) * 100}%;background:var(--series-1)" title="Email 1"></span>`,
+      ].join('');
+      const byCampaign = day.byCampaign.filter(row => row.email1 || row.followUps || row.sent)
+        .map(row => `${esc(row.label)}: ${row.sent ? `${fmt(row.sent)} sent + ` : ''}${fmt(row.email1)} E1 + ${fmt(row.followUps)} follow-ups`).join(' · ');
+      return `<tr><td>${esc(dayLabel(day.day))}${day.day === data.today ? ' <span class="muted">(today)</span>' : ''}</td>
+        <td class="n">${note ? '<span class="muted">—</span>' : fmt(day.email1)}</td><td class="n">${note ? '<span class="muted">—</span>' : fmt(day.followUps)}</td>
+        <td class="n"><b>${note ? '0' : fmt(day.total)}</b>${sent ? ` <span class="muted">(${fmt(sent)} sent)</span>` : ''}</td>
+        <td>${note ? `<span class="muted">${esc(note)}</span>` : `<div class="fbar" role="img" aria-label="${fmt(day.total)} sends">${parts}</div>`}</td></tr>
+        ${byCampaign && !note ? `<tr class="sub"><td colspan="5">${byCampaign}</td></tr>` : ''}`;
+    }).join('');
+    return `<section class="card" aria-labelledby="h-forecast">
+      <div class="card-head"><h2 id="h-forecast">7-day forecast</h2><span class="pill est">Estimate</span></div>
+      <p style="margin-bottom:8px"><span class="key"><i style="background:var(--series-1)"></i>Email 1</span><span class="key"><i style="background:var(--series-2)"></i>Follow-ups</span><span class="key"><i style="background:var(--text-muted)"></i>Already sent today</span></p>
+      <div class="tbl-wrap"><table><thead><tr><th>Day</th><th class="n">Email 1</th><th class="n">Follow-ups</th><th class="n">Total</th><th>Mix</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <ul class="foot">${data.forecast.assumptions.map(line => `<li>${esc(line)}</li>`).join('')}</ul>
+    </section>`;
+  }
+
+  // ── 4. History ───────────────────────────────────────────────────────────
+  function renderHistory() {
+    const h = data.history;
+    const campaigns = [...new Set(h.days.flatMap(day => day.byCampaign.map(row => row.id)))];
+    // The chart is drawn at the container's own width, so text stays legible on a phone.
+    const W = Math.max(300, Math.min(1120, ($('root').clientWidth || 760) - 34)); const H = 240; const L = 36; const B = 28; const T = 8;
+    const max = Math.max(1, ...h.days.map(day => day.totals.sends));
+    const step = Math.pow(10, Math.floor(Math.log10(max)));
+    const nice = Math.ceil(max / step) * step;
+    const slot = (W - L) / Math.max(1, h.days.length);
+    const barW = Math.max(6, Math.min(36, slot * 0.62));
+    const y = v => T + (H - T - B) * (1 - v / nice);
+    const ticks = [0, nice / 2, nice];
+    const bars = h.days.map((day, index) => {
+      let acc = 0;
+      const x = L + slot * index + (slot - barW) / 2;
+      const segs = day.byCampaign.filter(row => row.sends > 0).map(row => {
+        const y0 = y(acc); acc += row.sends; const y1 = y(acc);
+        return `<rect class="bar" x="${x.toFixed(1)}" y="${y1.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(0, y0 - y1).toFixed(1)}" rx="2" fill="${colorFor(row.id)}"></rect>`;
+      }).join('');
+      const every = Math.ceil(h.days.length / Math.max(3, Math.floor(W / 90)));
+      const label = index % every === 0 || index === h.days.length - 1
+        ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(dayLabel(day.day, { month: 'short', day: 'numeric' }))}</text>` : '';
+      const bounceDot = day.totals.bounces ? `<circle cx="${(x + barW / 2).toFixed(1)}" cy="${(y(day.totals.sends) - 7).toFixed(1)}" r="3" fill="var(--danger)"></circle>` : '';
+      return `<g class="bar-group" data-index="${index}" tabindex="0" role="button" aria-label="${esc(dayLabel(day.day))}: ${fmt(day.totals.sends)} sends, ${fmt(day.totals.bounces)} bounces, ${fmt(day.totals.replies)} replies">
+        <rect x="${(L + slot * index).toFixed(1)}" y="${T}" width="${slot.toFixed(1)}" height="${H - T - B}" fill="transparent"></rect>${segs}${bounceDot}<g class="axis">${label}</g></g>`;
+    }).join('');
+    const svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Daily sends by campaign, last ${h.days.length} days">
+      <g class="grid">${ticks.map(v => `<line x1="${L}" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"></line>`).join('')}</g>
+      <g class="axis">${ticks.map(v => `<text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${fmt(v)}</text>`).join('')}</g>${bars}</svg>`;
+    const tableRows = h.days.slice().reverse().map(day => {
+      const r = day.totals.sends ? day.totals.bounces / day.totals.sends : null;
+      const warn = r !== null && r >= data.definitions.bounceWarningAt;
+      return `<tr><td>${esc(dayLabel(day.day))}</td><td class="n">${fmt(day.totals.sends)}</td><td class="n">${fmt(day.totals.bounces)}</td>${rateCell({ rate: r, warning: warn })}<td class="n">${fmt(day.totals.replies)}</td><td class="n">${fmt(day.totals.positive)}</td>
+        <td style="font-size:12px;color:var(--text-secondary)">${day.byCampaign.map(row => `${esc(row.label)} ${fmt(row.sends)}/${fmt(row.bounces)}/${fmt(row.replies)}/${fmt(row.positive)}`).join(' · ')}</td></tr>`;
+    }).join('');
+    return `<section class="card" aria-labelledby="h-history">
+      <div class="card-head"><h2 id="h-history">History</h2><span class="sub">${esc(dayLabel(h.from))} – ${esc(dayLabel(h.to))} · tap a day for exact numbers</span></div>
+      <p style="margin-bottom:8px">${campaigns.map(id => `<span class="key"><i style="background:${colorFor(id)}"></i>${esc(labelOf(id))}</span>`).join('')}<span class="key"><i style="background:var(--danger);border-radius:50%"></i>Bounces that day</span></p>
+      <div class="chart" id="history-chart">${svg}<div class="tip" id="tip" hidden></div></div>
+      <details><summary>Show as table</summary><div class="tbl-wrap"><table><thead><tr><th>Day</th><th class="n">Sends</th><th class="n">Bounces</th><th class="n">Rate</th><th class="n">Replies</th><th class="n">Positive</th><th>By campaign (sends/bounces/replies/positive)</th></tr></thead><tbody>${tableRows}</tbody></table></div></details>
+    </section>`;
+  }
+
+  function wireChart() {
+    const chart = $('history-chart');
+    const tip = $('tip');
+    if (!chart || !tip) return;
+    const show = group => {
+      const day = data.history.days[Number(group.dataset.index)];
+      if (!day) return;
+      const rows = day.byCampaign.map(row => `<tr><td><span class="key" style="margin:0"><i style="background:${colorFor(row.id)}"></i>${esc(row.label)}</span></td><td class="n">${fmt(row.sends)}</td><td class="n">${fmt(row.bounces)}</td><td class="n">${fmt(row.replies)}</td><td class="n">${fmt(row.positive)}</td></tr>`).join('');
+      tip.innerHTML = `<b>${esc(dayLabel(day.day, { weekday: 'long', month: 'short', day: 'numeric' }))}</b>
+        <table><thead><tr><th></th><th class="n">Sent</th><th class="n">Bnc</th><th class="n">Rep</th><th class="n">Pos</th></tr></thead><tbody>${rows || '<tr><td colspan="5" class="muted">No sends</td></tr>'}</tbody>
+        <tfoot><tr><td>Total</td><td class="n">${fmt(day.totals.sends)}</td><td class="n">${fmt(day.totals.bounces)}</td><td class="n">${fmt(day.totals.replies)}</td><td class="n">${fmt(day.totals.positive)}</td></tr></tfoot></table>`;
+      tip.hidden = false;
+      const box = chart.getBoundingClientRect();
+      const g = group.getBoundingClientRect();
+      const left = Math.min(Math.max(0, g.left - box.left + g.width / 2 - tip.offsetWidth / 2), box.width - tip.offsetWidth);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${Math.max(0, g.top - box.top - tip.offsetHeight - 6)}px`;
+    };
+    chart.querySelectorAll('.bar-group').forEach(group => {
+      group.addEventListener('mouseenter', () => show(group));
+      group.addEventListener('focus', () => show(group));
+      group.addEventListener('click', () => show(group));
+      group.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); show(group); } });
+    });
+    chart.addEventListener('mouseleave', () => { tip.hidden = true; });
+  }
+
+  // ── 5. Inbox health ──────────────────────────────────────────────────────
+  function renderHealth() {
+    const rows = data.inboxHealth.map(row => `<tr><td>${esc(row.id)}</td><td>${esc(row.provider)}</td><td>${chip(row.status)}</td>
+      <td class="n">${fmt(row.sentToday)} / ${fmt(row.cap)}</td><td class="n">${fmt(row.sent7d)}</td><td class="n">${fmt(row.bounces7d)}</td>
+      ${rateCell({ rate: row.bounceRate7d, warning: row.warning })}<td>${esc(row.lastSendAt ? dateTimeOf(row.lastSendAt) : '—')}</td></tr>`).join('');
+    return `<section class="card" aria-labelledby="h-health">
+      <div class="card-head"><h2 id="h-health">Inbox health</h2><span class="sub">last 7 days · bounce warning at ${pct(data.definitions.bounceWarningAt)}</span></div>
+      <div class="tbl-wrap"><table><thead><tr><th>Inbox</th><th>Provider</th><th>Status</th><th class="n">Today / cap</th><th class="n">7-day sends</th><th class="n">7-day bounces</th><th class="n">7-day rate</th><th>Last send</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="8" class="muted">No inboxes.</td></tr>'}</tbody></table></div>
+    </section>`;
+  }
+
+  function renderFoot() {
+    const d = data.definitions;
+    const s = data.source || {};
+    return `<div class="info"><b>How these are counted.</b> Send: ${esc(d.send)} Bounce: ${esc(d.bounce)} Human reply: ${esc(d.humanReply)}
+      Data refreshes at most once a minute${s.truncated ? ' · <span class="err">the event read hit its row limit; numbers may be low</span>' : ''}${s.leadSnapshot === false ? ' · <span class="err">the lead snapshot was unavailable, so queue and forecast are empty</span>' : ''}.</div>`;
+  }
+
+  function postHeight() {
+    if (!embed || window.parent === window) return;
+    window.parent.postMessage({ type: 'send-monitor-height', height: document.documentElement.scrollHeight }, location.origin);
+  }
+  if (embed && 'ResizeObserver' in window) new ResizeObserver(postHeight).observe(document.body);
+
+  for (const id of ['f-campaign', 'f-inbox', 'f-from', 'f-to']) $(id).addEventListener('change', load);
+  let lastWidth = 0; let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      const width = $('root').clientWidth;
+      if (data && Math.abs(width - lastWidth) > 40) { lastWidth = width; render(); postHeight(); }
+    }, 200);
+  });
+  $('refresh').addEventListener('click', load);
+  $('reset').addEventListener('click', () => {
+    for (const id of ['f-campaign', 'f-inbox', 'f-from', 'f-to']) $(id).value = '';
+    load();
+  });
+  // Light auto-refresh: every two minutes, only while the page is visible.
+  setInterval(() => { if (document.visibilityState === 'visible') load(); }, 120000);
+  load();
+})();
+</script>
+</body>
+</html>

@@ -59,9 +59,11 @@ const DEFAULT_SECONDARY_INBOXES = Object.freeze([
   }),
   // ScaleLab's three pre-warmed Zapmail inboxes on outreachplateau.co
   // (connected 2026-11-19). Explicitly ScaleLab's, sending as Deins Ulmanis.
-  // Warm-up is complete, so they register as `ready` at 20/day and 2 per
-  // window (10 windows x 2 = 20). Ready is not active: nothing sends until each
-  // is activated, which re-checks credential and observer health first.
+  // Warm-up is complete, so they register as `ready`. Raised 2026-11-23 at the
+  // owner's request from 20/day at 2 per window to 25/day at 3 per window
+  // (10 windows x 3 = 30, so the 25/day limit binds; at 2 per window the
+  // windows alone would cap them at 20). Ready is not active: nothing sends
+  // until each is activated, which re-checks credential and observer health first.
   // The observer starts "from now onward", so the warm-up history already in
   // these mailboxes is never read as prospect replies.
   ...[
@@ -71,8 +73,34 @@ const DEFAULT_SECONDARY_INBOXES = Object.freeze([
   ].map(([id, email]) => Object.freeze({
     id, email, clientId: 'scalelab', status: 'ready',
     tokenEnv: `GMAIL_${id.toUpperCase()}_TOKEN_JSON`,
-    dailyLimit: 20, perRunLimit: 2, observerEnabled: true,
+    dailyLimit: 25, perRunLimit: 3, observerEnabled: true,
     fromName: 'Deins Ulmanis',
+  })),
+  // ScaleLab's three scalelabaigroup.com inboxes (connected 2026-11-25), still
+  // in warm-up. `warming` sends nothing: when warm-up is done the owner marks
+  // each ready and activates it in Settings, which re-checks credential and
+  // observer health first. Their caps match the outreachplateau inboxes
+  // (25/day, 3 per window) so activation needs no code change. deins@ and
+  // ulmanis@ send as Deins Ulmanis; deniels@ keeps the same sender name as
+  // deniels@scalelabai.ca. The observer starts "from now onward", so warm-up
+  // mail is never read as prospect replies.
+  // The nine meetscaleawaylabai.com / scalelabaidigital.com /
+  // scalelabaipartners.com inboxes (connected 2026-11-30) follow the same
+  // rules: warming, 25/day and 3 per window, same sender names.
+  ...[
+    ['scalelabaigroup_deins', 'deins@scalelabaigroup.com', 'Deins Ulmanis'],
+    ['scalelabaigroup_deniels', 'deniels@scalelabaigroup.com', ''],
+    ['scalelabaigroup_ulmanis', 'ulmanis@scalelabaigroup.com', 'Deins Ulmanis'],
+    ...['meetscaleawaylabai', 'scalelabaidigital', 'scalelabaipartners'].flatMap(domain => [
+      [`${domain}_deins`, `deins@${domain}.com`, 'Deins Ulmanis'],
+      [`${domain}_deniels`, `deniels@${domain}.com`, ''],
+      [`${domain}_ulmanis`, `ulmanis@${domain}.com`, 'Deins Ulmanis'],
+    ]),
+  ].map(([id, email, fromName]) => Object.freeze({
+    id, email, clientId: 'scalelab', status: 'warming',
+    tokenEnv: `GMAIL_${id.toUpperCase()}_TOKEN_JSON`,
+    dailyLimit: 25, perRunLimit: 3, observerEnabled: true,
+    ...(fromName ? { fromName } : {}),
   })),
   // Jole BTX LLC's six cold-sending mailboxes (client `jole`), scoped to
   // Jole's one campaign, at Jole's launch capacity: 20/day (the client's hard

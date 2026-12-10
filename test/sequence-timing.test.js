@@ -36,6 +36,7 @@ const {
 } = require('../integrations/sending-window-quota');
 const { deriveAutomationOwnership, mayColdSend } = require('../integrations/automation-ownership');
 const { sendSuppressionReason } = require('../integrations/pipeline-state');
+const { utcOffsetMinutes, wallClockText, wallClockInstant } = require('../test-support/zone-clock');
 
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8').split('\r\n').join('\n');
@@ -44,9 +45,9 @@ const server = read('server.js');
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
-// Vancouver wall-clock text for an instant, e.g. "2026-10-05 Mon 07:00 PDT".
+// Business-clock wall-clock text for an instant, e.g. "2026-10-05 Mon 07:00 PDT".
 const fmt = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Vancouver', hourCycle: 'h23', weekday: 'short',
+  timeZone: SEQUENCE_TIMING.timezone, hourCycle: 'h23', weekday: 'short',
   year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZoneName: 'short',
 });
 const pt = ms => {
@@ -164,7 +165,7 @@ test('send windows: SEND_WINDOW_CRON is the cron server.js schedules the agent w
   assert.equal(SEND_WINDOW_CRON, '0,30 7-11 * * 1-5');
   assert.ok(server.includes(`cron.schedule('${SEND_WINDOW_CRON}', async () => {`),
     'server.js schedules the agent on exactly the windows sequence-timing projects');
-  assert.match(server, /cron\.schedule\('0,30 7-11 \* \* 1-5'[\s\S]{0,4000}timezone: 'America\/Vancouver'/);
+  assert.match(server, /cron\.schedule\('0,30 7-11 \* \* 1-5'[\s\S]{0,4000}timezone: BUSINESS_TIMEZONE,/);
 });
 
 test('weekend rollover: a Touch 3 due on Saturday goes out in Monday 07:00', () => {
@@ -187,18 +188,42 @@ test('weekend rollover: a Touch 3 due on Saturday goes out in Monday 07:00', () 
 });
 
 test('Vancouver calendar days keep the wall-clock time across DST and midnight', () => {
-  // DST ends Sun 2026-11-01: Touch 1 Thu 10-29 10:00 PDT → Day 7 Thu 11-05 10:00 PST.
-  const fall = Date.parse('2026-10-29T17:00:00.000Z');
-  assert.equal(pt(addVancouverDays(fall, 7)), '2026-11-05 Thu 10:00 PST');
-  assert.equal(addVancouverDays(fall, 7) - fall, 7 * DAY + HOUR, 'one hour longer in UTC');
-  // DST starts Sun 2027-03-14: Touch 2 Thu 03-11 11:20 PST + 3 → Sun 03-14 11:20 PDT,
+  // Starts are wall-clock times on the cadence's own clock, and the UTC length
+  // of each step is taken from the zone's own offsets, so this holds on any tz
+  // release (2026b made British Columbia UTC-7 all year; older data still has
+  // it changing clocks).
+  const zone = SEQUENCE_TIMING.timezone;
+  const MINUTE = 60 * 1000;
+  const step = (startWall, days, endsAt) => {
+    const start = wallClockInstant(zone, startWall);
+    const end = addVancouverDays(start, days);
+    assert.equal(wallClockText(zone, end), endsAt, `${startWall} + ${days} days keeps its time of day`);
+    const offsetChange = utcOffsetMinutes(zone, end) - utcOffsetMinutes(zone, start);
+    assert.equal(end - start, days * DAY - offsetChange * MINUTE, 'the UTC length absorbs exactly the change in the zone offset');
+    return { start, end, utcLength: end - start };
+  };
+
+  // Settled history, the same on every tz release: one step across each kind of clock change.
+  // DST ended Sun 2025-11-02: Touch 1 Thu 10-30 10:00 PDT → Day 7 Thu 11-06 10:00 PST.
+  const fall = step('2025-10-30T10:00', 7, '2025-11-06 Thu 10:00');
+  assert.equal(iso(fall.start), '2025-10-30T17:00:00.000Z', 'PDT is UTC-7');
+  assert.equal(fall.utcLength, 7 * DAY + HOUR, 'one hour longer in UTC');
+  // DST started Sun 2026-03-08: Touch 2 Thu 03-05 11:20 PST + 3 → Sun 03-08 11:20 PDT,
   // not 12:20 — a ms-based day would have slid out of the 11:30 window.
-  const spring = Date.parse('2027-03-11T19:20:00.000Z');
-  assert.equal(pt(addVancouverDays(spring, 3)), '2027-03-14 Sun 11:20 PDT');
+  const spring = step('2026-03-05T11:20', 3, '2026-03-08 Sun 11:20');
+  assert.equal(iso(spring.start), '2026-03-05T19:20:00.000Z', 'PST is UTC-8');
+  assert.equal(spring.utcLength, 3 * DAY - HOUR, 'one hour shorter in UTC');
+
+  // The dates tz releases disagree about. Older data has clock changes on
+  // 2026-11-01 and 2027-03-14, 2026b and later have none; the wall clock is
+  // kept either way.
+  step('2026-10-29T10:00', 7, '2026-11-05 Thu 10:00');
+  step('2027-03-11T11:20', 3, '2027-03-14 Sun 11:20');
+
   // A send at 23:30 Vancouver (next day in UTC) keeps its Vancouver date.
-  const late = Date.parse('2026-09-22T06:30:00.000Z'); // Mon 09-21 23:30 PDT
-  assert.equal(pt(addVancouverDays(late, 7)), '2026-09-28 Mon 23:30 PDT');
-  assert.equal(pt(nextSendWindowAt(addVancouverDays(late, 7))), '2026-09-29 Tue 07:00 PDT');
+  const late = step('2026-09-21T23:30', 7, '2026-09-28 Mon 23:30');
+  assert.equal(iso(late.start), '2026-09-22T06:30:00.000Z');
+  assert.equal(wallClockText(zone, nextSendWindowAt(late.end)), '2026-09-29 Tue 07:00');
 });
 
 test('Touch 3 for the 2026-09-22..25 cohort: before vs after', () => {

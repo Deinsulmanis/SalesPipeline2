@@ -10,7 +10,22 @@ const {
   SCHEMA_MARKER: STAFFING_V4_PROFILE_MARKER, PROFILE_INTEGRITY_FAILED: V4_PROFILE_INTEGRITY_FAILED,
   hasStaffingV4ProfileMarker, readStaffingV4Profile,
 } = require('./staffing-v4-profile');
-const { renderV4Copy, v4CopyProblem, FOLLOW_UPS: V4_FOLLOW_UPS } = require('./staffing-v4-copy');
+const { renderV4Copy, v4CopyProblem, inferV4CopyVersion, FOLLOW_UPS: V4_FOLLOW_UPS } = require('./staffing-v4-copy');
+const { resolveV4CopyVersion } = require('./staffing-v4-copy-version');
+// Campaign 4 "HOLD Company Test": its own sealed profile schema; Campaign 3's
+// copy plus its own non-claiming COPY_G (campaign-4-copy.js).
+const {
+  C4_SCHEMA_MARKER, C4_PROFILE_INTEGRITY_FAILED, hasC4ProfileMarker, readC4Profile,
+} = require('./campaign-4-profile');
+const { renderC4Copy } = require('./campaign-4-copy');
+// Insurance Campaign 1 is not a staffing campaign; only its campaign_notes
+// write guard is chained here, because this module owns that guard.
+const { INS_SCHEMA_MARKER } = require('./insurance-campaign-1-profile');
+const { insuranceCampaignNotesRefusal } = require('./insurance-campaign');
+const { CR_SCHEMA_MARKER } = require('./commercial-roofing-profile');
+const { commercialRoofingCampaignNotesRefusal } = require('./commercial-roofing-campaign');
+const { SF_SCHEMA_MARKER } = require('./security-firms-profile');
+const { securityFirmsCampaignNotesRefusal } = require('./security-firms-campaign');
 
 // Approved locked copy. Readiness permits queueing; staffing-launch-gate separately controls delivery.
 const STAFFING_CAMPAIGN = Object.freeze({
@@ -114,7 +129,41 @@ const STAFFING_CAMPAIGN_V4 = Object.freeze({
   get ready() { return staffingV4Live(); },
 });
 
-const STAFFING_CAMPAIGNS = Object.freeze([STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_2, STAFFING_CAMPAIGN_V2, STAFFING_CAMPAIGN_V4]);
+// Campaign 4 "HOLD Company Test" (owner brief 2026-11-27): the HOLD reply-test
+// cohort, fully separate from Campaign 3. Same cadence, inboxes, global cap,
+// compliance footer (Ref: SA-48271), reply handling and safety gates; its own
+// id, label, template and sealed profile schema (campaign-4-profile.js). Its
+// copy is Campaign 3's copy v2 exactly (the evidence-selected Email 1 variant
+// and the shared Emails 2 and 3), plus one Campaign 4-only non-claiming Email 1,
+// COPY_G, for leads with no verified Campaign 3 variant. A lead sends only with a verified SEND_READY
+// profile (campaign4SendBlock) behind the shared staffing launch gate, within
+// its daily split of ScaleLab's cap (campaign-4-share.js).
+// STAFFING_C4_LIVE = false stops it.
+const STAFFING_C4_LIVE = true;
+let staffingC4LiveOverride = null;
+function staffingC4Live() {
+  return staffingC4LiveOverride === null ? STAFFING_C4_LIVE : staffingC4LiveOverride;
+}
+/** Tests only: model Campaign 4 live (true) or locked (false); null restores the source value. */
+function setStaffingC4LiveForTests(value) {
+  staffingC4LiveOverride = value === null ? null : Boolean(value);
+}
+
+const STAFFING_CAMPAIGN_C4 = Object.freeze({
+  id: 'hold_company_test_campaign_4',
+  name: 'HOLD Company Test',
+  legacyNames: Object.freeze([]),
+  niche: STAFFING_CAMPAIGN.niche,
+  // Contains "staffing" so every staffing gate (isStaffingLead) recognises it.
+  emailTemplateId: 'industrial-staffing-hold-company-test-4',
+  personalizationStrategy: STAFFING_CAMPAIGN_V4.personalizationStrategy, // Campaign 3's evidence-selected variants
+  model: null, // locked copy; rendering makes no model call
+  owner: 'scalelab',
+  get status() { return staffingC4Live() ? 'approved' : 'draft'; },
+  get ready() { return staffingC4Live(); },
+});
+
+const STAFFING_CAMPAIGNS = Object.freeze([STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_2, STAFFING_CAMPAIGN_V2, STAFFING_CAMPAIGN_V4, STAFFING_CAMPAIGN_C4]);
 
 // Every campaign label that identifies this campaign: the current name, the id,
 // and any name it was stored under previously.
@@ -135,6 +184,8 @@ function matchesStaffingCampaign(lead, campaign) {
   if (!usesV2Copy(campaign) && hasStaffingV2ProfileMarker(lead)) return false;
   // Likewise a lead carrying a Campaign 3 (V4) profile is Campaign 3 or nothing.
   if (campaign !== STAFFING_CAMPAIGN_V4 && hasStaffingV4ProfileMarker(lead)) return false;
+  // And a lead carrying a Campaign 4 profile is Campaign 4 or nothing.
+  if (campaign !== STAFFING_CAMPAIGN_C4 && hasC4ProfileMarker(lead)) return false;
   const labels = labelsOf(campaign);
   const ids = [lead.campaignId, lead.intendedCampaignVersion].filter(Boolean);
   const matches = labels.includes(lead.campaign) || ids.includes(campaign.id);
@@ -249,6 +300,41 @@ function staffingV4SendBlock(lead = {}) {
 }
 
 /**
+ * Does anything on this lead name Campaign 4: its label, id, version, template
+ * or a Campaign 4 profile? Such a lead is Campaign 4 or nothing.
+ */
+function isCampaign4Marked(lead = {}) {
+  return labelsOf(STAFFING_CAMPAIGN_C4).includes(lead.campaign)
+    || [lead.campaignId, lead.intendedCampaignVersion].includes(STAFFING_CAMPAIGN_C4.id)
+    || lead.emailTemplateId === STAFFING_CAMPAIGN_C4.emailTemplateId
+    || hasC4ProfileMarker(lead);
+}
+
+/**
+ * Why a Campaign 4-marked lead may not be queued or sent, or null (null for
+ * every other lead). Every identifier must name Campaign 4, its sealed profile
+ * must verify, name Campaign 4, belong to this address, carry a clean contact
+ * QC status and an explicit SEND_READY review status, and Campaign 4 must be
+ * live. A refusal is a hold: nothing falls back to Campaign 3 or any other copy.
+ */
+function campaign4SendBlock(lead = {}) {
+  if (!isCampaign4Marked(lead)) return null;
+  if (staffingCampaignFor(lead) !== STAFFING_CAMPAIGN_C4) return 'Campaign 4 lead has conflicting campaign identity';
+  if (!labelsOf(STAFFING_CAMPAIGN_C4).includes(lead.campaign)
+    || lead.emailTemplateId !== STAFFING_CAMPAIGN_C4.emailTemplateId
+    || String(lead.intendedCampaignVersion || '').trim() !== STAFFING_CAMPAIGN_C4.id) {
+    return 'Campaign 4 lead requires its explicit Campaign 4 campaign, template and version';
+  }
+  const read = readC4Profile(lead, { campaignId: STAFFING_CAMPAIGN_C4.id });
+  if (!read.ok) return read.reason === C4_PROFILE_INTEGRITY_FAILED ? C4_PROFILE_INTEGRITY_FAILED : `Campaign 4 lead is not sendable: ${read.reason}`;
+  if (normalizedEmail(read.profile.email) !== normalizedEmail(lead.email)) return 'Campaign 4 lead profile belongs to another address';
+  if (read.profile.contact_status !== 'VALID') return `Campaign 4 contact status is ${read.profile.contact_status || '(blank)'}`;
+  if (read.profile.review_status !== 'SEND_READY') return 'Campaign 4 lead is REVIEW READY, not SEND READY';
+  if (!staffingC4Live()) return `${STAFFING_CAMPAIGN_C4.name} is registered but not live yet`;
+  return null;
+}
+
+/**
  * Why a V2-marked lead may not be queued or sent, or null (and null for every
  * non-V2 lead). Every identifier must name V2, the lead's sourcing profile must
  * carry structured roles + market, and V2 must be live. A refusal is a hold:
@@ -301,6 +387,18 @@ function staffingV2CampaignNotesRefusal(current = {}, nextNotes) {
   // Campaign 3 (V4) profiles are read-only through every write path.
   const v4 = staffingV4CampaignNotesRefusal(current, nextNotes);
   if (v4) return v4;
+  // So are Campaign 4 profiles.
+  const c4 = campaign4CampaignNotesRefusal(current, nextNotes);
+  if (c4) return c4;
+  // And Insurance Campaign 1 profiles, except a copy assignment's re-seal.
+  const insurance = insuranceCampaignNotesRefusal(current, nextNotes);
+  if (insurance) return insurance;
+  // And Commercial Roofing profiles: only its import writes them.
+  const roofing = commercialRoofingCampaignNotesRefusal(current, nextNotes);
+  if (roofing) return roofing;
+  // And Security Firms Campaign profiles: only its import writes them.
+  const security = securityFirmsCampaignNotesRefusal(current, nextNotes);
+  if (security) return security;
   if (isStaffingV2Marked(current) || hasStaffingV2ProfileMarker(current)) {
     return `${STAFFING_V2_PROFILE_READ_ONLY}: a staffing V2 lead's campaign_notes is its imported profile; only the V2 import writes it`;
   }
@@ -313,15 +411,50 @@ function staffingV2CampaignNotesRefusal(current = {}, nextNotes) {
 // A V4 lead's campaign_notes is its sealed profile, written once by a V4 import
 // on a new row. No other writer may change it or put a V4 profile on a lead,
 // so the selected variant stays stable for the whole sequence.
+//
+// One exception: Campaign 3 conversion (staffing-campaign-3-convert.js) seals a
+// V4 profile once onto an existing, never-contacted, unrouted Import-stage V1 or
+// Campaign 2 lead that carries no V2 or V4 profile. That lead's own row is why
+// the import refuses it, so conversion is the only way in without a second row.
+// The profile must verify, select a variant, carry this lead's own address and
+// the conversion provenance.
 const STAFFING_V4_PROFILE_READ_ONLY = 'staffing_v4_profile_read_only';
+const CAMPAIGN_3_CONVERSION_PREFIX = 'campaign3-convert:';
+function campaign3ConversionAllowed(current = {}, next) {
+  const source = staffingCampaignFor(current);
+  if (source !== STAFFING_CAMPAIGN && source !== STAFFING_CAMPAIGN_2) return false;
+  if (hasStaffingV2ProfileMarker(current) || isStaffingV4Marked(current)) return false;
+  if (!neverContacted(current) || String(current.senderInboxId || '').trim()) return false;
+  if (String(current.stage || '').trim() !== 'Import') return false;
+  const read = readStaffingV4Profile({ campaign_notes: next });
+  return Boolean(read.ok && read.profile.copy_status === 'SELECTED'
+    && String(read.profile.sourcing_run_id || '').startsWith(CAMPAIGN_3_CONVERSION_PREFIX)
+    && normalizedEmail(read.profile.email) === normalizedEmail(current.email));
+}
 function staffingV4CampaignNotesRefusal(current = {}, nextNotes) {
   const next = String(nextNotes ?? '');
   if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
   if (isStaffingV4Marked(current)) {
     return `${STAFFING_V4_PROFILE_READ_ONLY}: a staffing V4 lead's campaign_notes is its sealed profile and selected variant; it is never rewritten`;
   }
-  if (next.includes(STAFFING_V4_PROFILE_MARKER)) {
-    return `${STAFFING_V4_PROFILE_READ_ONLY}: a staffing V4 profile is written only by the V4 import`;
+  if (next.includes(STAFFING_V4_PROFILE_MARKER) && !campaign3ConversionAllowed(current, next)) {
+    return `${STAFFING_V4_PROFILE_READ_ONLY}: a staffing V4 profile is written only by the V4 import or Campaign 3 conversion of an untouched V1 / Campaign 2 lead`;
+  }
+  return null;
+}
+
+// A Campaign 4 lead's campaign_notes is its sealed profile, written once by the
+// Campaign 4 import on a new row. No writer may change it or put a Campaign 4
+// profile on any existing lead (there is no conversion path into Campaign 4).
+const CAMPAIGN_4_PROFILE_READ_ONLY = 'campaign_4_profile_read_only';
+function campaign4CampaignNotesRefusal(current = {}, nextNotes) {
+  const next = String(nextNotes ?? '');
+  if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
+  if (isCampaign4Marked(current)) {
+    return `${CAMPAIGN_4_PROFILE_READ_ONLY}: a Campaign 4 lead's campaign_notes is its sealed profile; it is never rewritten`;
+  }
+  if (next.includes(C4_SCHEMA_MARKER)) {
+    return `${CAMPAIGN_4_PROFILE_READ_ONLY}: a Campaign 4 profile is written only by the Campaign 4 import`;
   }
   return null;
 }
@@ -378,6 +511,10 @@ function replaceStaffingReviewTag(campaignNotes, { fit, personalization, routing
   // A V2 lead's campaign_notes is its typed sourcing profile; a V1 review tag appended to it would corrupt it.
   if (String(campaignNotes || '').includes(STAFFING_V2_PROFILE_MARKER)) throw new Error('a staffing V2 profile is not a V1 review record');
   if (String(campaignNotes || '').includes(STAFFING_V4_PROFILE_MARKER)) throw new Error('a staffing V4 profile is not a V1 review record');
+  if (String(campaignNotes || '').includes(C4_SCHEMA_MARKER)) throw new Error('a Campaign 4 profile is not a V1 review record');
+  if (String(campaignNotes || '').includes(INS_SCHEMA_MARKER)) throw new Error('an Insurance Campaign 1 profile is not a V1 review record');
+  if (String(campaignNotes || '').includes(CR_SCHEMA_MARKER)) throw new Error('a Commercial Roofing profile is not a V1 review record');
+  if (String(campaignNotes || '').includes(SF_SCHEMA_MARKER)) throw new Error('a Security Firms Campaign profile is not a V1 review record');
   if (!['ICP_CONFIRMED', 'ICP_REJECT', 'ICP_UNRESOLVED'].includes(fit)) throw new Error('invalid staffing review fit');
   if (!REVIEW_PERSONALIZATION.includes(personalization)) throw new Error('invalid staffing review personalization');
   const tag = `[STAFFING_REVIEW_V1 fit=${fit};personalization=${personalization};routing_ready=${routingReady ? 'true' : 'false'}]`;
@@ -486,17 +623,43 @@ function renderStaffingV4(lead, step, options = {}) {
   if (!read.ok) throw new Error(`staffing V4 Email ${step} refused: ${read.reason}${read.detail ? ` (${read.detail})` : ''}`);
   if (read.profile.copy_status !== 'SELECTED') throw new Error(`staffing V4 Email ${step} refused: lead is on hold (${read.profile.hold_reasons.join('; ') || 'no variant'})`);
   const identity = staffingSenderIdentity(options.env || process.env, options);
+  // Copy version pinned per lead (staffing-v4-copy-version.js). The send path
+  // passes the activity ledger so a thread keeps the version its Email 1 used.
+  const pinned = resolveV4CopyVersion(lead, options.activities, { sealedCopyVersion: read.sealedCopyVersion });
   const rendered = renderV4Copy({
-    variant: read.profile.copy_variant, step, vars: read.vars,
+    variant: read.profile.copy_variant, step, vars: read.vars, copyVersion: pinned.copyVersion,
     resumeLine: options.oooResumeContext ? OOO_RESUME_CONTEXT_LINE : '',
-    appendFooter: text => appendStaffingComplianceFooter(text, identity),
+    // Campaign 3's footer has no website line (owner copy change 2026-11-24).
+    appendFooter: text => appendStaffingComplianceFooter(text, identity, { includeWebsite: false }),
   });
   // Follow-ups keep the Email 1 thread subject ("Re: ..."), exactly as every
   // staffing version does, so Gmail threading holds. The approved standalone
   // subject is reported for review only.
   return { subject: step === 1 ? rendered.subject : null, approvedSubject: rendered.subject,
     body: rendered.body, html: rendered.html, step, campaignId: STAFFING_CAMPAIGN_V4.id,
-    copyVariant: read.profile.copy_variant };
+    copyVariant: read.profile.copy_variant, copyVersion: pinned.copyVersion, copyVersionReason: pinned.reason };
+}
+
+// Campaign 4: Campaign 3's copy v2 exactly (owner decision 2026-11-27). The
+// sealed profile's selected variant and validated variables, merged by the same
+// renderer, with the same ScaleLab compliance footer as Campaign 3 (no website
+// line; Ref: SA-48271 kept so Gmail filtering and reply routing hold).
+function renderStaffingC4(lead, step, options = {}) {
+  if (options.landingPageUrl) throw new Error('Campaign 4 copy carries no landing-page URL');
+  if (options.oooResumeContext && step === 1) throw new Error('only a staffing follow-up can resume after an out-of-office reply');
+  const read = readC4Profile(lead, { campaignId: STAFFING_CAMPAIGN_C4.id });
+  if (!read.ok) throw new Error(`Campaign 4 Email ${step} refused: ${read.reason}${read.detail ? ` (${read.detail})` : ''}`);
+  const identity = staffingSenderIdentity(options.env || process.env, options);
+  // Copy version pinned per lead: the one the import sealed (v2). A Campaign 3
+  // variant renders through Campaign 3's renderer; COPY_G through its own.
+  const rendered = renderC4Copy({
+    variant: read.variant, step, vars: read.vars, copyVersion: read.copyVersion,
+    resumeLine: options.oooResumeContext ? OOO_RESUME_CONTEXT_LINE : '',
+    appendFooter: text => appendStaffingComplianceFooter(text, identity, { includeWebsite: false }),
+  });
+  return { subject: step === 1 ? rendered.subject : null, approvedSubject: rendered.subject,
+    body: rendered.body, html: rendered.html, step, campaignId: STAFFING_CAMPAIGN_C4.id,
+    copyVariant: read.variant, copyVersion: read.copyVersion, copyVersionReason: 'sealed_on_profile' };
 }
 
 function renderStaffingPreview(lead, result, step = 1, options = {}) {
@@ -505,6 +668,9 @@ function renderStaffingPreview(lead, result, step = 1, options = {}) {
   if (![1, 2, 3].includes(step)) throw new Error('Invalid staffing sequence step');
   if (campaign === STAFFING_CAMPAIGN_V4) {
     try { return { ...renderStaffingV4(lead, step, options), previewOnly: true }; } catch (_) { return null; }
+  }
+  if (campaign === STAFFING_CAMPAIGN_C4) {
+    try { return { ...renderStaffingC4(lead, step, options), previewOnly: true }; } catch (_) { return null; }
   }
   const v2 = usesV2Copy(campaign);
   const copy = copyFor(campaign);
@@ -573,13 +739,21 @@ function renderStaffingEmail(lead = {}, step = 1, options = {}) {
   if (!campaign) {
     // A V4-marked lead whose identifiers disagree is held, never rendered as V1/V2.
     if (isStaffingV4Marked(lead)) throw new Error('staffing V4 lead has conflicting campaign identity');
+    if (isCampaign4Marked(lead)) throw new Error('Campaign 4 lead has conflicting campaign identity');
     throw new Error('Staffing campaign assignment required');
   }
   if (![1, 2, 3].includes(step)) throw new Error('Invalid staffing sequence step');
   if (campaign === STAFFING_CAMPAIGN_V4) {
     const email = renderStaffingV4(lead, step, options);
     return { subject: email.subject, body: email.body, html: email.html, step,
-      campaignId: email.campaignId, copyVariant: email.copyVariant };
+      campaignId: email.campaignId, copyVariant: email.copyVariant, copyVersion: email.copyVersion,
+      copyVersionReason: email.copyVersionReason };
+  }
+  if (campaign === STAFFING_CAMPAIGN_C4) {
+    const email = renderStaffingC4(lead, step, options);
+    return { subject: email.subject, body: email.body, html: email.html, step,
+      campaignId: email.campaignId, copyVariant: email.copyVariant, copyVersion: email.copyVersion,
+      copyVersionReason: email.copyVersionReason };
   }
   const opening = staffingOpeningFor(lead);
   const structuredV2 = usesV2Copy(campaign) && hasStaffingV2ProfileMarker(lead);
@@ -604,16 +778,27 @@ function renderStaffingEmail(lead = {}, step = 1, options = {}) {
 }
 
 /** @returns an error string when the assembled staffing email is unsafe, else null. */
-function validateStaffingEmail({ subject, body, leadId, campaignId } = {}, step = 1) {
+function validateStaffingEmail({ subject, body, leadId, campaignId, copyVersion } = {}, step = 1) {
   const text = String(body || '');
   if (!text.trim()) return 'staffing body is empty';
   if (/{{|}}/.test(text)) return 'staffing body still contains an unmerged placeholder';
   if (String(subject || '').includes(STAFFING_CAMPAIGN_REF)) return 'staffing subject must not contain the campaign reference';
-  if (step === 1 && campaignId !== STAFFING_CAMPAIGN_V4.id && String(subject || '').trim() !== 'employer accounts') return 'staffing step 1 subject must be the locked subject';
+  if (step === 1 && campaignId !== STAFFING_CAMPAIGN_V4.id && campaignId !== STAFFING_CAMPAIGN_C4.id
+    && String(subject || '').trim() !== 'employer accounts') return 'staffing step 1 subject must be the locked subject';
   if (step !== 1 && String(subject || '').trim()) return 'staffing follow-up must keep the original thread subject';
   if (campaignId === STAFFING_CAMPAIGN_V4.id) {
     if (/receptionist|missed calls?|dental|patients?|clinic/i.test(text)) return 'staffing body contains non-staffing offer language';
-    return v4CopyProblem({ body: text, subject }, step) || staffingComplianceError(text, { leadId });
+    // The render names its copy version; a caller passing only the body gets
+    // it inferred from the locked text, and both versions stay strict.
+    return v4CopyProblem({ body: text, subject, copyVersion: copyVersion || inferV4CopyVersion(text, step) }, step)
+      || staffingComplianceError(text, { leadId });
+  }
+  if (campaignId === STAFFING_CAMPAIGN_C4.id) {
+    if (/receptionist|missed calls?|dental|patients?|clinic/i.test(text)) return 'staffing body contains non-staffing offer language';
+    // Campaign 3's own validator: Campaign 4 sends Campaign 3's copy v2 only.
+    return v4CopyProblem({ body: text, subject, copyVersion: copyVersion || 'v2' }, step)
+      || (copyVersion && copyVersion !== 'v2' ? 'Campaign 4 sends copy v2 only' : null)
+      || staffingComplianceError(text, { leadId });
   }
   // Dental/receptionist language must never reach a staffing prospect.
   if (/receptionist|missed calls?|dental|patients?|clinic/i.test(text)) return 'staffing body contains non-staffing offer language';
@@ -642,4 +827,7 @@ module.exports = { STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_LABELS, isStaffingCampai
   isStaffingCampaign2Marked, staffingCampaign2SendBlock, STAFFING_CAMPAIGN_2_ADOPTION_SCHEMA, usesV2Copy,
   STAFFING_V2_PROFILE_READ_ONLY, staffingV2CampaignNotesRefusal,
   STAFFING_CAMPAIGN_V4, staffingV4Live, setStaffingV4LiveForTests, isStaffingV4Marked, staffingV4SendBlock,
-  STAFFING_V4_PROFILE_READ_ONLY, staffingV4CampaignNotesRefusal, V4_FOLLOW_UPS };
+  STAFFING_V4_PROFILE_READ_ONLY, staffingV4CampaignNotesRefusal, V4_FOLLOW_UPS,
+  CAMPAIGN_3_CONVERSION_PREFIX, campaign3ConversionAllowed,
+  STAFFING_CAMPAIGN_C4, staffingC4Live, setStaffingC4LiveForTests, isCampaign4Marked, campaign4SendBlock,
+  CAMPAIGN_4_PROFILE_READ_ONLY, campaign4CampaignNotesRefusal };

@@ -6,9 +6,12 @@ const { leadHasReply } = require('./reply-analytics');
 const { deriveAutomationOwnership } = require('./automation-ownership');
 const { resolveLeadClient } = require('./clients/ownership');
 const {
-  isStaffingCampaign, staffingReviewStatus, renderStaffingEmail, validateStaffingEmail, staffingV2SendBlock, staffingV4SendBlock,
+  isStaffingCampaign, staffingReviewStatus, renderStaffingEmail, validateStaffingEmail, staffingV2SendBlock, staffingV4SendBlock, campaign4SendBlock,
 } = require('./staffing-campaign');
 const { hasStaffingHoldMarker } = require('./staffing-hold');
+const { insuranceQueueBlock } = require('./insurance-campaign');
+const { commercialRoofingQueueBlock } = require('./commercial-roofing-campaign');
+const { securityFirmsQueueBlock } = require('./security-firms-campaign');
 const { isClientTemplateId, renderClientLeadEmail, validateClientLeadEmail } = require('./clients/client-email');
 
 const normalize = value => String(value || '').trim().toLowerCase();
@@ -99,6 +102,25 @@ async function queueSelectedLeads({ ids, senderInboxId, emailTemplateId, campaig
   const selected = state.leads.filter(lead => ids.includes(lead.id));
   if (selected.length !== ids.length) return { status: 409, error: 'One or more selected leads no longer exist or have duplicate identities' };
   if (new Set(selected.map(lead => String(lead.campaign || '').trim())).size !== 1) return { status: 422, error: 'Queue leads from one campaign at a time' };
+  // Insurance Campaign 1 first, before any sender is assigned or any
+  // other check runs: a lead with no assigned copy variant stays in Import, "Awaiting
+  // copy", and a lead without the owner's SEND_READY approval is not queued.
+  // Checked on the lead as stored and as this request would route it. These
+  // are the QUEUE blocks: a paused campaign whose queue is open admits an
+  // approved lead here, and its send block still refuses delivery.
+  for (const lead of selected) {
+    const insuranceBlock = insuranceQueueBlock(lead)
+      || insuranceQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    if (insuranceBlock) return { status: 422, code: 'insurance_campaign_1_held', error: `${lead.company || lead.id}: ${insuranceBlock}` };
+    // Commercial Roofing likewise.
+    const roofingBlock = commercialRoofingQueueBlock(lead)
+      || commercialRoofingQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    if (roofingBlock) return { status: 422, code: 'commercial_roofing_held', error: `${lead.company || lead.id}: ${roofingBlock}` };
+    // Security Firms Campaign likewise.
+    const securityBlock = securityFirmsQueueBlock(lead)
+      || securityFirmsQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    if (securityBlock) return { status: 422, code: 'security_firms_held', error: `${lead.company || lead.id}: ${securityBlock}` };
+  }
   let assignments = null;
   if (senderInboxId === AUTO_SENDER) {
     if (!assignSenders) return { status: 422, error: 'Automatic sender assignment is unavailable' };
@@ -143,6 +165,9 @@ async function queueSelectedLeads({ ids, senderInboxId, emailTemplateId, campaig
     // are REVIEW READY, so none can be queued by this path today.
     const v4Block = staffingV4SendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
     if (v4Block) return { status: 422, error: `${lead.company || lead.id}: ${v4Block}` };
+    // A Campaign 4 lead is queued only as itself: Campaign 4 identity, sealed SEND_READY profile, Campaign 4 live.
+    const c4Block = campaign4SendBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    if (c4Block) return { status: 422, error: `${lead.company || lead.id}: ${c4Block}` };
   }
   const patchFor = lead => ({ stage: 'Queued', senderInboxId: senderFor(lead), emailTemplateId, routingRequired: 'true', intendedCampaignVersion: campaignVersionId });
 

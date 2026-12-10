@@ -38,6 +38,26 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Offer retirement migration | `integrations/offer-retirement.js`; `GET`/`POST /api/ops/offer-retirement/:offerId` (dry run, bounded CAS batches) |
 | Archive UI / API | `GET /api/archive`, `POST /api/archive/leads/:id[/restore]`, `POST /api/archive/cards/:id/restore`; `rejectArchived` guards mutation routes |
 
+## Email verification outcomes
+
+| Concern | Where |
+|---|---|
+| Hold, send-last and result record from a verifier's result | `integrations/email-verification-outcomes.js` (`planEmailVerificationOutcomes`, `applyEmailVerificationOutcomes`); `POST /api/email-verification/outcomes` (dry run by default, canonical-only, one CAS per lead through `applyLeadChanges`). Writes `notes` only: `[MANUAL HOLD]` for a hold, plus one `[EMAIL VERIFY: <provider> <date> <result>[ catch-all| not catch-all][; send last|; excluded]]` tag. An invalid result can only be held; a hold a past `[RESUME:` would release is refused. Never touches `campaign_notes` (sealed profiles, `review_status`), stage, status, step or sender |
+| Send rank from the tag | `readEmailVerification`, `emailVerificationRank` (0 valid not catch-all, 1 valid catch-all, 2 send last, 3 excluded). Not read by any send path yet |
+| Docs | `docs/email-verification-outcomes.md` |
+
+## Insurance Campaign 1 (ScaleLab, paused, no copy)
+
+| Concern | Where |
+|---|---|
+| Identity, pause switch, send gate, queue guard, write guard, render | `integrations/insurance-campaign.js` (`insuranceSendBlock`, `insuranceQueueRefusal`, `insuranceCampaignNotesRefusal`); not a staffing campaign, so it has its own gate |
+| Enforcement | `queueSelectedLeads` (first check), `applyCanonicalChange` in `outreach-state.js` (no move to Queued), `routedLeadReady` (before the legacy bypass) / `validateRoute`, `evaluateFreshSendSafety` (code `insurance_campaign_1_held`) |
+| Copy, merge rules and validator | `integrations/insurance-campaign-1-copy.js`: `SLOTS` (v1 for `renewal_list_tx`, `renewal_list_or`, `hiring_growth`; the rest `null`), `mergeValue` (how a stored value is printed), `withoutNameTail` (an agency name prints without its partner, division or tagline tail), `insuranceCopyRenderProblem` (can this lead's values fill this copy; a one-state hook needs a lead in that state). A lead that cannot render cannot be assigned or sent |
+| Sealed profile, import, copy assignment | `insurance-campaign-1-profile.js`, `-import.js`, `-assign.js`; `POST /api/insurance/campaign-1/leads/{import,assign}`, `GET /api/insurance/campaign-1/status` |
+| 3-email sequence with per-lead values (2026-12-08) | `integrations/insurance-campaign-1-sequence.js` (copy, opener rules, `cleanFirstName`, `sequenceVarsProblem`, `sequenceCopyProblem`, `renderInsuranceSequence`), `-sequence-assign.js`; `POST /api/insurance/campaign-1/sequence/assign` (REVIEW_READY only) |
+| Daily share (own bucket; 170 protected for Campaigns 3 and 4) | `integrations/insurance-campaign-1-share.js`; `[insurance-share]` log line per send run |
+| Design, assignment and turn-on steps | `docs/insurance-campaign-1.md` |
+
 ## Canonical state
 
 | Concern | Where |
@@ -57,6 +77,9 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Quote stripping | `integrations/reply-reconciliation.js` → `stripQuotedReply` (HTML-aware; line and mid-line attribution markers; scrubs our own outbound copy) |
 | MIME helpers | `integrations/gmail-mailbox-observer.js` → `firstPlainText`, `firstHtmlText` |
 | Classification | `integrations/reply-classifier.js`, `canonical-reply.js`, `reply-decision.js` |
+| Explicit opt-out (deterministic, before any model) | `canonical-reply.js` → `explicitOptOutSignal`: a phrase anywhere (`UNSUBSCRIBE_MARKERS`), a misspelled "unsubscribe" (`isUnsubscribeTypo`), or a bare "stop" / "remove" that is the whole message plus a signature (`bareOptOutCommand`). `reply-classifier.js` flattens text, so it reads the bare command from the unflattened copy. An automatic reply is not opted out by wording on the ScaleLab route |
+| Stored-reply opt-out scan (read only) | `integrations/opt-out-scan.js`; `GET /api/ops/opt-out-scan`. A lead it reports is suppressed by a person: `PATCH /api/coldemail/:id/stage` `{ "stage": "Unsubscribed" }` (allowed on an archived lead; not idempotent, one call) |
+| Reply watchdog | `integrations/reply-watchdog.js` → `orphanedHumanReplies`; dispositions (`DISPOSITION`): human or automated response, human review, archived lead, corrected classification, suppressed lead (a `[MANUAL HOLD]` alone is not one). `resolvedWatchdogAlerts` marks an earlier alert resolved once (`watchdog_alert_resolved`). Run by the agent after the reply check and by `/api/crm/health` (`reply.orphaned_human_inbound`) |
 | Replay of stored verdicts | `integrations/inbound-reply-guard.js` → `recordedTerminalReply`; `late-reply.js` |
 | Human overrides | `integrations/reply-overrides.js`; `POST /api/leads/:id/reply-override` (+ `/reverse`) |
 | False opt-out correction | `integrations/false-opt-out-correction.js` → `applyFalseOptOutCorrection`; `POST /api/coldemail/:id/false-opt-out-correction` |
@@ -77,6 +100,27 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Launch gate | `server.js` → `observeCalendarBeforeAutomation`, `launchAutomationAfterCalendar` (`[Calendar safety] … blocked` in logs) |
 | Booking → promotion | `server.js` `applyCalendarPlanItem`; `integrations/promotion-policy.js` (`promotionSuppressionReason` blocks automatic promotion of suppressed leads) |
 
+## LinkedIn channel (HeyReach, ScaleLab only)
+
+Off unless `HEYREACH_ENABLED` is exactly `true`. Never sends email. Details: `docs/heyreach-linkedin.md`.
+
+| Concern | Where |
+|---|---|
+| Public webhook (`POST /api/webhooks/heyreach`; shared secret or signature, 401 without it, 503 while off) | `integrations/heyreach-routes.js`, `heyreach-events.js` → `verifyWebhookAuth` |
+| One row per event, compare-and-set claims, orphans | `integrations/heyreach-store.js` (tables `heyreach_events`, `heyreach_leads`), `heyreach-events.js` → `eventKey` |
+| Reply path: hold first (read back), classify own words, opt-out tag + Suppression list, timeline, task, alert | `integrations/heyreach-webhook.js` → `runSteps`, `createLeadActions` (`holdLead`, `markOptOut`), `dispatchLinkedInAlerts` |
+| Prospect's own words only | `heyreach-events.js` → `ownReplyText` (only `is_reply` messages after our last one) |
+| Lead reads and writes | `server.js` block "HEYREACH": `readCanonicalLead` / `readCanonicalOutreachRecipient` (refused unless Supabase is canonical), `applyLeadChange`; strict Suppression read and read-back |
+| Outreach queue and ledger (compare-and-set claims; quota spent before a lead is sent) | `integrations/linkedin-outreach-store.js` (tables `linkedin_outreach`, `linkedin_ledger`) |
+| Caps (weekly, daily, week 1, per-arm shares, weekdays, `SEND_BLACKOUT_DAYS`; a bad value blocks every push) | `integrations/linkedin-config.js` → `pushQuota`, `armAllocation` |
+| Who is pushed and when; email-side stop reasons; InMail rule | `integrations/linkedin-outreach.js` → `emailStop`, `pushVerdict`, `nextEmailDay`, `planDailyPush`, `inmailPlan` |
+| Load, capped daily push (dry run by default; apply needs the dry run's digest), sweep | `integrations/linkedin-runner.js`, `integrations/linkedin-routes.js`, `scripts/heyreach-push-linkedin-list.js` |
+| Email to LinkedIn: suppress, stop in HeyReach, owner SMS when the stop cannot be done | `linkedin-runner.js` → `runSweep`, `alertManualStops`; lead state from `readCanonicalLeadStates` (`outreach-state.js`, refused unless Supabase is canonical) |
+| LinkedIn to email: tracking runs after the hold, never before | `heyreach-webhook.js` → `runSteps` (`track` is the last step) |
+| Test mode (one named profile, test campaign only; its webhook events never touch a lead) | `linkedin-runner.js` → `testAdd`, `testStop`, `testEvents`; `heyreach-webhook.js` → `runSteps` (test-campaign branch before `matchLead`) |
+| API client (kill switch, rate limit, retries) | `integrations/heyreach-client.js` |
+| Timeline types (`linkedin_*`, source LinkedIn; not email reply types) | `integrations/activity-timeline.js` |
+
 ## Managed clients
 
 | Concern | Where |
@@ -96,7 +140,8 @@ slot synchronously). `/api/agent/status` shows `running`.
 `/api/agent/status`, `/api/send-lock/health`, `/api/send-lock/reservations`,
 `/api/integrations/gmail-inboxes`, `/api/landing/collector-health`,
 `/api/landing/funnel` (`status.trackingEnabled`), `/api/leads`,
-`/api/integrations/google-calendar/dry-run`, `/api/crm/health`.
+`/api/integrations/google-calendar/dry-run`, `/api/crm/health`,
+`/api/linkedin/heyreach/status`, `/api/linkedin/overview`, `/api/linkedin/summary`.
 
 ## Logs worth grepping (Railway)
 

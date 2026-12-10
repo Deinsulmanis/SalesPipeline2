@@ -4,6 +4,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { wrapCreateMessage, FEATURES, TOKEN_BUDGET_EXCEEDED } = require('./anthropic-usage');
 const { REPLY_CLASSIFIER_MODEL } = require('./reply-classifier');
 const { INTENTS, loadClassificationSkill, scaleLabOwner, VERSION } = require('./scalelab-response-classification');
+const { looseRecontactDate } = require('./recontact-date');
 
 const MODEL = REPLY_CLASSIFIER_MODEL;
 const MODEL_POLICY = 'scalelab_hybrid_v1';
@@ -19,6 +20,33 @@ const ACTION_FOR = Object.freeze({
 });
 const ACTIONS = ['human_review', ...new Set(Object.values(ACTION_FOR))];
 const BUYER_SIGNAL = /\b(?:interest(?:ed)?|tell (?:me|us) more|(?:send|share|review|like|want).{0,35}(?:info(?:rmation)?|details|pricing|proposal|rates?|cost)|how much|what.{0,25}(?:cost|fees?|pricing|rates?)|how (?:does|would).{0,30}work|(?:schedule|reschedule|book|meet|call me|hop on)|let.s talk|(?:can|could) we do.{0,35}\d|(?:follow up|reach out|check back|reconnect))\b/i;
+// A qualifying question about the offer is a buyer signal too (2026-12-02):
+// "May I know what industry you are targeting." is a prospect asking how the
+// offer would fit them, and BUYER_SIGNAL alone sent it to human review with no
+// draft and no alert. It only widens the evidence check: the model's intent,
+// its buyerInterest, its recommendation, the 0.90 floor and the explicit-decline
+// check all still apply, so a reverse pitch, an objection or a "not interested,
+// but" reply that asks the same question still ends in human review.
+const OFFER_TOPIC = '(?:industr(?:y|ies)|sectors?|verticals?|markets?|niches?|employers?|clients?|customers?|companies|businesses'
+  + '|roles?|positions?|jobs?|trades?|areas?|locations?|regions?|states?|cities|territor(?:y|ies)|geograph(?:y|ies))';
+const QUALIFYING_QUESTION = new RegExp([
+  // what industry you are targeting / which roles do you fill / what kind of employers would you introduce
+  `\\b(?:what|which)\\s+(?:kinds?\\s+of\\s+|types?\\s+of\\s+|sorts?\\s+of\\s+|specific\\s+)?${OFFER_TOPIC}\\b[^.?!\\n]{0,60}\\byou(?:r|'re)?\\b`,
+  // who you work with / who do you usually target
+  '\\bwho\\s+(?:do\\s+|would\\s+|will\\s+)?you\\s+(?:usually\\s+|typically\\s+|currently\\s+|mainly\\s+|normally\\s+)?'
+    + '(?:work(?:ing)?\\s+with|partner(?:ing)?\\s+with|target|serve|focus\\s+on|reach\\s+out\\s+to|contact|introduce)',
+  '\\bwho\\s+are\\s+your\\s+(?:clients|customers|employers|partners|targets?)\\b',
+  // do you work with X / are you targeting X
+  '\\b(?:do|would|can|could|will)\\s+you\\s+(?:currently\\s+|also\\s+|only\\s+|usually\\s+|typically\\s+)?'
+    + '(?:work\\s+with|target|serve|cover|focus\\s+on|speciali[sz]e\\s+in|have\\s+(?:employers|clients|contacts)\\s+in)\\b',
+  '\\bare\\s+you\\s+(?:currently\\s+|also\\s+|only\\s+)?(?:working\\s+with|targeting|serving|covering|focus(?:ing|ed)\\s+on|speciali[sz]ing\\s+in)\\b',
+  // how do you find employers
+  '\\bhow\\s+(?:do\\s+|would\\s+|will\\s+|did\\s+)?you\\s+(?:find|source|identify|choose|select|pick|vet|qualify|locate|get)\\b'
+    + '[^.?!\\n]{0,40}\\b(?:employers?|clients?|companies|businesses|leads?|meetings?|prospects?|contacts?|them)\\b',
+  // how it works for us
+  '\\bhow\\s+(?:it|this|that)\\s+(?:would\\s+|will\\s+|could\\s+)?works?\\b',
+].join('|'), 'i');
+const buyerSignal = text => BUYER_SIGNAL.test(text) || QUALIFYING_QUESTION.test(text);
 const MIXED = /\b(?:but|however|although|unless|depending on|provided that|if|as long as|for now|not sure)\b/i;
 const SHORT_CONTEXT = /^(?:ok(?:ay)?|yes|sure|sounds good|that works|how about|what about|can we do)\b/i;
 const EXPLICIT_DECLINE = /\b(?:not interested|pass on your (?:services|offer)|remove (?:me|us)|stop email(?:ing)?|unsubscribe)\b/i;
@@ -54,7 +82,7 @@ const exactKeys = (value, keys) => value && typeof value === 'object' && !Array.
   && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const collapse = text => String(text).replace(/\s+/g, ' ').trim();
 
-function validateScaleLabModel(raw, { current, context, firstPass }) {
+function validateScaleLabModel(raw, { current, context, firstPass, occurredAt = null }) {
   if (!exactKeys(raw, TOOL_SCHEMA.required) || !HUMAN_INTENTS.includes(raw.intent)
       || !INTENTS.includes(raw.intent) || !Number.isFinite(raw.confidence) || raw.confidence < 0 || raw.confidence > 1
       || typeof raw.buyerInterest !== 'boolean' || !ACTIONS.includes(raw.recommendation)
@@ -70,20 +98,35 @@ function validateScaleLabModel(raw, { current, context, firstPass }) {
 
   const recommended = ACTION_FOR[raw.intent] || 'human_review';
   const modelConfidence = raw.confidence;
-  if (modelConfidence < CONFIDENCE_FLOOR) return modelReview('low_confidence', { modelConfidence });
+  // buyerInterest and the model's own intent and recommendation are kept on
+  // every downgrade (2026-12-02), so a review verdict says what the model saw.
+  const modelView = { modelConfidence, proposedIntent: raw.intent, buyerInterest: raw.buyerInterest,
+    modelRecommendation: raw.recommendation };
+  if (modelConfidence < CONFIDENCE_FLOOR) return modelReview('low_confidence', modelView);
   const quote = raw.evidence.filter(item => item.ref === 'inbound').map(item => item.quote).join(' ');
   const contextual = SHORT_CONTEXT.test(quote) && raw.evidence.some(item => item.ref !== 'inbound' && BUYER_SIGNAL.test(item.quote));
-  const signalsBuyer = BUYER_SIGNAL.test(quote) || contextual;
-  const dateProven = raw.intent !== 'future_contact'
-    || (firstPass.revisitDate && Number.isFinite(Date.parse(firstPass.revisitDate)));
-  if (recommended === 'human_review' || raw.recommendation !== recommended || !raw.buyerInterest || !signalsBuyer
-      || !dateProven || EXPLICIT_DECLINE.test(current)) {
-    return modelReview('routing_evidence_insufficient', { modelConfidence, proposedIntent: raw.intent,
+  const signalsBuyer = buyerSignal(quote) || contextual;
+  // A later-contact reply no longer needs a stated date (booking flow,
+  // 2026-11-30): the strict rule's date, else the looser reading of the
+  // prospect's own words, else none, and the router sets the task 30 days out.
+  const revisitDate = raw.intent !== 'future_contact' ? null
+    : (firstPass.revisitDate && Number.isFinite(Date.parse(firstPass.revisitDate)) ? firstPass.revisitDate
+      : looseRecontactDate(current, { now: occurredAt }) || null);
+  // Every failed check is recorded; the reason names the first, in this order.
+  const failedChecks = [
+    EXPLICIT_DECLINE.test(current) && 'explicit_decline',
+    recommended === 'human_review' && 'intent_needs_review',
+    raw.recommendation !== recommended && 'recommendation_mismatch',
+    !raw.buyerInterest && 'buyer_interest_false',
+    !signalsBuyer && 'no_buyer_signal',
+  ].filter(Boolean);
+  if (failedChecks.length) {
+    return modelReview(`routing_evidence_insufficient:${failedChecks[0]}`, { ...modelView, failedChecks,
       evidence: raw.evidence, evidenceRefs: [...new Set(raw.evidence.map(item => item.ref))] });
   }
   return { version: VERSION, modelPolicy: MODEL_POLICY, source: 'haiku', model: MODEL, modelConfidence,
     confidence: 'high', intent: raw.intent, recommendation: recommended, reason: 'verified_model_evidence',
-    revisitDate: raw.intent === 'future_contact' ? firstPass.revisitDate : null,
+    buyerInterest: raw.buyerInterest, revisitDate,
     evidence: raw.evidence, evidenceRefs: [...new Set(raw.evidence.map(item => item.ref))] };
 }
 
@@ -114,7 +157,7 @@ async function classifyScaleLabWithHaiku({ current, context = [], firstPass, can
     if (result.stop_reason === 'max_tokens' || result.content?.length !== 1 || call?.type !== 'tool_use' || call.name !== TOOL) {
       return modelReview('invalid_output');
     }
-    return validateScaleLabModel(call.input, { current, context, firstPass });
+    return validateScaleLabModel(call.input, { current, context, firstPass, occurredAt: candidate.at || null });
   } catch (error) {
     if (error.code === TOKEN_BUDGET_EXCEEDED) return modelReview('budget_exceeded');
     if (error.name === 'APIConnectionTimeoutError' || /timeout/i.test(error.name || '')) return modelReview('provider_timeout');
@@ -124,4 +167,4 @@ async function classifyScaleLabWithHaiku({ current, context = [], firstPass, can
 }
 
 module.exports = { MODEL, MODEL_POLICY, MODEL_TIMEOUT_MS, needsScaleLabModel, classifyScaleLabWithHaiku,
-  validateScaleLabModel, modelReview };
+  validateScaleLabModel, modelReview, buyerSignal, BUYER_SIGNAL, QUALIFYING_QUESTION, EXPLICIT_DECLINE };

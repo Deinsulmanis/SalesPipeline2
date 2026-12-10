@@ -1,5 +1,6 @@
 'use strict';
 
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 const { calendarDay } = require('./day-key');
 
 /**
@@ -7,13 +8,13 @@ const { calendarDay } = require('./day-key');
  *
  * One event type, one source, counted once. Provider confirmation is required
  * for a send to count. Reservations, failures, and unconfirmed send-typed rows
- * count zero. Reporting timezone is America/Vancouver.
+ * count zero. Reporting timezone is the business clock (business-clock.js).
  */
 
 const { parseMetadata, attributionFromActivity, LEGACY_UNKNOWN } = require('./campaign-versions');
 const { retractedBounceEventIds } = require('./delivery-status');
 
-const REPORTING_TIMEZONE = 'America/Vancouver';
+const REPORTING_TIMEZONE = BUSINESS_TIMEZONE;
 
 const CONFIRMED_SEND_TYPES = Object.freeze([
   'initial_email_sent', 'follow_up_sent', 'booking_link_sent', 'sequence_step_sent',
@@ -289,10 +290,13 @@ function classifyProviderSendAgainstCrm(message, crmProviderIds = new Set()) {
 // apart as archivedReplies. Sends are every confirmed campaign send that day.
 function buildCanonicalDigest({ day, activities = [], leads = [], activeLeadIds = null } = {}) {
   const sends = canonicalSendRows(activities);
-  const onDay = rows => rows.filter(row => vancouverDay(row.occurredAt) === day);
-  const sentToday = onDay(sends.confirmed);
-  const allRepliesToday = onDay(canonicalReplyMessages(activities));
   const inScope = row => !activeLeadIds || activeLeadIds.has(sourceLeadId(row));
+  // With a lead scope, sends are counted for those leads only, like replies:
+  // another client's sends must not appear in this digest.
+  const onDay = rows => rows.filter(row => vancouverDay(row.occurredAt) === day);
+  const onDayInScope = rows => onDay(rows).filter(inScope);
+  const sentToday = onDayInScope(sends.confirmed);
+  const allRepliesToday = onDay(canonicalReplyMessages(activities));
   const repliesToday = allRepliesToday.filter(inScope);
   const byClassification = groupCount(repliesToday, classifyReplyEvent);
   const breakdown = {};
@@ -321,9 +325,9 @@ function buildCanonicalDigest({ day, activities = [], leads = [], activeLeadIds 
     bookings: bookingsToday.length,
     sendClasses: {
       confirmed: sentToday.length,
-      unconfirmed: onDay(sends.unconfirmed).length,
-      reserved: onDay(sends.reserved).length,
-      failed: onDay(sends.failed).length,
+      unconfirmed: onDayInScope(sends.unconfirmed).length,
+      reserved: onDayInScope(sends.reserved).length,
+      failed: onDayInScope(sends.failed).length,
     },
   };
 }

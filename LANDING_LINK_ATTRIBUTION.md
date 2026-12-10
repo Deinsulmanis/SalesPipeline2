@@ -295,7 +295,7 @@ The workspace is **Growth → Staffing Funnel** (`#staffing`). It is fed by
 
 **Query parameters:**
 - `range`: `7d`, `30d` or `90d`, or `custom` with `from`/`to` as YYYY-MM-DD
-  Vancouver days.
+  US Pacific days.
 - `source`, `campaign`, `sender`, `template`: filter the links.
 - `includeTest=1`: include test links.
 - `includeInternal=1`: add a separate count of internal, debug and unresolved

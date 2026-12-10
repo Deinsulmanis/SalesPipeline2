@@ -288,9 +288,13 @@ function identityChecks({ leads, boardLeads }, index) {
  * limitation. After it, the same shape means ingestion silently failed — a very
  * different problem, and the distinction is the whole point of this check.
  */
-function replyChecks({ leads, replyRecords = [], canonicalReplyBoundary = null, now = new Date() }, index) {
+function replyChecks({ leads, replyRecords = [], canonicalReplyBoundary = null, now = new Date(),
+  suppressedEmails = new Set() }, index) {
   const out = [];
-  const orphans = orphanedHumanReplies({ leads, activities: [...index.activityByLead.values()].flat(), now });
+  // The same watchdog the agent runs, with the same dispositions: an archived
+  // lead, a corrected classification and a suppressed lead are not orphans.
+  const orphans = orphanedHumanReplies({ leads, activities: [...index.activityByLead.values()].flat(), now,
+    suppressedEmails });
   out.push(orphans.length
     ? finding({ id: 'reply.orphaned_human_inbound', category: CATEGORY.REPLY,
       severity: SEVERITY.CRITICAL, status: STATUS.FAIL, affected: orphans.length,

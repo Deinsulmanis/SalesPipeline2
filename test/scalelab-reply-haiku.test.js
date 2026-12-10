@@ -36,7 +36,10 @@ test('routing requires grounded buyer intent, no contradiction, and high confide
   assert.equal(validateScaleLabModel({ ...raw, evidence: [{ ref: 'inbound', quote: 'I am buying' }] }, contextArgs).reason, 'invalid_evidence');
   assert.equal(validateScaleLabModel({ ...raw, buyerInterest: false }, contextArgs).intent, 'unclear');
   assert.equal(validateScaleLabModel(raw, { ...contextArgs, current: 'Not interested, but could you send details and pricing?' }).intent, 'unclear');
-  assert.equal(validateScaleLabModel({ ...raw, intent: 'future_contact', recommendation: 'dated_follow_up' }, contextArgs).intent, 'unclear');
+  // Booking flow 2026-11-30: no stated date is no longer a refusal; the router sets the task 30 days out.
+  const later = validateScaleLabModel({ ...raw, intent: 'future_contact', recommendation: 'dated_follow_up' }, contextArgs);
+  assert.equal(later.intent, 'future_contact');
+  assert.equal(later.revisitDate, null);
 });
 
 test('Haiku receives the actual skill and verified context, and never retries an ambiguous provider failure', async () => {

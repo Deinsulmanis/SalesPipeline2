@@ -1,6 +1,7 @@
 'use strict';
 
 const { BOOKING_URL } = require('../booking');
+const { OFFER_STATEMENT, SETUP_FEE_SENTENCE, offerWordingProblem } = require('../guarantee');
 const { CAMPAIGN_FAMILY, resolveLeadFamily } = require('./campaign-versions');
 const {
   staffingQualifyQuestionReply, staffingSendInfoReply, staffingQualifiedReply,
@@ -44,11 +45,12 @@ const OFFERS = Object.freeze({
     bookingUrl: BOOKING_URL,
     approvedClaims: Object.freeze([
       'This is employer acquisition, not candidate sourcing.',
-      'It is a 30-day employer acquisition pilot built around the roles the agency already places.',
+      'The pilot is built around the roles the agency already places.',
       'We handle the prospecting, outreach and qualification.',
       'Interested employers are placed directly on the agency’s calendar.',
-      'Fees are performance-based on the meetings generated.',
-      'If no qualified employer meetings are generated, there are no meeting fees.',
+      // The offer, word for word (owner 2026-11-30). Never paraphrased.
+      OFFER_STATEMENT,
+      SETUP_FEE_SENTENCE,
     ]),
     prohibitedClaims: Object.freeze(['candidate sourcing', 'candidate placement', 'receptionist or call answering',
       'dental or clinic services', 'guaranteed results', 'specific employer volume', 'named clients', 'unconfigured prices']),
@@ -95,6 +97,12 @@ function bookingUrlForFamily(family, env = process.env) {
   return String(env.BOOKING_URL || fallback).trim() || fallback;
 }
 
+function staffingPricingProblem(wording) {
+  const text = String(wording || '');
+  if (!text.includes(OFFER_STATEMENT)) return 'offer_statement_missing';
+  return offerWordingProblem(text);
+}
+
 function offerForLead(lead, env = process.env) {
   const resolved = resolveLeadFamily(lead);
   const family = resolved.family;
@@ -103,10 +111,14 @@ function offerForLead(lead, env = process.env) {
   }
   const base = OFFERS[family];
   if (!base) throw new Error(`No approved offer facts for ${family}`);
-  const pricing = parsePricing(env.OFFER_PRICING_JSON, env)[family] || null;
+  let pricing = parsePricing(env.OFFER_PRICING_JSON, env)[family] || null;
   if (pricing && (!pricing.approvedWording || typeof pricing.approvedWording !== 'string')) {
     throw new Error(`Pricing for ${family} requires approvedWording`);
   }
+  // Staffing has one offer wording. Configured pricing wording that does not
+  // carry it verbatim, or that names an amount, is treated as not configured,
+  // so a pricing question goes to a person instead of sending another offer.
+  if (pricing && family === CAMPAIGN_FAMILY.STAFFING && staffingPricingProblem(pricing.approvedWording)) pricing = null;
   return Object.freeze({ ...base, pricing, bookingUrl: bookingUrlForFamily(family, env) });
 }
 
@@ -143,4 +155,4 @@ function warmResponse({ action, lead, offer, answer = '', landingPageUrl = '' })
   throw new Error(`Unsupported warm response action ${action}`);
 }
 
-module.exports = { OFFERS, parsePricing, offerForLead, warmResponse, bookingUrlForFamily };
+module.exports = { OFFERS, parsePricing, offerForLead, warmResponse, bookingUrlForFamily, staffingPricingProblem };

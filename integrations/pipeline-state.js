@@ -561,7 +561,7 @@ const ACTION_TYPE = Object.freeze({
 // The CRM's business calendar. Every "is it due today?" question is answered on
 // this calendar, never on UTC — an evening action would otherwise read as
 // tomorrow. Mirrors the convention already used by the digest and the agent.
-const BUSINESS_TIMEZONE = 'America/Vancouver';
+const { BUSINESS_TIMEZONE } = require('./business-clock');
 
 function businessDay(value = new Date()) {
   const date = new Date(value);
@@ -1320,8 +1320,12 @@ function deriveNextAction(boardLead, twin, context = {}) {
       try { task = JSON.parse(newestTask.metadata || '{}'); } catch { task = null; }
       if (!superseded && task?.clientId === 'scalelab' && task.owner === 'human' && task.autoSendAllowed === false
           && Number.isFinite(Date.parse(task.dueAt))) {
+        const sampleDraft = activities.some(row => row.eventType === 'scalelab_sample_list_drafted'
+          && row.sourceLeadId === twin.id && Date.parse(row.occurredAt) >= taskAt);
         return buildAction({ type: ACTION_TYPE.MANUAL_FOLLOW_UP, owner: ACTION_OWNER.HUMAN,
-          label: 'Follow up with prospect', dueAt: task.dueAt, source: 'scalelab-reply-routing',
+          label: sampleDraft ? 'Review sample list draft in Gmail'
+            : task.dateAssumed ? 'Follow up with prospect (no date given; 30 days assumed)' : 'Follow up with prospect',
+          dueAt: task.dueAt, source: 'scalelab-reply-routing',
           reason: 'Verified prospect reply requires human follow-up', needsAttention: true, now });
       }
     }

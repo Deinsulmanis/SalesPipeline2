@@ -23,7 +23,7 @@ const { renderClientLeadEmail, clientSelectionHold, clientPersonalizationState }
 const { buildLeadProfile, profileFromResearchRow, serializeLeadProfile } = require('../integrations/clients/lead-profile');
 const { queueEligibility } = require('../integrations/outreach-queue');
 const { firstTouchMovability } = require('../integrations/sender-balance');
-const { DELIVERY_CLASS, classifyDeliveryStatus, isDeliveryNotice, DELIVERY_DEFERRED_EVENT, DELIVERY_FAILED_EVENT } = require('../integrations/delivery-status');
+const { DELIVERY_CLASS, classifyDeliveryStatus, isDeliveryNotice, DELIVERY_DEFERRED_EVENT, DELIVERY_FAILED_EVENT, deliveryBlocksLaterTouches } = require('../integrations/delivery-status');
 const { matchMailboxMessages } = require('../integrations/gmail-mailbox-observer');
 const { planMailboxEvents } = require('../integrations/mailbox-observation-events');
 const { provenFailedTouches, unrecoveredTouchBlock } = require('../integrations/same-touch-recovery');
@@ -117,8 +117,15 @@ test('a scheduled refill cannot move or count a held lead', () => {
 test('a contacted lead keeps its thread even if its id is on the list', () => {
   classify();
   const contacted = lead(heldId, { stage: 'Contacted', emailStatus: 'emailed', emailStep: '1', lastEmailedAt: '2026-10-21T12:00:03.000Z' });
-  assert.equal(renderClientLeadEmail(contacted, 2, { env: ENV }).step, 2);
-  assert.equal(renderClientLeadEmail(contacted, 1, { env: ENV }).step, 1);
+  // Rendered on the remediation date, not on the day the suite runs: a thread
+  // begun on copy without its own evidence rule keeps the campaign's 45-day
+  // evidence gate, and the fixture's posting was verified on 2026-10-07. The
+  // gate itself is pinned by the last assertion.
+  const now = Date.parse('2026-11-01T15:00:00.000Z');
+  assert.equal(renderClientLeadEmail(contacted, 2, { env: ENV, now }).step, 2);
+  assert.equal(renderClientLeadEmail(contacted, 1, { env: ENV, now }).step, 1);
+  const stale = Date.parse('2026-11-22T15:00:00.000Z'); // 46 days after verification
+  assert.throws(() => renderClientLeadEmail(contacted, 2, { env: ENV, now: stale }), error => error.code === 'evidence_stale');
 });
 
 test('the send path re-renders before any reservation, so the hold is enforced at delivery', () => {
@@ -161,6 +168,8 @@ const mailboxUnavailable = r => dsn({ recipient: r, action: 'failed', status: '5
 const delay = r => dsn({ recipient: r, action: 'delayed', status: '4.4.1', subject: 'Delivery Status Notification (Delay)', diagnostic: 'The recipient server did not accept our requests to connect.' });
 const finalTemporary = r => dsn({ recipient: r, action: 'failed', status: '4.4.4', diagnostic: '451 4.4.4 Mail received as unauthenticated, incoming to a recipient domain configured in a hosted tenant which has no mail-enabled subscriptions. ATTR5',
   human: `Your message to ${r} failed permanently after retries.` });
+const finalConnectFailure = r => dsn({ recipient: r, action: 'failed', status: '4.4.1',
+  diagnostic: 'The recipient server did not accept our requests to connect.', human: `Your message to ${r} could not be delivered after retries.` });
 
 test('each real notice shape reads as what it literally says', () => {
   const r = 'pat@corp.com';
@@ -270,11 +279,42 @@ test('a delay is recorded once across repeats and never suppresses or blocks', a
 });
 
 test('a final temporary failure is recorded without suppressing, and follow-ups stay eligible', async () => {
-  const { events, suppressions } = await plan([noticeMessage('t1', finalTemporary(prospect.email), '2026-10-29T17:00:00Z')]);
+  const { events, suppressions } = await plan([noticeMessage('t1', finalConnectFailure(prospect.email), '2026-10-29T17:00:00Z')]);
   assert.deepEqual(events.map(e => e.eventType), [DELIVERY_FAILED_EVENT]);
   assert.deepEqual(suppressions, []);
-  assert.equal(JSON.parse(events[0].metadata).deliveryClass, DELIVERY_CLASS.UNDELIVERED_TEMPORARY);
+  const data = JSON.parse(events[0].metadata);
+  assert.equal(data.deliveryClass, DELIVERY_CLASS.UNDELIVERED_TEMPORARY);
+  assert.equal(data.finalFailure, true);
+  assert.equal(data.blocksLaterTouches, false);
   assert.equal(unrecoveredTouchBlock({ id: 'L1' }, [sent(1, '2026-10-27T13:00:00Z'), ...events], 2), null);
+});
+
+test('a final 4.4.4 from an empty Microsoft 365 tenant blocks later touches without suppressing', async () => {
+  const verdict = classifyDeliveryStatus(finalTemporary(prospect.email), { recipient: prospect.email });
+  assert.equal(verdict.category, DELIVERY_CLASS.UNDELIVERED_TEMPORARY, 'still a temporary class: the address is not disproven');
+  assert.equal(verdict.deadRecipientTenant, true);
+  assert.equal(deliveryBlocksLaterTouches(verdict), true);
+  const { events, suppressions } = await plan([noticeMessage('t2', finalTemporary(prospect.email), '2026-10-29T17:00:00Z')]);
+  assert.deepEqual(events.map(e => e.eventType), [DELIVERY_FAILED_EVENT]);
+  assert.deepEqual(suppressions, [], 'never suppressed');
+  const data = JSON.parse(events[0].metadata);
+  assert.equal(data.deliveryClass, DELIVERY_CLASS.UNDELIVERED_TEMPORARY);
+  assert.equal(data.blocksLaterTouches, true);
+  const activities = [sent(1, '2026-10-27T13:00:00Z'), ...events];
+  assert.match(unrecoveredTouchBlock({ id: 'L1' }, activities, 2).reason, /Touch 1 provably failed/);
+});
+
+test('a 4.4.4 empty-tenant notice recorded before the rule existed blocks later touches too', () => {
+  // The stored shape of the Nov 16 / Nov 21 2026 notices: blocksLaterTouches false.
+  const stored = { eventId: 'gmail-delivery:primary:old', sourceLeadId: 'L1', leadId: 'CE-L1', eventType: DELIVERY_FAILED_EVENT,
+    occurredAt: '2026-11-16T18:54:11Z', metadata: JSON.stringify({ deliveryClass: DELIVERY_CLASS.UNDELIVERED_TEMPORARY,
+      finalFailure: true, blocksLaterTouches: false, step: 1, originalGmailMessageId: 'sent-1', dsnStatus: '4.4.4',
+      diagnostic: 'smtp; 451 4.4.4 Mail received as unauthenticated, incoming to a recipient domain configured in a hosted tenant which has no mail-enabled subscriptions. ATTR5' }) };
+  assert.ok(unrecoveredTouchBlock({ id: 'L1' }, [sent(1, '2026-11-16T13:00:00Z'), stored], 2));
+  const delayed = { ...stored, metadata: JSON.stringify({ ...JSON.parse(stored.metadata), finalFailure: false }) };
+  assert.equal(unrecoveredTouchBlock({ id: 'L1' }, [sent(1, '2026-11-16T13:00:00Z'), delayed], 2), null, 'a delay never blocks');
+  assert.equal(deliveryBlocksLaterTouches({ deliveryClass: DELIVERY_CLASS.UNDELIVERED_TEMPORARY, finalFailure: true,
+    diagnostic: 'smtp; The recipient server did not accept our requests to connect.' }), false);
 });
 
 test('a reputation refusal never suppresses, but the next touch does not chase it', async () => {

@@ -2,8 +2,8 @@
 
 const { CAMPAIGN_VERSIONS, CAMPAIGN_FAMILY, resolveLeadFamily } = require('./campaign-versions');
 const { staffingSendBlockReason, isStaffingLead } = require('./staffing-launch-gate');
-const { STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_2, STAFFING_CAMPAIGN_V2, STAFFING_CAMPAIGN_V4, isStaffingCampaignVersionId,
-  staffingV2SendBlock, staffingV4SendBlock } = require('./staffing-campaign');
+const { STAFFING_CAMPAIGN, STAFFING_CAMPAIGN_2, STAFFING_CAMPAIGN_V2, STAFFING_CAMPAIGN_V4, STAFFING_CAMPAIGN_C4, isStaffingCampaignVersionId,
+  staffingV2SendBlock, staffingV4SendBlock, campaign4SendBlock } = require('./staffing-campaign');
 const { hasStaffingHoldMarker } = require('./staffing-hold');
 const { isStaffingOnlySender } = require('./gmail-inbox-registry');
 const { getClient } = require('./clients/registry');
@@ -11,6 +11,9 @@ const { clientCampaign, clientTemplate, clientLeadType, campaignSendable } = req
 const { checkClientConsistency, resolveLeadClient } = require('./clients/ownership');
 const { clientSendBlock, clientPreparationBlock } = require('./clients/send-policy');
 const { outreachBlockForLead, RETIRED_OFFERS } = require('./lead-archive');
+const { INSURANCE_CAMPAIGN_1, insuranceSendBlock, insuranceQueueBlock } = require('./insurance-campaign');
+const { COMMERCIAL_ROOFING, commercialRoofingSendBlock, commercialRoofingQueueBlock } = require('./commercial-roofing-campaign');
+const { SECURITY_FIRMS, securityFirmsSendBlock, securityFirmsQueueBlock } = require('./security-firms-campaign');
 
 const EMAIL_TEMPLATES = Object.freeze([
   Object.freeze({ id: STAFFING_CAMPAIGN.emailTemplateId, name: STAFFING_CAMPAIGN.name,
@@ -29,6 +32,33 @@ const EMAIL_TEMPLATES = Object.freeze([
     niche: STAFFING_CAMPAIGN_V4.niche, sequenceSteps: 3,
     get ready() { return STAFFING_CAMPAIGN_V4.ready; },
     get reason() { return STAFFING_CAMPAIGN_V4.ready ? '' : `${STAFFING_CAMPAIGN_V4.name} is registered but not live yet`; } }),
+  // Campaign 4 (HOLD Company Test): ready only while Campaign 4 is live.
+  Object.freeze({ id: STAFFING_CAMPAIGN_C4.emailTemplateId, name: STAFFING_CAMPAIGN_C4.name,
+    niche: STAFFING_CAMPAIGN_C4.niche, sequenceSteps: 3,
+    get ready() { return STAFFING_CAMPAIGN_C4.ready; },
+    get reason() { return STAFFING_CAMPAIGN_C4.ready ? '' : `${STAFFING_CAMPAIGN_C4.name} is registered but not live yet`; } }),
+  // Insurance Campaign 1 (insurance-campaign.js): its own lead type, not staffing.
+  // Not ready while the campaign is paused; a lead still needs its assigned copy.
+  // queueReady: queueing open, sending paused (validateRoute preparation only).
+  Object.freeze({ id: INSURANCE_CAMPAIGN_1.emailTemplateId, name: INSURANCE_CAMPAIGN_1.name,
+    niche: INSURANCE_CAMPAIGN_1.niche, sequenceSteps: 3,
+    get ready() { return INSURANCE_CAMPAIGN_1.ready; },
+    get queueReady() { return INSURANCE_CAMPAIGN_1.queueReady; },
+    get reason() { return INSURANCE_CAMPAIGN_1.ready ? '' : `${INSURANCE_CAMPAIGN_1.name} is paused`; } }),
+  // Commercial Roofing (commercial-roofing-campaign.js): its own lead type. Not
+  // ready while the campaign is paused; queueable while its queue is open.
+  Object.freeze({ id: COMMERCIAL_ROOFING.emailTemplateId, name: COMMERCIAL_ROOFING.name,
+    niche: COMMERCIAL_ROOFING.niche, sequenceSteps: 3,
+    get ready() { return COMMERCIAL_ROOFING.ready; },
+    get queueReady() { return COMMERCIAL_ROOFING.queueReady; },
+    get reason() { return COMMERCIAL_ROOFING.ready ? '' : `${COMMERCIAL_ROOFING.name} is paused`; } }),
+  // Security Firms Campaign (security-firms-campaign.js): its own lead type.
+  // Not ready while the campaign is paused; queueable while its queue is open.
+  Object.freeze({ id: SECURITY_FIRMS.emailTemplateId, name: SECURITY_FIRMS.name,
+    niche: SECURITY_FIRMS.niche, sequenceSteps: 3,
+    get ready() { return SECURITY_FIRMS.ready; },
+    get queueReady() { return SECURITY_FIRMS.queueReady; },
+    get reason() { return SECURITY_FIRMS.ready ? '' : `${SECURITY_FIRMS.name} is paused`; } }),
   // Retired with the dental offer (lead-archive RETIRED_OFFERS). Kept registered
   // so historical sends still resolve their copy; never ready again.
   Object.freeze({ id: 'dental-guarantee-v1', name: 'Dental guarantee pitch', niche: 'dental', ready: false, sequenceSteps: 3,
@@ -60,6 +90,17 @@ const LEAD_TYPES = Object.freeze([
       'staffing_agency', 'staffing agency']) }),
 ]);
 const LEAD_TYPE_IDS = Object.freeze(LEAD_TYPES.map(type => type.id));
+
+/**
+ * The lead types of ScaleLab's own campaigns that are not part of the legacy
+ * import's LEAD_TYPES (Insurance Campaign 1, Commercial Roofing, Security
+ * Firms Campaign). Each is stored as its campaign's exact niche. Listed for the
+ * queue dialog's routing options only, so a version whose queue is open can be
+ * chosen there; the import and its dropdowns are unchanged.
+ */
+const CAMPAIGN_LEAD_TYPES = Object.freeze([INSURANCE_CAMPAIGN_1, COMMERCIAL_ROOFING, SECURITY_FIRMS]
+  .map(campaign => Object.freeze({ id: campaign.niche, label: campaign.nicheLabel })));
+const ROUTING_LEAD_TYPE_IDS = Object.freeze([...LEAD_TYPE_IDS, ...CAMPAIGN_LEAD_TYPES.map(type => type.id)]);
 
 function normalizeNiche(value) {
   const niche = String(value || '').trim().toLowerCase();
@@ -100,9 +141,18 @@ function routeClientVerdict({ lead = null, niche, inbox, emailTemplateId, campai
   });
 }
 
+// A version that can take queued leads: active; or approved, for staffing (its
+// launch gate decides delivery); or a paused campaign whose queue is open
+// (queueing only: its send block still refuses every lead).
+function versionQueueable(version) {
+  return version.status === 'active'
+    || (isStaffingCampaignVersionId(version.id) && version.status === 'approved')
+    || version.queueOpen === true;
+}
+
 function campaignVersionsForRoute({ niche, emailTemplateId = '' } = {}) {
   const normalizedNiche = normalizeNiche(niche);
-  return Object.values(CAMPAIGN_VERSIONS).filter(version => (version.status === 'active' || (isStaffingCampaignVersionId(version.id) && version.status === 'approved'))
+  return Object.values(CAMPAIGN_VERSIONS).filter(version => versionQueueable(version)
     && version.niche === normalizedNiche
     && (!emailTemplateId || version.emailTemplateId === emailTemplateId));
 }
@@ -117,7 +167,7 @@ function validateCampaignVersionRoute({ niche, emailTemplateId, campaignVersionI
     return { ok: true, version: { id: managed.id, label: managed.label, niche: managed.leadType, emailTemplateId: managed.emailTemplateId, clientId: managed.clientId } };
   }
   const version = CAMPAIGN_VERSIONS[String(campaignVersionId || '').trim()];
-  if (!version || !(version.status === 'active' || (isStaffingCampaignVersionId(version.id) && version.status === 'approved'))) return { ok: false, reason: 'An approved registered campaign version is required' };
+  if (!version || !versionQueueable(version)) return { ok: false, reason: 'An approved registered campaign version is required' };
   const normalizedNiche = normalizeNiche(niche);
   if (version.niche !== normalizedNiche) return { ok: false, reason: `${version.label} cannot be used for ${normalizedNiche} leads` };
   if (version.emailTemplateId !== String(emailTemplateId || '').trim()) return { ok: false, reason: `${version.label} does not use the selected email copy` };
@@ -151,9 +201,26 @@ function validateRoute({ niche, senderInboxId, emailTemplateId, inboxes = [], re
   if (retired) return { ok: false, code: 'offer_retired', reason: `The ${retired.label} offer is retired; ${normalizedNiche} leads cannot be routed` };
   const leadBlock = lead ? outreachBlockForLead(lead) : null;
   if (leadBlock) return { ok: false, code: leadBlock.code, reason: leadBlock.reason };
+  // An Insurance Campaign 1 lead is routed only as itself, with assigned copy
+  // and the owner's SEND_READY approval. This route is queueing, never
+  // delivery: the queue block admits a paused campaign whose queue is open,
+  // and routedLeadReady (the send path) still applies the send block.
+  const routed = lead ? { ...lead, leadNiche: normalizedNiche, emailTemplateId, intendedCampaignVersion: campaignVersionId || lead.intendedCampaignVersion } : null;
+  const insuranceBlock = routed ? insuranceQueueBlock(routed) : null;
+  if (insuranceBlock) return { ok: false, code: 'insurance_campaign_1_held', reason: insuranceBlock };
+  // A Commercial Roofing lead likewise.
+  const roofingBlock = routed ? commercialRoofingQueueBlock(routed) : null;
+  if (roofingBlock) return { ok: false, code: 'commercial_roofing_held', reason: roofingBlock };
+  // A Security Firms Campaign lead likewise.
+  const securityBlock = routed ? securityFirmsQueueBlock(routed) : null;
+  if (securityBlock) return { ok: false, code: 'security_firms_held', reason: securityBlock };
   if (!template) return { ok: false, reason: 'A registered email template is required' };
   if (template.niche !== normalizedNiche) return { ok: false, reason: `${template.name} cannot be used for ${normalizedNiche} leads` };
-  if (requireReady && !template.ready) return { ok: false, reason: template.reason || `${template.name} is not ready` };
+  // Queueing (preparation) may use a paused campaign's copy whose queue is
+  // open; nothing else changes what "ready" means.
+  if (requireReady && !template.ready && !(preparation && template.queueReady === true)) {
+    return { ok: false, reason: template.reason || `${template.name} is not ready` };
+  }
   return { ok: true, niche: normalizedNiche, inbox, template, clientId: owner.clientId };
 }
 
@@ -187,6 +254,19 @@ function routedLeadReady(lead, env = process.env, { preparation = false } = {}) 
   // "legacy: true" must never mean "sendable" for an offer that no longer exists.
   const archiveBlock = outreachBlockForLead(lead);
   if (archiveBlock) return { ok: false, code: archiveBlock.code, reason: archiveBlock.reason };
+  // Insurance Campaign 1 next, BEFORE the legacy bypass below: it is not a
+  // staffing lead, so without this an insurance row that lost its routing flag
+  // would count as a legacy "ready" row. Awaiting copy, paused or not
+  // SEND_READY: held, never sent as anything else.
+  const insuranceBlock = insuranceSendBlock(lead);
+  if (insuranceBlock) return { ok: false, code: 'insurance_campaign_1_held', reason: insuranceBlock };
+  // Commercial Roofing likewise, before the legacy bypass: awaiting copy or
+  // paused, held, never sent as anything else.
+  const roofingBlock = commercialRoofingSendBlock(lead);
+  if (roofingBlock) return { ok: false, code: 'commercial_roofing_held', reason: roofingBlock };
+  // Security Firms Campaign likewise, before the legacy bypass.
+  const securityBlock = securityFirmsSendBlock(lead);
+  if (securityBlock) return { ok: false, code: 'security_firms_held', reason: securityBlock };
   // Client ownership first: a lead whose fields name two clients, or that
   // carries another client's sender, is refused before any legacy bypass.
   const ownerOfLead = resolveLeadClient(lead);
@@ -219,11 +299,14 @@ function routedLeadReady(lead, env = process.env, { preparation = false } = {}) 
   // Likewise V4: a sealed, SEND_READY profile with a selected variant, V4 live.
   const v4Block = staffingV4SendBlock(lead);
   if (v4Block) return { ok: false, reason: v4Block };
+  // And Campaign 4: a sealed, SEND_READY Campaign 4 profile, Campaign 4 live.
+  const c4Block = campaign4SendBlock(lead);
+  if (c4Block) return { ok: false, reason: c4Block };
   return { ok: true, legacy: false, template };
 }
 
 module.exports = {
-  EMAIL_TEMPLATES, LEAD_TYPES, LEAD_TYPE_IDS, normalizeNiche, leadTypeLabel, isKnownLeadType,
-  templateById, campaignVersionsForRoute,
+  EMAIL_TEMPLATES, LEAD_TYPES, LEAD_TYPE_IDS, CAMPAIGN_LEAD_TYPES, ROUTING_LEAD_TYPE_IDS, normalizeNiche, leadTypeLabel, isKnownLeadType,
+  templateById, campaignVersionsForRoute, versionQueueable,
   validateCampaignVersionRoute, validateRoute, routedLeadReady,
 };

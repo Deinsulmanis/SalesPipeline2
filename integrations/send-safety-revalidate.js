@@ -1,7 +1,11 @@
 'use strict';
 
 const { sendSuppressionReason } = require('./pipeline-state');
+const { sendCalendarVerdict } = require('./send-calendar');
 const { staffingSendBlockReason } = require('./staffing-launch-gate');
+const { insuranceSendBlock } = require('./insurance-campaign');
+const { commercialRoofingSendBlock } = require('./commercial-roofing-campaign');
+const { securityFirmsSendBlock } = require('./security-firms-campaign');
 const { NON_COLD_STAGES } = require('./automation-ownership');
 const { sendAuthorization } = require('./send-authorization');
 const { checkClientConsistency, resolveLeadClient } = require('./clients/ownership');
@@ -25,7 +29,7 @@ function suppressionCode(reason) {
 }
 
 function terminalReason(current, { purpose = 'cold' } = {}) {
-  if (purpose === 'warm') return null;
+  if (purpose === 'warm' || purpose === 'human_reply') return null;
   const status = String(current.emailStatus || '').trim().toLowerCase();
   if (status === 'replied' || status === 'done') {
     return { code: 'terminal_state', reason: `emailStatus is ${status}` };
@@ -51,6 +55,8 @@ function terminalReason(current, { purpose = 'cold' } = {}) {
  *   cold     — ordinary Gmail / Smartlead enqueue
  *   sequence — stage-sequence follow-up (pipeline stages may be non-cold)
  *   warm     — identity + suppression + staffing only (caller keeps extra hold/booking checks)
+ *   human_reply — as warm, but a [MANUAL HOLD] alone does not refuse (owner-initiated
+ *              reply-screen Send only; opt-out, bounce, suppression and archive still refuse)
  */
 function evaluateFreshSendSafety(lead, current, suppressedEmails, {
   purpose = 'cold', env = process.env, senderInboxId = '', senders, clientSuppression,
@@ -60,6 +66,16 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
   }
   const staffing = staffingSendBlockReason(lead, env);
   if (staffing) return { allowed: false, code: 'staffing_launch_paused', reason: staffing };
+  // Insurance Campaign 1 has its own gate (it is not a staffing lead): no
+  // assigned copy, paused or not SEND_READY refuses every purpose.
+  const insurance = insuranceSendBlock(lead);
+  if (insurance) return { allowed: false, code: 'insurance_campaign_1_held', reason: insurance };
+  // Commercial Roofing likewise: awaiting copy or paused refuses every purpose.
+  const roofing = commercialRoofingSendBlock(lead);
+  if (roofing) return { allowed: false, code: 'commercial_roofing_held', reason: roofing };
+  // Security Firms Campaign likewise: awaiting copy or paused refuses every purpose.
+  const security = securityFirmsSendBlock(lead);
+  if (security) return { allowed: false, code: 'security_firms_held', reason: security };
 
   if (!current) {
     return { allowed: false, code: 'identity_changed', reason: 'lead is no longer in durable state' };
@@ -70,6 +86,12 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
 
   const staffingNow = staffingSendBlockReason(current, env);
   if (staffingNow) return { allowed: false, code: 'staffing_launch_paused', reason: staffingNow };
+  const insuranceNow = insuranceSendBlock(current);
+  if (insuranceNow) return { allowed: false, code: 'insurance_campaign_1_held', reason: insuranceNow };
+  const roofingNow = commercialRoofingSendBlock(current);
+  if (roofingNow) return { allowed: false, code: 'commercial_roofing_held', reason: roofingNow };
+  const securityNow = securityFirmsSendBlock(current);
+  if (securityNow) return { allowed: false, code: 'security_firms_held', reason: securityNow };
 
   // Client isolation on the row as it is NOW, plus the sender about to send:
   // lead == campaign == template == sender, or no send. Never repaired here.
@@ -85,13 +107,20 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
 
   // Global suppression first — the existing verdict, codes unchanged — then
   // the client's own exclusions.
-  const suppressed = sendSuppressionReason(current, {
+  // human_reply: the owner pressing Send on the reply screen. The routing hold
+  // ([MANUAL HOLD]) exists precisely so a human owns this conversation, so it
+  // is the ONE reason that does not refuse: suppression is evaluated on the
+  // row with only that tag removed, so opt-out, bounce, the Suppression list
+  // and archive still refuse. Nothing automated may use this purpose.
+  const gated = purpose === 'human_reply'
+    ? { ...current, notes: String(current.notes || '').split('[MANUAL HOLD]').join('') } : current;
+  const suppressed = sendSuppressionReason(gated, {
     suppressedEmails: suppressedEmails instanceof Set ? suppressedEmails : new Set(),
   });
   if (suppressed) {
     return { allowed: false, code: suppressionCode(suppressed), reason: suppressed };
   }
-  const scoped = evaluateScopedSuppression(current, { clientId: owner.clientId, suppressedEmails: new Set(), clientEntries: clientSuppression });
+  const scoped = evaluateScopedSuppression(gated, { clientId: owner.clientId, suppressedEmails: new Set(), clientEntries: clientSuppression });
   if (scoped) return { allowed: false, code: scoped.code, reason: scoped.reason, clientId: owner.clientId };
 
   const terminal = terminalReason(current, { purpose });
@@ -163,6 +192,10 @@ async function guardProviderSend(lead, deps = {}, options = {}) {
   const env = deps.env || options.env || process.env;
   const auth = sendAuthorization(env);
   if (!auth.allowed) return auth;
+  // Holiday send calendar (send-calendar.js): no prospecting send on a blackout
+  // day, and no new Email 1 during the Email 1 freeze. Warm replies pass.
+  const calendar = sendCalendarVerdict(typeof deps.now === 'function' ? deps.now() : Date.now(), options, env);
+  if (!calendar.allowed) return calendar;
   const safety = await revalidateFreshSendSafety(lead, { ...deps, env }, options);
   // Prospecting (cold + stage-sequence + unknown purpose) gets the recipient-
   // provider / sender-pool gate. Warm replies to an existing conversation do
