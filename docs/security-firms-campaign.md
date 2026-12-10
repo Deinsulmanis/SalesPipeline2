@@ -48,8 +48,8 @@ The campaign is built exactly like Commercial Roofing (`docs/commercial-roofing-
 
 | Lock | State | Where |
 |---|---|---|
-| Copy | None. `SECURITY_FIRMS_VARIANTS` is empty, so no profile can claim an assignment | `integrations/security-firms-profile.js` |
-| Leads | All at stage `Import`, "Awaiting copy" | `GET /api/security-firms/status` |
+| Copy | The owner's 3-email sequence exists (variant `sequence_1`, version v1). The assign route re-seals uncontacted Import leads as REVIEW_READY only | `integrations/security-firms-copy.js`, `POST /api/security-firms/leads/assign` |
+| Leads | All at stage `Import`: "Awaiting copy" until assigned, then "Copy assigned, awaiting approval" | `GET /api/security-firms/status` |
 | Owner approval | Not given: no lead is SEND_READY | the profile's `review_status` |
 | Campaign | Paused: `SECURITY_FIRMS_LIVE = false`; registry status `draft`; template not ready | `integrations/security-firms-campaign.js` |
 | Agent send path | Not wired: the agent has no Security Firms render branch and no daily share | `outreach-agent.js` |
@@ -131,15 +131,71 @@ The endpoint is `POST /api/security-firms/leads/import` (dashboard Basic Auth). 
 - signal tag;
 - queued, with a sender, contacted, and sendable (all 0 today).
 
+## Copy (owner brief 2026-12-09)
+
+`integrations/security-firms-copy.js` holds the owner's wording exactly (lowercase is intentional):
+- **Email 1** (day 0): subject "quick question".
+- **Emails 2 and 3** (days 3 and 7): same thread, no new subject.
+- Changing a word means a new version beside v1.
+
+Per-lead values are sealed on the profile as an all-or-none group, digested only when present, so imported seals stay valid:
+
+| Field | Meaning |
+|---|---|
+| `copy_first_name` | Cleaned first name; blank greets "hey there" |
+| `copy_metro` | Lowercase metro, or "your area" |
+| `copy_role` | Current sales/BD posting title; opener rule 1 only |
+| `copy_licence_state` | New licence's state; opener rule 3 only |
+| `copy_opener_rule` | 1-8 or `none` |
+| `copy_tier` | T1/T2/T3 from the owner's signal points; never printed. The imported `buyer_tier` and `signal_priority` stay unchanged |
+
+**Opener rules** (first match wins; the federal contract-ending signal is never an opener):
+
+| Rule | Opener line | Fires when |
+|---|---|---|
+| 1 | "saw the {{role}} posting. sounds like you're pushing for more contracts." | Current sales/BD posting with a real title |
+| 2 | "saw you guys are running google ads." | Current client ads confirmed theirs |
+| 3 | "saw you just got licensed in {{licence_state}}." | New licence in the last 24 months |
+| 4 | "saw you guys are hiring a lot of officers right now." | 5+ guard postings in 90 days |
+| 5 | "saw you guys run a few locations." | 2+ branches |
+| 6 | "saw you guys cover dispensaries." | Covers cannabis |
+| 7 | "saw you guys do construction site security." | Does construction site security |
+| 8 | "came across you guys looking at security companies in {{metro}}." | A real metro, no other signal |
+| none | No opener line | Nothing above applies |
+
+**Tier points:**
+
+| Signal | Points |
+|---|---|
+| Sales hiring | +3 |
+| Current client ads | +2 |
+| Contract ending in 12 months | +2 |
+| New licence | +1 |
+| Quote form | +1 |
+| 2+ branches | +1 |
+| 5+ guard postings | +1 |
+| Construction site security | +1 |
+
+T1 is 4 or more points, T2 is 2-3, T3 is 0-1.
+
+**Assignment:** `POST /api/security-firms/leads/assign`, schema `security_firms_assign_v1`.
+- Dry run by default; Supabase primary and canonical writes only.
+- Checks the Suppression list.
+- Patches only `campaign_notes`, through `applyLeadChanges` with expected state.
+- Refuses `owner_approved_send_ready`.
+- `securityFirmsCampaignNotesRefusal` allows exactly this re-seal: an uncontacted Import lead, imported fields unchanged, never SEND_READY.
+- Tests SF9-SF14.
+
+**Dry run, 2026-12-09:**
+- 702 leads, of which 2 are excluded (an old account and a non-US firm).
+- 700 rendered as 2,100 emails, with 0 failures.
+- Opener rules: 1=16, 2=62, 3=7, 4=68, 5=111, 6=27, 7=168, 8=143, none=98.
+- Tiers: T1 90, T2 234, T3 376.
+
 ## Turning it on (later, reviewed changes)
 
-1. **Copy:** the owner writes copy per buying signal. Then a copy module with the three-email sequence, one variant per rule, a validator, and the variant ids in `SECURITY_FIRMS_VARIANTS`.
-2. **Assignment:** a path that:
-   - assigns a variant per lead by the owner's criteria, using the profile fields above;
-   - pins the copy version;
-   - re-seals the profile on an uncontacted Import lead.
-
-   `securityFirmsCampaignNotesRefusal` must then allow exactly that re-seal.
+1. **Copy:** done (see Copy above).
+2. **Assignment:** done (`POST /api/security-firms/leads/assign`, REVIEW_READY only).
 3. **Owner approval:** `SEND_READY` per lead.
 4. **Sending**, in this order:
    1. the agent render path;
