@@ -193,7 +193,7 @@ const { REENGAGEMENT_STAFFING, isReengagementStaffingMarked, reengagementStaffin
   reengagementStaffingSendBlock, reengagementStaffingQueueBlock } = require('./integrations/reengagement-staffing-campaign');
 const { moveReengagementStaffingLeads } = require('./integrations/reengagement-staffing-move');
 const { approveReengagementStaffingLeads } = require('./integrations/reengagement-staffing-approval');
-const { reengagementStaffingSendConfig, reengagementShare } = require('./integrations/reengagement-staffing-send');
+const { reengagementStaffingSendConfig, reengagementShare, reengagementJourneyStarted } = require('./integrations/reengagement-staffing-send');
 const { readEmailVerification: readLeadEmailVerification } = require('./integrations/email-verification-outcomes');
 const { staffingReviewStatus, isStaffingV2Marked, STAFFING_CAMPAIGN_V2,
   staffingV2CampaignNotesRefusal, STAFFING_V2_PROFILE_READ_ONLY } = require('./integrations/staffing-campaign');
@@ -1632,6 +1632,11 @@ function toLightRow(lead, category, attribution = {}, sender = null, extras = {}
   if (reengagement) {
     row.reengagementCopyState = reengagement.state;
     row.reengagementReviewStatus = reengagement.reviewStatus;
+    // Reporting only: the lead's earlier sends belong to the campaign that made
+    // them (its sealed profile's original_campaign); this campaign counts the
+    // lead's sends, reply and bounce once its own journey has sent to it.
+    row.sourceCampaign = reengagement.sourceCampaign || '';
+    row.currentCampaignSent = reengagementJourneyStarted(lead, extras.activities || []);
   }
   row.suppressed = row.bounced || /\[(?:UNSUBSCRIBED|SUPPRESSED|BOUNCED)/i.test(lead.notes || '') || /^(?:Unsub|Unsubscribed)$/i.test(lead.stage || '');
   row.campaignVersion = attribution.campaignVersion || LEGACY_UNKNOWN;
@@ -1895,7 +1900,10 @@ async function loadOutreachDataset() {
       lead, activities: activitiesByLeadId.get(lead.id) || [], senders: senderIdentities,
     });
     tally(facets.senders, sender.state === 'unknown' || sender.state === 'conflict' ? sender.state : sender.senderId);
-    const row = toLightRow(lead, categoryByLeadId.get(lead.id), attribution, sender, { bouncedLeadIds: bounceIds });
+    const row = toLightRow(lead, categoryByLeadId.get(lead.id), attribution, sender,
+      { bouncedLeadIds: bounceIds, activities: activitiesByLeadId.get(lead.id) || [] });
+    // A moved lead is also one of the leads its earlier campaign mailed.
+    if (row.sourceCampaign && row.sourceCampaign !== campaign) tally(facets.campaigns, row.sourceCampaign);
     row.archived = archived;
     Object.assign(row, pipelineIndex.byColdEmailId.get(lead.id));
     row.sequenceState = outreachSequenceState(lead);
@@ -2085,7 +2093,8 @@ function filterOutreachRows(rows, query) {
       if (stage === 'Unsubscribed') { if (row.stage !== 'Unsubscribed' && row.stage !== 'Unsub') return false; }
       else if (row.stage !== stage) return false;
     }
-    if (campaign && campaignLabelFor(row) !== campaign) return false;
+    // A completed campaign still lists the leads it mailed that moved on.
+    if (campaign && campaignLabelFor(row) !== campaign && row.sourceCampaign !== campaign) return false;
     if (campaignVersion && campaignVersion !== 'all' && row.campaignVersion !== campaignVersion) return false;
     if (niche !== 'all' && normalizedRouteNicheFor(row) !== niche) return false;
     if (category === 'none') { if (row.replyCategory) return false; }

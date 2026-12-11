@@ -17,7 +17,7 @@ sent; no cap, window or Railway variable changed. `crm_events` is untouched (0 e
 
 **Update 2026-12-11 (owner: "verify the emails, then do #2, don't choose the inboxes yet, do #4 and #5"):** the 524
 addresses are verified with GetLeads (below). The send path (the journey `reengagement_staffing_v1`), reply handling and
-the owner's SEND_READY approval step are built and tested, full suite 4,149 tests, 4,142 pass, 7 skipped, 0 fail.
+the owner's SEND_READY approval step are built and tested, full suite 4,152 tests, 4,145 pass, 7 skipped, 0 fail.
 **Nothing can send:** no inbox is chosen, the journey is not armed (its variables are unset), no lead is approved, and
 the Dec 11 verification is too old for a Jan 5 Email 1.
 
@@ -211,6 +211,22 @@ and each lead must be `SEND_READY` with a GetLeads record that is not invalid or
   which the campaign hold refused before.
 - Detection: the mailbox observer matches inbound mail by sender address and covers every ScaleLab lead on a
   non-delegated inbox; on a delegated inbox it covers leads with a recorded send, which every journey send is.
+
+## Reporting: the first campaign keeps its history (owner, 2026-12-11)
+
+Moving the rows changed their campaign label, and the Campaigns panel groups leads by label, so the first campaign's row
+lost the 524 non-repliers (reply rate shown 2.68% instead of 1.05%) and this campaign's row showed 524 "sent" it never
+sent. Fixed in reporting only, no data change:
+
+- Each moved row carries `sourceCampaign` (the sealed profile's `original_campaign`, "Industrial Staffing Agency" for
+  all 524) and `currentCampaignSent` (this journey has delivered to it) in `/api/coldemail`.
+- The Campaigns panel (`WorkspaceShared.campaignStatsEntries`) counts a moved lead on its source campaign's row with
+  its earlier sends, and its reply and bounce until this campaign sends to it. This campaign's row counts the lead,
+  and its sends, reply, bounce and opens only once the journey has sent. First campaign, recomputed on the live rows:
+  873 leads, 1.05% reply rate, 1.38% bounce rate, as before the move.
+- Clicking the first campaign lists every lead it mailed, the moved ones included.
+- Unchanged and already by event: the Analytics funnel (each send and reply carries its own campaign version, and the
+  first campaign's events were never rewritten), per-inbox stats, and `crm_events`.
 
 ## Launch notes (record only)
 

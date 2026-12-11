@@ -174,11 +174,33 @@
     return Boolean(entry && entry.archived);
   }
 
+  /**
+   * The campaign rows one lead counts in, for campaign statistics. A lead that
+   * moved into a new campaign carries `sourceCampaign`, the campaign that
+   * mailed it before. Its history stays on that campaign's row:
+   *   source row   the lead and its earlier sends always; its reply and bounce
+   *                too, until the new campaign has sent to it;
+   *   own row      the lead; its sends, reply, bounce and opens only once the
+   *                new campaign has sent to it (`currentCampaignSent`).
+   * Every other lead counts on its own row only, exactly as before. Pure:
+   * returns [{ key, lead }], the lead copied where a field is withheld.
+   */
+  function campaignStatsEntries(lead, ownKey) {
+    const source = text(lead && lead.sourceCampaign);
+    if (!lead || !source || source === ownKey) return [{ key: ownKey, lead }];
+    const started = lead.currentCampaignSent === true;
+    const withheld = { replyCategory: '', bounced: false };
+    return [
+      { key: source, lead: started ? Object.assign({}, lead, withheld) : lead },
+      { key: ownKey, lead: started ? lead : Object.assign({}, lead, withheld, { emailStatus: '', noOpens: true }) },
+    ];
+  }
+
   return {
     STATUS_FILTERS, SHARED_WORKSPACES, GENUINE_REPLY,
     text, stageOf, isUnsubscribed, everSent, matchesStatusFilter, leadStatusCounts,
     usesSharedWorkspace, shouldShowRevenuePanel, serverStageForFilter,
     importVisibility, queuedVisibility, revenueFromMeetings, partitionCampaigns,
-    campaignDisplayName, isArchivedCampaign,
+    campaignDisplayName, isArchivedCampaign, campaignStatsEntries,
   };
 }));

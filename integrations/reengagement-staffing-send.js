@@ -230,6 +230,11 @@ function reengagementJourneyState(lead = {}, activities = []) {
   };
 }
 
+/** Has this journey delivered any email to the lead? Reporting uses it to tell its sends from the earlier campaign's. Pure. */
+function reengagementJourneyStarted(lead = {}, activities = []) {
+  return reengagementJourneyState(lead, activities).sends.size > 0;
+}
+
 /** Why the journey ends for this lead (a reply, a person, a hold, a stage change), or null. Pure. */
 function reengagementStopReason(lead = {}, state, { suppressedEmails = new Set() } = {}) {
   const suppressed = sendSuppressionReason(lead, { suppressedEmails });
@@ -354,6 +359,6 @@ module.exports = {
   reengagementStaffingSendConfig, businessDayKey, addBusinessDayKeys, daysBetweenKeys,
   reengagementJourneyLeadBlock, renderReengagementStep,
   journeyLeadId, stepEventId, enrollmentEventId, stopEventId, activityBelongs,
-  reengagementJourneyState, reengagementStopReason, planReengagementStep, orderReengagementCandidates, chooseStep1Inbox,
+  reengagementJourneyState, reengagementJourneyStarted, reengagementStopReason, planReengagementStep, orderReengagementCandidates, chooseStep1Inbox,
   reengagementShare, reengagementSendsToday, capAfterReengagement,
 };

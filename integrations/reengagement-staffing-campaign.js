@@ -182,13 +182,16 @@ function reengagementStaffingHold(lead, options = {}) {
 function reengagementStaffingCopyState(lead = {}) {
   if (!isReengagementStaffingMarked(lead)) return null;
   const read = readReengagementStaffingProfile(lead, { campaignId: REENGAGEMENT_STAFFING.id });
-  if (!read.ok) return { state: 'Profile unreadable', reviewStatus: '', copyVersion: '', metroFallback: false, greetingFallback: false, originalStage: '' };
+  if (!read.ok) return { state: 'Profile unreadable', reviewStatus: '', copyVersion: '', metroFallback: false, greetingFallback: false, originalStage: '', sourceCampaign: '' };
   const p = read.profile;
   return {
     state: p.review_status === REVIEW_STATUS.SEND ? 'Send ready' : 'Copy assigned, awaiting approval',
     reviewStatus: p.review_status, copyVersion: p.copy_version,
     metroFallback: p.copy_metro === METRO_FALLBACK, greetingFallback: !p.copy_first_name,
     originalStage: p.original_stage, originalLastTouchDate: p.original_last_touch_date,
+    // The campaign that mailed the lead before the move, by its label; its
+    // statistics keep the lead's earlier sends (reporting only).
+    sourceCampaign: text(p.original_campaign),
   };
 }
 

@@ -6805,8 +6805,14 @@ function buildCampaignStats() {
   const groups = new Map();
   for (const l of (ceAllLeads || ceLeads)) {
     const key = campaignGroupKey(l);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(l);
+    // A lead moved into a new campaign keeps its earlier history on the
+    // campaign that mailed it (WorkspaceShared.campaignStatsEntries), so a
+    // completed campaign's numbers do not change when its leads move on.
+    const entries = typeof WorkspaceShared !== 'undefined' ? WorkspaceShared.campaignStatsEntries(l, key) : [{ key, lead: l }];
+    for (const entry of entries) {
+      if (!groups.has(entry.key)) groups.set(entry.key, []);
+      groups.get(entry.key).push(entry.lead);
+    }
   }
 
   const rows = [];
@@ -6822,6 +6828,7 @@ function buildCampaignStats() {
     let opens = 0;
     const seen = new Set();
     for (const l of leads) {
+      if (l.noOpens) continue;
       const k = ceCompanyKey(l.company);
       if (!k || seen.has(k)) continue;
       seen.add(k);
