@@ -4,7 +4,10 @@ Owner brief 2026-12-10. Campaign key `reengagement_staffing_campaign_1`, display
 client `scalelab` (ScaleLab's own outreach, not Jole). It re-mails staffing agencies that the first staffing campaign
 (Industrial Staffing Agency, `industrial_staffing_employer_acquisition_v1`, Sep–Oct 2026) mailed and that never answered.
 
-Counts only in this repository: it is public. The lead lists are in `runs-private/` (session-local, git-ignored).
+This repository is public: no email, name, company or domain is committed. The pool lists by lead id (eligible,
+HOLD, Canada, other exclusions) and the 5 previews are in
+[`scalelab-sourcing/runs/reengagement-pool-2026-12-11/`](scalelab-sourcing/runs/reengagement-pool-2026-12-11/README.md).
+The full files with contact columns are only in `runs-private/` (session-local, git-ignored).
 
 **State 2026-12-11 00:15 UTC:** pool reproduced read-only, copy module built and tested. **Nothing is written to
 production.** No lead was imported, moved, assigned, queued or sent; no cap, window or Railway variable changed; nothing
@@ -78,7 +81,8 @@ Options for the owner:
 
 - Planned launch Mon 2027-01-05, after the Dec 22 – Jan 2 Email 1 freeze: about 125 Email 1s a day, Jan 5–9. No
   weekend sends.
-- HOLD list pass around 2027-02-02 (`runs-private/reengagement-staffing/hold-feb.csv`).
+- HOLD list pass around 2027-02-02 (`scalelab-sourcing/runs/reengagement-pool-2026-12-11/hold-feb.csv`, by lead id; the
+  private copy with domains is `runs-private/reengagement-staffing/hold-feb.csv`).
 
 ## Launch blockers (not built)
 

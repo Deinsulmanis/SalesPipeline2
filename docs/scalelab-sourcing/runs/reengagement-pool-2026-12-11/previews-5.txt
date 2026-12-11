@@ -1,0 +1,151 @@
+=== Preview 1 · lead mu69dn6yz4ru5q6epfe · first_name="(missing → "there")" · metro="your area" (from "New York") ===
+--- Email 1 · subject: employer meetings in q1 ---
+hey there,
+
+reached out in the fall about booking employer meetings for you. probably got buried, no worries.
+
+we've changed how we do it. we book you 15 meetings with employers hiring the roles you already place, over the next 90 days. if we don't hit 15, you're refunded for every one we miss.
+
+we handle the outreach and every reply, you just show up and pitch.
+
+open to a quick chat?
+
+Deins
+
+--- Email 2 · subject: Re: employer meetings in q1 ---
+hey there, following up on this.
+
+we find employers in your area with open job posts for the roles you staff, and reach the people who pick staffing vendors.
+
+we only count meetings with employers that have open roles and actually show up. come up short of 15, you get refunded the difference.
+
+worth a look?
+
+p.s. not sure there's enough demand in your area? reply "more info" and i'll show you how many employers are hiring your roles there.
+
+--- Email 3 · subject: Re: employer meetings in q1 ---
+hey there, closing the loop.
+
+is landing new employer accounts a priority for q1? a "yes" or "no" is all i need.
+
+=== Preview 2 · lead muohxonrcu0mdalyswu · first_name="[first name]" · metro="your area" (from "(blank)") ===
+--- Email 1 · subject: employer meetings in q1 ---
+hey [first name],
+
+reached out in the fall about booking employer meetings for you. probably got buried, no worries.
+
+we've changed how we do it. we book you 15 meetings with employers hiring the roles you already place, over the next 90 days. if we don't hit 15, you're refunded for every one we miss.
+
+we handle the outreach and every reply, you just show up and pitch.
+
+open to a quick chat?
+
+Deins
+
+--- Email 2 · subject: Re: employer meetings in q1 ---
+hey [first name], following up on this.
+
+we find employers in your area with open job posts for the roles you staff, and reach the people who pick staffing vendors.
+
+we only count meetings with employers that have open roles and actually show up. come up short of 15, you get refunded the difference.
+
+worth a look?
+
+p.s. not sure there's enough demand in your area? reply "more info" and i'll show you how many employers are hiring your roles there.
+
+--- Email 3 · subject: Re: employer meetings in q1 ---
+hey [first name], closing the loop.
+
+is landing new employer accounts a priority for q1? a "yes" or "no" is all i need.
+
+=== Preview 3 · lead muj0yvmkpvymr7c70fr · first_name="[first name]" · metro="columbus" (from "Columbus, Ohio") ===
+--- Email 1 · subject: employer meetings in q1 ---
+hey [first name],
+
+reached out in the fall about booking employer meetings for you. probably got buried, no worries.
+
+we've changed how we do it. we book you 15 meetings with employers hiring the roles you already place, over the next 90 days. if we don't hit 15, you're refunded for every one we miss.
+
+we handle the outreach and every reply, you just show up and pitch.
+
+open to a quick chat?
+
+Deins
+
+--- Email 2 · subject: Re: employer meetings in q1 ---
+hey [first name], following up on this.
+
+we find employers in your area with open job posts for the roles you staff, and reach the people who pick staffing vendors.
+
+we only count meetings with employers that have open roles and actually show up. come up short of 15, you get refunded the difference.
+
+worth a look?
+
+p.s. not sure there's enough demand in columbus? reply "more info" and i'll show you how many employers are hiring your roles there.
+
+--- Email 3 · subject: Re: employer meetings in q1 ---
+hey [first name], closing the loop.
+
+is landing new employer accounts a priority for q1? a "yes" or "no" is all i need.
+
+=== Preview 4 · lead muj0yvmkl0lt5rbft79 · first_name="[first name]" · metro="houston" (from "Houston, Texas") ===
+--- Email 1 · subject: employer meetings in q1 ---
+hey [first name],
+
+reached out in the fall about booking employer meetings for you. probably got buried, no worries.
+
+we've changed how we do it. we book you 15 meetings with employers hiring the roles you already place, over the next 90 days. if we don't hit 15, you're refunded for every one we miss.
+
+we handle the outreach and every reply, you just show up and pitch.
+
+open to a quick chat?
+
+Deins
+
+--- Email 2 · subject: Re: employer meetings in q1 ---
+hey [first name], following up on this.
+
+we find employers in your area with open job posts for the roles you staff, and reach the people who pick staffing vendors.
+
+we only count meetings with employers that have open roles and actually show up. come up short of 15, you get refunded the difference.
+
+worth a look?
+
+p.s. not sure there's enough demand in houston? reply "more info" and i'll show you how many employers are hiring your roles there.
+
+--- Email 3 · subject: Re: employer meetings in q1 ---
+hey [first name], closing the loop.
+
+is landing new employer accounts a priority for q1? a "yes" or "no" is all i need.
+
+=== Preview 5 · lead mu6ebrtqx3ip561qud · first_name="[first name]" · metro="hanover park" (from "Hanover Park") ===
+--- Email 1 · subject: employer meetings in q1 ---
+hey [first name],
+
+reached out in the fall about booking employer meetings for you. probably got buried, no worries.
+
+we've changed how we do it. we book you 15 meetings with employers hiring the roles you already place, over the next 90 days. if we don't hit 15, you're refunded for every one we miss.
+
+we handle the outreach and every reply, you just show up and pitch.
+
+open to a quick chat?
+
+Deins
+
+--- Email 2 · subject: Re: employer meetings in q1 ---
+hey [first name], following up on this.
+
+we find employers in your area with open job posts for the roles you staff, and reach the people who pick staffing vendors.
+
+we only count meetings with employers that have open roles and actually show up. come up short of 15, you get refunded the difference.
+
+worth a look?
+
+p.s. not sure there's enough demand in hanover park? reply "more info" and i'll show you how many employers are hiring your roles there.
+
+--- Email 3 · subject: Re: employer meetings in q1 ---
+hey [first name], closing the loop.
+
+is landing new employer accounts a priority for q1? a "yes" or "no" is all i need.
+
+--- under every email the unchanged ScaleLab compliance footer is appended at send: company, mailing address, commercial notice + unsubscribe line, "Ref: SA-48271" last ---
