@@ -72,6 +72,7 @@ const { staffingV2CampaignNotesRefusal } = require('./staffing-campaign');
 const { insuranceQueueRefusal } = require('./insurance-campaign');
 const { commercialRoofingQueueRefusal } = require('./commercial-roofing-campaign');
 const { securityFirmsQueueRefusal } = require('./security-firms-campaign');
+const { reengagementStaffingQueueRefusal } = require('./reengagement-staffing-campaign');
 
 const TABLE = 'outreach_leads';
 const REQUEST_TIMEOUT_MS = 5000;
@@ -1084,6 +1085,12 @@ async function applyCanonicalChange(id, patch, {
     if (securityQueueRefusal) {
       logger.warn(`[outreach-state] lead ${id}: queue move REFUSED — ${securityQueueRefusal}. No write was made.`);
       return { ok: false, refused: true, conflicts, reason: securityQueueRefusal };
+    }
+    // A Re-engagement Staffing Campaign lead never enters the queue: it is closed.
+    const reengagementQueueRefusal = reengagementStaffingQueueRefusal(current.lead, patch);
+    if (reengagementQueueRefusal) {
+      logger.warn(`[outreach-state] lead ${id}: queue move REFUSED — ${reengagementQueueRefusal}. No write was made.`);
+      return { ok: false, refused: true, conflicts, reason: reengagementQueueRefusal };
     }
 
     // Every attempt, not only retries: a notes value built from an older read

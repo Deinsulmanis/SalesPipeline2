@@ -34,6 +34,10 @@ function isStaffingLead(lead = {}) {
     lead.campaignId, lead.campaign, lead.campaignFamily].some(value => /staffing/i.test(String(value || '')));
 }
 function staffingSendBlockReason(lead, env = process.env, now = Date.now()) {
+  // Re-engagement Staffing Campaign: no send path yet, held at the final gate
+  // and the provider call whatever its fields say. Lazy require keeps this a leaf.
+  const reengagement = require('./reengagement-staffing-campaign').reengagementStaffingSendBlock(lead || {});
+  if (reengagement) return reengagement;
   if (!isStaffingLead(lead)) return '';
   // Industrial Campaign 3 (staffing V4) is also held at the final gate
   // (send-safety-revalidate and the provider call both read this): a V4 lead

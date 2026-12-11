@@ -6,6 +6,7 @@ const { staffingSendBlockReason } = require('./staffing-launch-gate');
 const { insuranceSendBlock } = require('./insurance-campaign');
 const { commercialRoofingSendBlock } = require('./commercial-roofing-campaign');
 const { securityFirmsSendBlock } = require('./security-firms-campaign');
+const { reengagementStaffingSendBlock } = require('./reengagement-staffing-campaign');
 const { NON_COLD_STAGES } = require('./automation-ownership');
 const { sendAuthorization } = require('./send-authorization');
 const { checkClientConsistency, resolveLeadClient } = require('./clients/ownership');
@@ -64,6 +65,10 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
   if (!lead || !lead.id) {
     return { allowed: false, code: 'invalid_identity', reason: 'lead identity is missing' };
   }
+  // Re-engagement Staffing Campaign first (the staffing gate also refuses it, under
+  // a staffing code): no send path yet, every purpose refused, its own code.
+  const reengagement = reengagementStaffingSendBlock(lead);
+  if (reengagement) return { allowed: false, code: 'reengagement_staffing_held', reason: reengagement };
   const staffing = staffingSendBlockReason(lead, env);
   if (staffing) return { allowed: false, code: 'staffing_launch_paused', reason: staffing };
   // Insurance Campaign 1 has its own gate (it is not a staffing lead): no
@@ -84,6 +89,8 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
     return { allowed: false, code: 'identity_changed', reason: 'lead email changed since selection' };
   }
 
+  const reengagementNow = reengagementStaffingSendBlock(current);
+  if (reengagementNow) return { allowed: false, code: 'reengagement_staffing_held', reason: reengagementNow };
   const staffingNow = staffingSendBlockReason(current, env);
   if (staffingNow) return { allowed: false, code: 'staffing_launch_paused', reason: staffingNow };
   const insuranceNow = insuranceSendBlock(current);

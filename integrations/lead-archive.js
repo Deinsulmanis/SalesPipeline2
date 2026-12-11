@@ -357,6 +357,11 @@ function completedCampaignByLabel(label) {
  * { code, reason } when the lead's offer is retired or its campaign completed,
  * else null. Every send gate, ownership verdict and active-analytics filter
  * reads this, so a completed campaign is stopped everywhere at once.
+ *
+ * A Re-engagement Staffing Campaign lead is stopped here too while that
+ * campaign is not live (code campaign_not_live): its leads are V1 rows moved
+ * out of the completed V1 campaign, so they stay stopped everywhere V1's
+ * completion stopped them. Lazy require: that module's own requires are leaves.
  */
 function retiredOfferBlock(lead) {
   const match = retiredOfferFor(lead);
@@ -367,7 +372,7 @@ function retiredOfferBlock(lead) {
     };
   }
   const completed = completedCampaignFor(lead);
-  if (!completed) return null;
+  if (!completed) return require('./reengagement-staffing-campaign').reengagementStaffingHold(lead);
   return {
     code: 'campaign_completed', offerId: '', campaignId: completed.id,
     reason: `the ${completed.label} campaign was completed on ${completed.completedAt}; nothing may be sent for it`,

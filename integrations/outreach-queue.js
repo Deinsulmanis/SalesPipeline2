@@ -12,6 +12,7 @@ const { hasStaffingHoldMarker } = require('./staffing-hold');
 const { insuranceQueueBlock } = require('./insurance-campaign');
 const { commercialRoofingQueueBlock } = require('./commercial-roofing-campaign');
 const { securityFirmsQueueBlock } = require('./security-firms-campaign');
+const { reengagementStaffingQueueBlock } = require('./reengagement-staffing-campaign');
 const { isClientTemplateId, renderClientLeadEmail, validateClientLeadEmail } = require('./clients/client-email');
 
 const normalize = value => String(value || '').trim().toLowerCase();
@@ -120,6 +121,10 @@ async function queueSelectedLeads({ ids, senderInboxId, emailTemplateId, campaig
     const securityBlock = securityFirmsQueueBlock(lead)
       || securityFirmsQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
     if (securityBlock) return { status: 422, code: 'security_firms_held', error: `${lead.company || lead.id}: ${securityBlock}` };
+    // Re-engagement Staffing Campaign likewise: its queue is closed.
+    const reengagementBlock = reengagementStaffingQueueBlock(lead)
+      || reengagementStaffingQueueBlock({ ...lead, emailTemplateId, intendedCampaignVersion: campaignVersionId });
+    if (reengagementBlock) return { status: 422, code: 'reengagement_staffing_held', error: `${lead.company || lead.id}: ${reengagementBlock}` };
   }
   let assignments = null;
   if (senderInboxId === AUTO_SENDER) {

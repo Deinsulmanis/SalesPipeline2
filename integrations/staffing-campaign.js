@@ -26,6 +26,7 @@ const { CR_SCHEMA_MARKER } = require('./commercial-roofing-profile');
 const { commercialRoofingCampaignNotesRefusal } = require('./commercial-roofing-campaign');
 const { SF_SCHEMA_MARKER } = require('./security-firms-profile');
 const { securityFirmsCampaignNotesRefusal } = require('./security-firms-campaign');
+const { reengagementStaffingCampaignNotesRefusal } = require('./reengagement-staffing-campaign');
 
 // Approved locked copy. Readiness permits queueing; staffing-launch-gate separately controls delivery.
 const STAFFING_CAMPAIGN = Object.freeze({
@@ -399,6 +400,9 @@ function staffingV2CampaignNotesRefusal(current = {}, nextNotes) {
   // And Security Firms Campaign profiles: only its import writes them.
   const security = securityFirmsCampaignNotesRefusal(current, nextNotes);
   if (security) return security;
+  // And Re-engagement Staffing Campaign profiles: written once, by the move.
+  const reengagement = reengagementStaffingCampaignNotesRefusal(current, nextNotes);
+  if (reengagement) return reengagement;
   if (isStaffingV2Marked(current) || hasStaffingV2ProfileMarker(current)) {
     return `${STAFFING_V2_PROFILE_READ_ONLY}: a staffing V2 lead's campaign_notes is its imported profile; only the V2 import writes it`;
   }

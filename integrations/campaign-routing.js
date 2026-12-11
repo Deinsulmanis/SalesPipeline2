@@ -14,6 +14,7 @@ const { outreachBlockForLead, RETIRED_OFFERS } = require('./lead-archive');
 const { INSURANCE_CAMPAIGN_1, insuranceSendBlock, insuranceQueueBlock } = require('./insurance-campaign');
 const { COMMERCIAL_ROOFING, commercialRoofingSendBlock, commercialRoofingQueueBlock } = require('./commercial-roofing-campaign');
 const { SECURITY_FIRMS, securityFirmsSendBlock, securityFirmsQueueBlock } = require('./security-firms-campaign');
+const { reengagementStaffingSendBlock, reengagementStaffingQueueBlock } = require('./reengagement-staffing-campaign');
 
 const EMAIL_TEMPLATES = Object.freeze([
   Object.freeze({ id: STAFFING_CAMPAIGN.emailTemplateId, name: STAFFING_CAMPAIGN.name,
@@ -214,6 +215,9 @@ function validateRoute({ niche, senderInboxId, emailTemplateId, inboxes = [], re
   // A Security Firms Campaign lead likewise.
   const securityBlock = routed ? securityFirmsQueueBlock(routed) : null;
   if (securityBlock) return { ok: false, code: 'security_firms_held', reason: securityBlock };
+  // A Re-engagement Staffing Campaign lead likewise (its queue is closed).
+  const reengagementBlock = routed ? reengagementStaffingQueueBlock(routed) || reengagementStaffingQueueBlock(lead) : null;
+  if (reengagementBlock) return { ok: false, code: 'reengagement_staffing_held', reason: reengagementBlock };
   if (!template) return { ok: false, reason: 'A registered email template is required' };
   if (template.niche !== normalizedNiche) return { ok: false, reason: `${template.name} cannot be used for ${normalizedNiche} leads` };
   // Queueing (preparation) may use a paused campaign's copy whose queue is
@@ -267,6 +271,9 @@ function routedLeadReady(lead, env = process.env, { preparation = false } = {}) 
   // Security Firms Campaign likewise, before the legacy bypass.
   const securityBlock = securityFirmsSendBlock(lead);
   if (securityBlock) return { ok: false, code: 'security_firms_held', reason: securityBlock };
+  // Re-engagement Staffing Campaign likewise, before the legacy bypass: no send path yet.
+  const reengagementBlock = reengagementStaffingSendBlock(lead);
+  if (reengagementBlock) return { ok: false, code: 'reengagement_staffing_held', reason: reengagementBlock };
   // Client ownership first: a lead whose fields name two clients, or that
   // carries another client's sender, is refused before any legacy bypass.
   const ownerOfLead = resolveLeadClient(lead);

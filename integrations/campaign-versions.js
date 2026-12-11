@@ -19,6 +19,7 @@ const { INSURANCE_CAMPAIGN_1, insuranceC1Live, insuranceC1QueueOpen, isInsurance
 const { readInsuranceProfile } = require('./insurance-campaign-1-profile');
 const { COMMERCIAL_ROOFING, COMMERCIAL_ROOFING_IDENTITY_TEXTS, commercialRoofingLive, commercialRoofingQueueOpen, isCommercialRoofingMarked } = require('./commercial-roofing-campaign');
 const { SECURITY_FIRMS, SECURITY_FIRMS_IDENTITY_TEXTS, securityFirmsLive, securityFirmsQueueOpen, isSecurityFirmsMarked } = require('./security-firms-campaign');
+const { REENGAGEMENT_STAFFING, isReengagementStaffingMarked } = require('./reengagement-staffing-campaign');
 const { resolveV4CopyVersion } = require('./staffing-v4-copy-version');
 function staffingCampaign2Status() {
   const launch = staffingLaunchState().status;
@@ -152,6 +153,23 @@ const CAMPAIGN_VERSIONS = Object.freeze({
     get queueOpen() { return securityFirmsQueueOpen(); },
     activatedAt: null,
     meaning: 'Security Firms Campaign: independent US contract security guard and patrol firms with commercial clients, tagged per lead by buying signal (client-facing ads, in-house sales hiring). A three-email sequence, variant assigned per lead by signal. Paused, with no copy written yet.',
+  }),
+  // Re-engagement Staffing Campaign (owner brief 2026-12-10): re-mails V1 leads
+  // that never answered, with the owner's 3-email copy v1
+  // (reengagement-staffing-copy.js). Its leads are V1 rows moved into it, each
+  // with a sealed profile (reengagement-staffing-move.js). A staffing campaign
+  // but not a staffing version: no staffing copy, cadence or launch rule
+  // applies to it. Draft with no send path, so no send can be attributed to it.
+  [REENGAGEMENT_STAFFING.id]: Object.freeze({
+    id: REENGAGEMENT_STAFFING.id, label: REENGAGEMENT_STAFFING.name, niche: REENGAGEMENT_STAFFING.niche,
+    emailTemplateId: REENGAGEMENT_STAFFING.emailTemplateId, family: REENGAGEMENT_STAFFING.family,
+    copyVersion: 'reengagement_staffing_e1', followUpCopyVersion: 'reengagement_staffing_follow_up',
+    personalizationStrategy: REENGAGEMENT_STAFFING.personalizationStrategy,
+    subjectStrategy: 'reengagement_staffing_subject', offerVersion: REENGAGEMENT_STAFFING.offerVersion,
+    status: 'draft',
+    queueOpen: false,
+    activatedAt: null,
+    meaning: 'Re-engagement Staffing Campaign: V1 leads (Sep-Oct 2026) that were mailed and never answered, moved into this campaign with a sealed re-engagement profile, re-mailed with one 3-email sequence (first name and metro merged, no company merge). Draft, with no send path yet.',
   }),
   dental_v1_measured: Object.freeze({
     id: 'dental_v1_measured',
@@ -365,6 +383,10 @@ function activeVersionForLead(lead = {}, { evidenceOnly = false } = {}) {
   // Security Firms Campaign likewise.
   if (isSecurityFirmsMarked(lead) !== (version.id === SECURITY_FIRMS.id)) {
     throw new Error(`campaign version ${SECURITY_FIRMS.id} and Security Firms Campaign leads go only together`);
+  }
+  // Re-engagement Staffing Campaign likewise.
+  if (isReengagementStaffingMarked(lead) !== (version.id === REENGAGEMENT_STAFFING.id)) {
+    throw new Error(`campaign version ${REENGAGEMENT_STAFFING.id} and Re-engagement Staffing Campaign leads go only together`);
   }
   return version;
 }

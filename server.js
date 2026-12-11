@@ -188,6 +188,10 @@ const { SECURITY_FIRMS, isSecurityFirmsMarked, securityFirmsCopyState, securityF
 const { importSecurityFirmsLeads } = require('./integrations/security-firms-import');
 const { assignSecurityFirmsCopy } = require('./integrations/security-firms-assign');
 const { convertCampaign3Leads } = require('./integrations/staffing-campaign-3-convert');
+// Re-engagement Staffing Campaign: V1 rows moved in with a sealed profile and the owner's copy (no send path yet).
+const { REENGAGEMENT_STAFFING, isReengagementStaffingMarked, reengagementStaffingCopyState, reengagementStaffingQueueRefusal,
+  reengagementStaffingSendBlock, reengagementStaffingQueueBlock } = require('./integrations/reengagement-staffing-campaign');
+const { moveReengagementStaffingLeads } = require('./integrations/reengagement-staffing-move');
 const { staffingReviewStatus, isStaffingV2Marked, STAFFING_CAMPAIGN_V2,
   staffingV2CampaignNotesRefusal, STAFFING_V2_PROFILE_READ_ONLY } = require('./integrations/staffing-campaign');
 const { importStaffingV2Leads } = require('./integrations/staffing-v2-import');
@@ -1619,6 +1623,12 @@ function toLightRow(lead, category, attribution = {}, sender = null, extras = {}
     row.securityFirmsSignalPriority = security.signalPriority;
     row.securityFirmsAdClass = security.adClass;
     row.securityFirmsCatchAll = security.catchAll;
+  }
+  // Re-engagement Staffing Campaign: where the moved lead stands.
+  const reengagement = reengagementStaffingCopyState(lead);
+  if (reengagement) {
+    row.reengagementCopyState = reengagement.state;
+    row.reengagementReviewStatus = reengagement.reviewStatus;
   }
   row.suppressed = row.bounced || /\[(?:UNSUBSCRIBED|SUPPRESSED|BOUNCED)/i.test(lead.notes || '') || /^(?:Unsub|Unsubscribed)$/i.test(lead.stage || '');
   row.campaignVersion = attribution.campaignVersion || LEGACY_UNKNOWN;
@@ -3476,6 +3486,91 @@ app.post('/api/staffing/campaign-3/leads/convert', requireAuth, async (req, res)
   }
 });
 
+// Re-engagement Staffing Campaign move (integrations/reengagement-staffing-move.js).
+// The named V1 leads (the verified pool, by id, with its MD5) each take the new
+// campaign's label, version, template and a sealed profile with the owner's
+// copy assigned as REVIEW_READY: the same row, no second row. Stage, send
+// history, sender and notes are not written; crm_events is not written.
+// dry_run is the default and writes nothing. A live run requires canonical
+// (Supabase) reads and writes; each lead is one compare-and-set through
+// applyLeadChanges, refused if any snapshot field moved. Never queues, routes
+// or sends.
+app.post('/api/reengagement-staffing/leads/move', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase') {
+    return res.status(409).json({ error: 'Re-engagement Staffing move requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => moveReengagementStaffingLeads({
+      payload: body, dryRun,
+      readCorpus: async () => {
+        const [base, dataset] = await Promise.all([readCampaign3ConvertCorpus(), getOutreachDataset({ force: true })]);
+        if (!Array.isArray(dataset?.activities)) throw Object.assign(new Error('activity log unreadable'), { code: 'corpus_unavailable' });
+        return { ...base, activities: dataset.activities };
+      },
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('reengagement_staffing_move'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Re-engagement Staffing Move]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Read-only status: how many Re-engagement Staffing Campaign leads exist and
+// where each stands. Counts and lead ids only; one canonical corpus read.
+app.get('/api/reengagement-staffing/status', requireAuth, async (_req, res) => {
+  try {
+    const corpus = await withAuth(() => readOutreachCorpus());
+    if (!corpus.ok) return res.status(503).json({ error: `outreach corpus unreadable: ${corpus.reason}`, code: 'corpus_unavailable' });
+    const leads = corpus.leads.filter(isReengagementStaffingMarked);
+    const states = new Map(leads.map(lead => [lead, reengagementStaffingCopyState(lead)]));
+    const tally = keyOf => leads.reduce((acc, lead) => { const key = keyOf(lead) || '(blank)'; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
+    const ids = leads.map(lead => String(lead.id || '')).sort();
+    res.json({
+      campaignId: REENGAGEMENT_STAFFING.id, campaign: REENGAGEMENT_STAFFING.name, live: false, queueOpen: false,
+      leads: leads.length,
+      leadIdsMd5: ids.length ? crypto.createHash('md5').update(ids.join(','), 'utf8').digest('hex') : '',
+      byCopyState: tally(lead => states.get(lead)?.state),
+      byReviewStatus: tally(lead => states.get(lead)?.reviewStatus),
+      byCopyVersion: tally(lead => states.get(lead)?.copyVersion),
+      byStage: tally(lead => String(lead.stage || '').trim()),
+      byOriginalStage: tally(lead => states.get(lead)?.originalStage),
+      metroFallback: leads.filter(lead => states.get(lead)?.metroFallback).length,
+      greetingFallback: leads.filter(lead => states.get(lead)?.greetingFallback).length,
+      queued: leads.filter(lead => String(lead.stage || '').trim() === 'Queued').length,
+      sendable: leads.filter(lead => !reengagementStaffingSendBlock(lead)).length,
+      queueGateOpen: leads.filter(lead => !reengagementStaffingQueueBlock(lead)).length,
+    });
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    console.error('[Re-engagement Staffing Status]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.post('/api/staffing/v2/leads/import', requireAuth, async (req, res) => {
   const body = req.body || {};
   const dryRun = body.dry_run !== false;
@@ -3540,6 +3635,11 @@ app.post('/api/coldemail/import', requireAuth, async (req, res) => {
   if (isSecurityFirmsMarked({ campaign: String(campaign).trim(), campaign_notes, leadNiche: normalizeNiche(lead_niche) })
     || String(campaign).trim() === SECURITY_FIRMS.emailTemplateId) {
     return res.status(422).json({ error: 'Security Firms Campaign leads use POST /api/security-firms/leads/import', code: 'use_security_firms_import' });
+  }
+  // Re-engagement Staffing Campaign leads enter only by the move of their own V1 row.
+  if (isReengagementStaffingMarked({ campaign: String(campaign).trim(), campaign_notes })
+    || String(campaign).trim() === REENGAGEMENT_STAFFING.emailTemplateId) {
+    return res.status(422).json({ error: 'Re-engagement Staffing Campaign leads use POST /api/reengagement-staffing/leads/move', code: 'use_reengagement_staffing_move' });
   }
   const leadNiche = normalizeNiche(lead_niche);
   if (!leadNiche) return res.status(422).json({ error: 'Lead niche is required' });
@@ -7261,6 +7361,10 @@ app.post('/api/coldemail', requireAuth, async (req, res) => {
     || String(lead.campaign || '').trim() === SECURITY_FIRMS.emailTemplateId) {
     return res.status(422).json({ error: 'Security Firms Campaign leads use POST /api/security-firms/leads/import', code: 'use_security_firms_import' });
   }
+  if (isReengagementStaffingMarked({ ...lead, campaign: String(lead.campaign || '').trim() })
+    || String(lead.campaign || '').trim() === REENGAGEMENT_STAFFING.emailTemplateId) {
+    return res.status(422).json({ error: 'Re-engagement Staffing Campaign leads use POST /api/reengagement-staffing/leads/move', code: 'use_reengagement_staffing_move' });
+  }
   // Same choke point as the CSV import: validate format and reject junk,
   // then dedupe against the sheet — this path previously had neither, so a
   // manual add could create a second sendable row for an existing address.
@@ -7452,6 +7556,9 @@ app.put('/api/coldemail/:id', requireAuth, rejectArchived('coldemail'), async (r
     // Nor a Security Firms Campaign lead that has no assigned copy.
     const securityQueue = securityFirmsQueueRefusal(current, Object.fromEntries(CE_EDITABLE_COLUMNS.map((col, i) => [col, vals[0][i]])));
     if (securityQueue) return res.status(422).json({ error: securityQueue, code: 'security_firms_held' });
+    // Nor a Re-engagement Staffing Campaign lead: its queue is closed.
+    const reengagementQueue = reengagementStaffingQueueRefusal(current, Object.fromEntries(CE_EDITABLE_COLUMNS.map((col, i) => [col, vals[0][i]])));
+    if (reengagementQueue) return res.status(422).json({ error: reengagementQueue, code: 'reengagement_staffing_held' });
     await withAuth(async () => {
       await sheets().spreadsheets.values.update({
         spreadsheetId:   SPREADSHEET_ID,

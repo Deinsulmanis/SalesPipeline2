@@ -307,10 +307,14 @@ test('8. ScaleLab copy and campaign registries are byte-identical to production 
   // Insurance Campaign 1 (2026-11-29) is the third: ScaleLab's insurance-agency campaign, draft and paused, no Jole copy.
   // Commercial Roofing (2026-12-05) is the fourth: ScaleLab's commercial roofing campaign, draft and paused, no Jole copy.
   // Security Firms Campaign (2026-12-06) is the fifth: ScaleLab's contract security campaign, draft and paused, no Jole copy.
+  // Re-engagement Staffing Campaign (2026-12-11) is the sixth: ScaleLab's re-mail of V1 leads, draft with no send path, no Jole copy.
   const { industrial_staffing_campaign_3: campaign3, hold_company_test_campaign_4: campaign4, insurance_campaign_1: insurance1,
-    commercial_roofing_campaign_1: commercialRoofing, security_firms_campaign_1: securityFirms, ...existingVersions } = CAMPAIGN_VERSIONS;
+    commercial_roofing_campaign_1: commercialRoofing, security_firms_campaign_1: securityFirms,
+    reengagement_staffing_campaign_1: reengagementStaffing, ...existingVersions } = CAMPAIGN_VERSIONS;
   assert.equal(sha(existingVersions), '3bd7bb7a0a9b4524b8ad54df4ca38c827361375e8f5ee432c87abdc34981609a');
-  assert.deepEqual(Object.keys(CAMPAIGN_VERSIONS).filter(id => !(id in existingVersions)), ['industrial_staffing_campaign_3', 'hold_company_test_campaign_4', 'insurance_campaign_1', 'commercial_roofing_campaign_1', 'security_firms_campaign_1']);
+  assert.deepEqual(Object.keys(CAMPAIGN_VERSIONS).filter(id => !(id in existingVersions)), ['industrial_staffing_campaign_3', 'hold_company_test_campaign_4', 'insurance_campaign_1', 'commercial_roofing_campaign_1', 'security_firms_campaign_1', 'reengagement_staffing_campaign_1']);
+  assert.doesNotMatch(JSON.stringify(reengagementStaffing), /jole/i);
+  assert.equal(reengagementStaffing.status, 'draft');
   assert.doesNotMatch(JSON.stringify(securityFirms), /jole/i);
   assert.equal(securityFirms.status, 'draft');
   assert.doesNotMatch(JSON.stringify(commercialRoofing), /jole/i);
