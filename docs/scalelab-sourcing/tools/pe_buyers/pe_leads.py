@@ -3,7 +3,7 @@
 Usage: python3 -I pe_leads.py <run> [--projected-cpl 1.01]
 
 Joins reveal/ledger.jsonl, verification.json, classified.json and icp_review/labels.json.
-A contact-ready lead: ICP-fit firm, a work email (not a personal mail domain) on the firm's own domain, GetLeads status
+A contact-ready lead: ICP-fit firm, a work email (not a personal mail domain) on the firm's own domain or an obvious alias of it, GetLeads status
 valid or catch_all. Ambiguous emails are kept in leads.csv, flagged, and not counted as contact-ready; invalid,
 disposable and consumer emails are dropped. Phones are never stored.
 Writes <run>/leads.csv (firm, domain, segment, tier, signals, fund_size_band, source, contact name, title, email,
@@ -24,6 +24,19 @@ CPL = float(A[A.index("--projected-cpl") + 1]) if "--projected-cpl" in A else 1.
 READY = ("valid", "catch_all")
 
 
+def same_firm(r):
+    """Email on the firm's domain, or on an obvious alias of it (jordanellecapital.com vs jordanellecap.com): the
+    second-level labels share a prefix of at least 6 letters. A portfolio company's domain does not count."""
+    if r["on_domain"]:
+        return True
+    a = (r.get("domain") or "").split(".")[0]
+    b = r["email"].split("@")[-1].split(".")[0] if r.get("email") else ""
+    n = 0
+    while n < min(len(a), len(b)) and a[n] == b[n]:
+        n += 1
+    return n >= 6
+
+
 def main():
     led = [json.loads(x) for x in open(os.path.join(RUN, "reveal", "ledger.jsonl"))]
     ver = load_json(os.path.join(RUN, "verification.json"), {})
@@ -36,20 +49,21 @@ def main():
         groups = ["all", "src:" + f["source"], "stage:" + r["stage"]]
         st = (ver.get(r["email"]) or {}).get("status") if r["email"] else None
         work = bool(r["email"]) and not r["personal_email"]
-        ready = work and r["on_domain"] and st in READY
+        firm_email = work and same_firm(r)
+        ready = firm_email and st in READY
         for g in groups:
             s = stats[g]
             s["attempts"] += 1
             s["credits"] += r["credits_used"]
             s["email_found"] += bool(r["email"])
             s["personal_email"] += bool(r["email"]) and r["personal_email"]
-            s["work_email_off_domain"] += work and not r["on_domain"]
+            s["work_email_other_company"] += work and not firm_email
             s["charged_without_email"] += (not r["email"]) and r["credits_used"] > 0
             s["verified"] += work and st is not None
             if work and st:
                 s["status:" + st] += 1
             s["contact_ready"] += ready
-        if work and r["on_domain"] and st and st in READY + ("ambiguous",):
+        if firm_email and st and st in READY + ("ambiguous",):
             lab = labels.get(r["key"]) or {}
             rows.append({"firm": f["name"], "domain": f.get("domain"), "segment": lab.get("segment") or f["segment"],
                          "tier": f["tier"], "signals": ";".join(f["signals"]), "fund_size_band": f.get("fund_size_band") or "",
