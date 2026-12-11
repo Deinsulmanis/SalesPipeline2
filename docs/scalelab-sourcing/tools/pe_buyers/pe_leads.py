@@ -3,7 +3,8 @@
 Usage: python3 -I pe_leads.py <run> [--projected-cpl 1.01]
 
 Joins reveal/ledger.jsonl, verification.json, classified.json and icp_review/labels.json.
-A contact-ready lead: ICP-fit firm, a work email (not a personal mail domain) on the firm's own domain or an obvious alias of it, GetLeads status
+A contact-ready lead: ICP-fit firm, a work email (not a personal mail domain) on the firm's own domain or an obvious alias of it,
+whose local part fits the contact's name (not someone else's address, not a shared mailbox, one row per address), GetLeads status
 valid or catch_all. Ambiguous and greylisted emails are kept in leads.csv, flagged, and not counted as contact-ready; invalid,
 disposable and consumer emails are dropped. Phones are never stored.
 Writes <run>/leads.csv (firm, domain, segment, tier, signals, fund_size_band, source, contact name, title, email,
@@ -16,7 +17,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from pe_lib import load_json  # noqa: E402
+from pe_lib import email_name_check, load_json  # noqa: E402
 
 RUN = sys.argv[1]
 A = sys.argv[2:]
@@ -44,12 +45,19 @@ def main():
     labels = load_json(os.path.join(RUN, "icp_review", "labels.json"), {})
     stats = collections.defaultdict(collections.Counter)
     rows = []
-    for r in led:
+    # one row per email: an address QuickEnrich returned for two people is kept only for the person whose name fits it
+    order_t = {"T1": 0, "T2": 1, "T3": 2}
+    owner = {}
+    for i, r in sorted(enumerate(led), key=lambda x: (order_t.get(C[x[1]["key"]]["tier"], 9), x[0])):
+        if r["email"] and email_name_check(r.get("first_name"), r.get("last_name"), r["email"]) == "match":
+            owner.setdefault(r["email"], i)
+    for i, r in enumerate(led):
         f = C[r["key"]]
         groups = ["all", "src:" + f["source"], "stage:" + r["stage"]]
         st = (ver.get(r["email"]) or {}).get("status") if r["email"] else None
         work = bool(r["email"]) and not r["personal_email"]
-        firm_email = work and same_firm(r)
+        name = email_name_check(r.get("first_name"), r.get("last_name"), r["email"]) if r["email"] else None
+        firm_email = work and same_firm(r) and name == "match" and owner.get(r["email"]) == i
         ready = firm_email and st in READY
         for g in groups:
             s = stats[g]
@@ -57,7 +65,10 @@ def main():
             s["credits"] += r["credits_used"]
             s["email_found"] += bool(r["email"])
             s["personal_email"] += bool(r["email"]) and r["personal_email"]
-            s["work_email_other_company"] += work and not firm_email
+            s["work_email_other_company"] += work and not same_firm(r)
+            s["email_not_this_person"] += work and name == "mismatch"
+            s["generic_mailbox"] += work and name == "generic"
+            s["duplicate_email"] += work and name == "match" and owner.get(r["email"]) != i
             s["charged_without_email"] += (not r["email"]) and r["credits_used"] > 0
             s["verified"] += work and st is not None
             if work and st:

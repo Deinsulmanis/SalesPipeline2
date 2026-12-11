@@ -140,3 +140,53 @@ NAME_FLAGS = {
     "spv_name": re.compile(r"(\bspv\b|(?<!w)eb-?5\b)", re.I),
 }
 
+
+
+# --- email / name check (pe_leads) -------------------------------------------------------------------------------
+NICK = {"robert": ["bob", "rob", "bobby"], "william": ["bill", "will", "billy"], "richard": ["rick", "rich"],
+        "james": ["jim", "jimmy", "jamie"], "michael": ["mike"], "christopher": ["chris"], "thomas": ["tom", "tommy"],
+        "joseph": ["joe", "joey"], "edward": ["ed", "ted", "ned"], "charles": ["charlie", "chuck"], "daniel": ["dan", "danny"],
+        "matthew": ["matt"], "anthony": ["tony"], "andrew": ["andy", "drew"], "benjamin": ["ben"], "jonathan": ["jon"],
+        "nicholas": ["nick"], "alexander": ["alex"], "alejandro": ["alex"], "elizabeth": ["liz", "beth"],
+        "katherine": ["kate", "kathy"], "timothy": ["tim"], "stephen": ["steve"], "steven": ["steve"], "gregory": ["greg"],
+        "jeffrey": ["jeff"], "kenneth": ["ken"], "douglas": ["doug"], "patrick": ["pat"], "peter": ["pete"],
+        "samuel": ["sam"], "frederick": ["fred"], "lawrence": ["larry"], "ronald": ["ron"], "donald": ["don"],
+        "gerald": ["jerry"], "theodore": ["ted"], "zachary": ["zach"], "nathaniel": ["nate"], "jacob": ["jake"],
+        "phillip": ["phil"], "philip": ["phil"], "david": ["dave"], "jennifer": ["jen", "jenny"], "joshua": ["josh"],
+        "bradley": ["brad"], "geoffrey": ["geoff"], "raymond": ["ray"], "abraham": ["abe"], "chester": ["chet"],
+        "lincoln": ["linc"]}
+GENERIC_LOCAL = re.compile(r"^(info|contact|connect|invest(or|ors|ments)?|deals?|team|admin|hello|office|inquir\w*|ir|bd|"
+                           r"sales|general|mail|partners?)$")
+
+
+def _ascii(s):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z ]", " ", s)
+
+
+def email_name_check(first, last, email):
+    """'match' when the email's local part fits the person's name (full name, nickname, initials, short forms);
+    'generic' for shared mailboxes; 'mismatch' otherwise (likely someone else's address)."""
+    local = (email or "").split("@")[0].lower()
+    loc = re.sub(r"[^a-z]", "", local)
+    if not loc or GENERIC_LOCAL.match(loc):
+        return "generic"
+    f = [x for x in _ascii(first).split() if x]
+    l_ = [x for x in _ascii(last).split() if x]
+    fn = f[0] if f else ""
+    ln = l_[-1] if l_ else ""
+    canon = [k for k, v in NICK.items() if fn in v]
+    firsts = ({fn, *NICK.get(fn, []), *canon} | {n for c in canon for n in NICK.get(c, [])}) - {""}
+    if any(n == loc or (len(n) >= 3 and n in loc) or (len(n) == 2 and loc.startswith(n)) for n in firsts):
+        return "match"
+    if any(len(x) >= 3 and x in loc for x in l_):
+        return "match"
+    if fn and ln:
+        if loc in (fn[0] + ln[0], fn[0] + ln, fn + ln[0], ln + fn[0]) or (len(loc) <= 3 and loc[0] == fn[0] and loc[-1] == ln[0]):
+            return "match"
+        if len(ln) == 1 and len(loc) >= 3 and loc[0] == fn[0] and loc[1] == ln:
+            return "match"  # last name known only as an initial: first initial + surname
+    if len(fn) >= 4 and loc.startswith(fn[:3]) or len(ln) >= 4 and loc.startswith(ln[:3]):
+        return "match"  # short forms (myk for Mykityshyn)
+    return "mismatch"
