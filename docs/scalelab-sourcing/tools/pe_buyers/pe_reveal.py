@@ -1,12 +1,17 @@
 """Step 4 (AFTER OWNER APPROVAL ONLY): QuickEnrich email reveals. USES CREDITS (1 per contact found, 0 when not found).
 
 Usage:
-  python3 -I pe_reveal.py <run> --stage stage1|stage2|T1|T2|T3 --cap <total credits> --projected-cpl <credits per lead>
+  python3 -I pe_reveal.py <run> --stage stage1|stage2|T1|T2|T3|fill --cap <total credits> --projected-cpl <credits per lead>
                           [--max <attempts this call>] [--execute]
 
 Without --execute it only prints the plan (no calls). Picks:
   stage1 / stage2  the seeded pilot firms in <run>/pilot_fit.json (built from ICP-fit firms), 1 reveal each (top contact)
   T1 / T2 / T3     every enrichable ICP-fit firm in that tier not yet revealed, up to 2 contacts each
+  fill             after pe_leads.py: ICP-fit firms with fewer than 2 contact-ready leads (reveal/firm_ready.json), the next
+                   contacts in the dry run's order (ICP title, not yet revealed; those with an email on file per QuickEnrich
+                   first: a contact without one costs nothing unless QuickEnrich finds an email), tiers T1
+                   first, only as many as the firm is short. Skips a firm whose found emails all came back ambiguous or
+                   greylisted (its mail server will not confirm a new address either).
 Only firms labeled "fit" in <run>/icp_review/labels.json are ever revealed.
 Guards (fail closed):
   - first spend: refuses more than 100 attempts while the ledger is empty;
@@ -19,6 +24,7 @@ the LinkedIn URL first, then name + company). Phone numbers in the response are 
 personal mail domains are kept in the ledger flagged personal and are not contact-ready.
 Writes <run>/reveal/ledger.jsonl (append-only) and <run>/reveal/to_verify_<stage>.csv (work emails only). Prints counts only.
 """
+import collections
 import csv
 import json
 import os
@@ -30,6 +36,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pe_lib import domain, load_json  # noqa: E402
+from pe_qe import rank, title_ok  # noqa: E402
 
 RUN = sys.argv[1]
 A = sys.argv[2:]
@@ -53,10 +60,53 @@ def fit_keys():
     return {k for k, v in labels.items() if v.get("fit") == "fit"}
 
 
+def fill_plan(fit, cl):
+    led = ledger()
+    ver = load_json(os.path.join(RUN, "verification.json"), {})
+    ready = load_json(os.path.join(RUN, "reveal", "firm_ready.json"))
+    alias = load_json(os.path.join(RUN, "reveal", "domain_alias.json"), {})
+    dc = load_json(os.path.join(RUN, "qe", "qe_domain_contacts.json"), {})
+    kw = {f["domain"]: f["contacts"] for f in load_json(os.path.join(RUN, "qe", "qe_keyword_firms.json"), [])}
+    to_alias = {k.split("|")[0]: k.split("|")[1] for k, v in alias.items() if v["same_firm"]}
+    have = {g["firm_email_domain"]: g["ready"] for g in ready.values()}
+    seen_emp = {(r["key"], r["emp_id"]) for r in led}
+    seen_slot = collections.Counter(r["key"] for r in led)
+    statuses = collections.defaultdict(set)
+    for r in led:
+        if r["email"] and not r["personal_email"]:
+            statuses[domain(r["email"].split("@")[-1])].add((ver.get(r["email"]) or {}).get("status"))
+    need, out = {}, []
+    order = {"T1": 0, "T2": 1, "T3": 2}
+    for f in sorted(cl, key=lambda x: (order.get(x["tier"], 9), x["key"])):
+        k, d = f["key"], f.get("domain") or ""
+        if f["exclusions"] or k not in fit or not d:
+            continue
+        g = (ready.get(k) or {}).get("firm_email_domain") or to_alias.get(d) or d
+        need.setdefault(g, 2 - have.get(g, 0))
+        st = statuses.get(g, set())
+        if need[g] <= 0 or (st and not st & {"valid", "catch_all"}):
+            continue
+        cs, ids = [], set()
+        for c in (dc.get(d) or []) + (kw.get(d) or []):
+            i = c.get("emp_id") or (c.get("first_name"), c.get("last_name"))
+            if i in ids or not title_ok(c.get("title")) or (k, c.get("emp_id")) in seen_emp:
+                continue
+            ids.add(i)
+            cs.append(c)
+        cs.sort(key=lambda c: (not c.get("has_email"), rank(c.get("title"))[0], c.get("title") or ""))
+        for c in cs[:need[g]]:
+            out.append((k, seen_slot[k], c, d))
+            seen_slot[k] += 1
+            need[g] -= 1
+    return out
+
+
 def plan(done_keys):
     """(key, slot, contact, domain) to try, ICP-fit firms only (icp_review/labels.json)."""
     fc = load_json(os.path.join(RUN, "firm_contacts.json"))
     fit = fit_keys()
+    if STAGE == "fill":
+        return fill_plan(fit, load_json(os.path.join(RUN, "classified.json")))
     if STAGE in ("stage1", "stage2"):
         pp = load_json(os.path.join(RUN, "pilot_fit.json"))
         keys = [k for p in pp.values() for k in p[f"{STAGE}_keys"]]

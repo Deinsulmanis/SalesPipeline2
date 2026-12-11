@@ -23,11 +23,15 @@ writes to Supabase, imports, queues or sends. The repo is public: never commit n
 | 11 | `pe_qe.py contacts` / `signals` | free | ICP-title contacts per kept domain (has_email flags); QuickEnrich hiring_for and "M&A" press flags |
 | 12 | `pe_dryrun.py` | free | Seeded ≥50 samples per source and source×segment, projections, pilot plan |
 | 13 | `pe_report.py` | free | Counts-only markdown tables for the run report (no names, emails or domains) |
-| 14 | `pe_reveal.py` | **paid, owner approval only** | Pilot / tier reveals with the first-spend, hard-cap and 1.25x cost-stop guards; plans only without `--execute` |
+| 14 | `pe_icp_review.py` + `pe_sites_deep.py` | free (local evidence; per-firm review by a model with a fixed rubric) | fit / not_fit / unsure and segment per enrichable firm; unsure firms get up to 6 more site pages and a second look; only "fit" firms are ever revealed. `pilot` seeds ≥50 fit firms per source |
+| 15 | `pe_reveal.py` | **paid, owner approval only** | Pilot / tier reveals with the first-spend, hard-cap and 1.25x cost-stop guards; plans only without `--execute`. `--stage fill` (after step 18) tries the next ICP-title contacts at fit firms with fewer than 2 contact-ready leads |
+| 16 | `pe_verify.py` | **paid (GetLeads wallet), owner approval only** | Free quote, then one bulk job; skips addresses already verified; `recheck` for greylisted / temp_error |
+| 17 | `pe_alias.py` | free | Email domain ≠ firm domain: same firm only when one site redirects to the other, links to or names the firm, or is a subdomain; otherwise another company (portfolio company, new employer) |
+| 18 | `pe_leads.py` | free | Contact-ready rule (fit firm, work email of this person at the firm, one row per address, VALID or catch-all), max 2 per firm (the firm is the email's domain), `leads.csv`, `checkpoint.json` with cost per contact-ready lead against the 1.25x ceiling |
 
 Steps 9–11 loop: classify → contacts/signals → classify again.
 
-**Paid steps (`pe_reveal.py` is drafted but has not been run; it needs owner approval and a cap):** QuickEnrich reveal `GET /api/employees/search` (1 credit per email
+**Paid steps (owner approval and a cap first):** QuickEnrich reveal `GET /api/employees/search` (1 credit per email
 found, 0 when not found; billing is "1 credit = 1 contact with email and/or phone"); GetLeads email verification
 ($0.0005 per address, wallet). Company finder (`POST /api/companies/company-finder`) costs 1 credit per company returned
 and is not used. Never use Apollo.
