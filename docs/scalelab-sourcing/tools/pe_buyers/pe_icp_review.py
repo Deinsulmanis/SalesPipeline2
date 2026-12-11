@@ -5,6 +5,9 @@ Usage:
       Enrichable kept firms in order T1, T2, then a seeded random <--t3> of T3 -> <run>/icp_review/batch_NN.jsonl
       (one evidence record per firm: SEC facts, Form D fund names, QuickEnrich keywords/industry, homepage title and
       description, and short snippets from the firm's own site around buyer words and around non-ICP words).
+  python3 -I pe_icp_review.py <run> build --all-title --seed 20261211
+      The same, for kept firms whose only buyer-role contact with an email came from the every-title pull
+      (pe_qe.py contacts-all): the ICP review must label them before any reveal.
   python3 -I pe_icp_review.py <run> pilot --seed 20261211
       Seeded random pilot from the ICP-fit enrichable firms: 50 per source (all when fewer), stratified by segment;
       stage 1 = the first two thirds of each source (<= 99 firms in all), stage 2 = the rest -> <run>/pilot_fit.json.
@@ -88,6 +91,11 @@ def build():
     C = load_json(os.path.join(RUN, "classified.json"))
     FC = load_json(os.path.join(RUN, "firm_contacts.json"))
     E = [f for f in C if not f["exclusions"] and (FC.get(f["key"]) or {}).get("picked")]
+    if "--all-title" in A:  # firms with a buyer-role contact only in the every-title pull (pe_qe.py contacts-all)
+        from pe_qe import title_role_ok
+        at = load_json(os.path.join(RUN, "qe", "qe_all_title_contacts.json"), {})
+        E = [f for f in C if not f["exclusions"] and f.get("domain") and any(
+            title_role_ok(c.get("title"), f["name"], f["domain"]) and c.get("has_email") for c in at.get(f["domain"]) or [])]
     E.sort(key=lambda f: f["key"])
     t3 = [f for f in E if f["tier"] == "T3"]
     random.Random(int(arg("--seed", "20261211"))).shuffle(t3)

@@ -5,6 +5,8 @@ stops (fail closed) on any charge. The API key comes from QUICK_ENRICH_API_KEY a
   python3 -I pe_qe.py contacts <run>    target-title contacts for every candidate domain (company_url filter, batched)
   python3 -I pe_qe.py signals <run>     hiring_for (BD / origination / deal sourcing roles, past 3 months) and press "M&A"
                                         flags per kept domain (free; press items carry no date in the API)
+  python3 -I pe_qe.py contacts-all <run>  every title, for kept firms the ICP review has not seen (no ICP-title contact with
+                                        an email under QuickEnrich's own title filter); title_role_ok applies afterwards
   python3 -I pe_qe.py resolve <run>     domains for firms with none (company_name query; accepted only when a Form D
                                         related person is a contact there, or the normalized name and state both match)
 
@@ -43,6 +45,44 @@ STATS = collections.Counter()
 
 def title_ok(t):
     return bool(TITLE_OK.search(t or "")) and not TITLE_BAD.search(t or "")
+
+
+TITLE_NOT_ROLE = re.compile(r"(?i)chief of staff|\boffice of\b|office manager|\bea\b|executive assistant|"
+                            r"\b(to|for) (the )?(ceo|founder|president|managing partner)\b|administrator|\bformer\b|\bex-|"
+                            r"\bretired\b|principal (financial|accounting) officer|\badvisor to\b")
+ROLE = re.compile(r"(?i)\b(co-?ceo|ceo|chief executive( officer)?|president|managing partner|managing director|co-?founder|"
+                  r"founder|principal)\b")
+TITLE_WORDS = set("""head investor investors relations operations operating operational strategy strategic finance financial
+portfolio company companies business development origination originations investment investments private equity capital
+markets market debt human alternative alternatives direct team lead structured credit general counsel chief officer
+compliance ownership culture transaction transactions execution marketing software recapitalizations buyouts buyout growth
+manufacturing services sales fund funds the and group partner partners founder cofounder board directors director chair
+chairman member managing president ceo cfo coo cco cio cto acquisitions acquisition deal deals sourcing new york west east
+coast north south america americas usa healthcare health technology tech industrial industrials consumer energy
+infrastructure real estate impact esg sustainability data digital platform platforms special situations opportunities value
+middle lower small cap emerging managers manager office family principal sole committee executive senior global
+international national regional division sector sectors vertical industries million billion aum llc inc ltd officer
+officers investing advisory advisors advisor services firm""".split())
+
+
+def title_role_ok(t, firm_name, firm_domain):
+    """Stricter than title_ok, for the lead list: not an assistant/office/former role that merely names a CEO or founder,
+    and not a role at another company ("President at <portfolio company>", "CEO - <operating company>"). A role naming a
+    company counts only when that name is the firm's (its name or its domain)."""
+    t = t or ""
+    if not title_ok(t) or TITLE_NOT_ROLE.search(t):
+        return False
+    own = {w for w in re.findall(r"[a-z]+", (firm_name or "").lower()) if len(w) >= 3}
+    label = (firm_domain or "").split(".")[0].replace("-", "")
+    for seg in re.split(r"[|;/◆•·]", t):
+        m = ROLE.search(seg)
+        if not m:
+            continue
+        names = [w for w in re.findall(r"[A-Za-z][A-Za-z'&.]+", seg[m.end():]) if (w[0].isupper() and len(w.strip(".&'")) >= 3
+                 and w.strip(".&'").lower() not in TITLE_WORDS)]
+        if names and not any(w.strip(".&'").lower() in own or w.strip(".&'").lower() in label for w in names):
+            return False
+    return True
 
 
 def rank(t):
@@ -163,19 +203,21 @@ def cmd_pull(run):
                       "stats": STATS}, indent=1))
 
 
-def contacts_for(domains, out_path):
-    """Target-title contacts (no country filter) for each domain; batches of 20 split until under the cap."""
+def contacts_for(domains, out_path, title=TITLE):
+    """Target-title contacts (no country filter) for each domain; batches of 20 split until under the cap. With
+    title=None every title is returned (the caller applies title_ok): QuickEnrich's title filter misses some wordings."""
     done = load_json(out_path, {})
     todo = [d for d in sorted(set(domains)) if d and d not in done]
     print(f"contacts: {len(todo)} domains to query ({len(done)} cached)", flush=True)
 
     def run_batch(batch):
-        rows, total = post({"company_url": {"include": batch, "exclude": []}, "title": TITLE, "page": 1, "per_page": 100})
+        body = {"company_url": {"include": batch, "exclude": []}, **({"title": title} if title else {})}
+        rows, total = post(dict(body, page=1, per_page=100))
         if total > CAP and len(batch) > 1:
             h = len(batch) // 2
             return run_batch(batch[:h]) + run_batch(batch[h:])
         for n in range(2, min(5, -(-total // 100)) + 1):
-            rows += post({"company_url": {"include": batch, "exclude": []}, "title": TITLE, "page": n, "per_page": 100})[0]
+            rows += post(dict(body, page=n, per_page=100))[0]
         if total > CAP:
             STATS["truncated_single_domain"] += 1
         return rows
@@ -313,7 +355,19 @@ def cmd_resolve(run):
                       "stats": STATS}, indent=1))
 
 
+def cmd_contacts_all(run):
+    labels = load_json(os.path.join(run, "icp_review", "labels.json"), {})
+    u = [f for f in load_json(os.path.join(run, "classified.json")) if f.get("domain") and not f["exclusions"]
+         and f["key"] not in labels]
+    got = contacts_for([f["domain"] for f in u], os.path.join(run, "qe", "qe_all_title_contacts.json"), title=None)
+    firms = [f for f in u if any(title_role_ok(c.get("title"), f["name"], f["domain"]) and c.get("has_email")
+                                 for c in got.get(f["domain"]) or [])]
+    print(json.dumps({"firms": len(u), "firms_with_new_buyer_contact_with_email": len(firms),
+                      "by_tier": collections.Counter(f["tier"] for f in firms), "stats": STATS}))
+
+
 if __name__ == "__main__":
     cmd, run = sys.argv[1], sys.argv[2]
     os.makedirs(os.path.join(run, "qe"), exist_ok=True)
-    {"pull": cmd_pull, "contacts": cmd_contacts, "resolve": cmd_resolve, "signals": cmd_signals}[cmd](run)
+    {"pull": cmd_pull, "contacts": cmd_contacts, "resolve": cmd_resolve, "signals": cmd_signals,
+     "contacts-all": cmd_contacts_all}[cmd](run)

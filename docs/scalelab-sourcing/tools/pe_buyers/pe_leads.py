@@ -4,12 +4,14 @@ Usage: python3 -I pe_leads.py <run> [--projected-cpl 1.01]
 
 Joins reveal/ledger.jsonl, verification.json, classified.json and icp_review/labels.json.
 A contact-ready lead: ICP-fit firm, a work email (not a personal mail domain) on the firm's own domain or an obvious alias of it,
+held by someone in an ICP buyer role at the firm (not an assistant or former role, not a portfolio company's officer),
 whose local part fits the contact's name (not someone else's address, not a shared mailbox, one row per address), GetLeads status
 valid or catch_all. Ambiguous and greylisted emails are kept in leads.csv, flagged, and not counted as contact-ready; invalid,
 disposable and consumer emails are dropped. Phones are never stored.
 Writes <run>/leads.csv (firm, domain, segment, tier, signals, fund_size_band, source, contact name, title, email,
-verify_status, verify_date), at most 2 rows per firm (the firm is the email's domain), <run>/checkpoint.json and
-<run>/reveal/firm_ready.json (contact-ready count per firm, read by pe_reveal.py --stage fill); prints counts only.
+verify_status, verify_date), at most 2 rows per firm (the firm is every website and email domain its leads link), <run>/checkpoint.json and
+<run>/reveal/firm_ready.json and firm_groups.json (contact-ready count per firm and the domains of each firm, read by
+pe_reveal.py --stage fill); prints counts only.
 """
 import collections
 import csv
@@ -19,6 +21,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pe_lib import domain, dump_json, email_name_check, load_json  # noqa: E402
+from pe_qe import title_role_ok  # noqa: E402
 
 RUN = sys.argv[1]
 A = sys.argv[2:]
@@ -64,15 +67,28 @@ def main():
         st = (ver.get(r["email"]) or {}).get("status") if r["email"] else None
         work = bool(r["email"]) and not r["personal_email"]
         name = email_name_check(r.get("first_name"), r.get("last_name"), r["email"]) if r["email"] else None
-        firm_email = work and same_firm(r, alias) and name == "match" and owner.get(r["email"]) == i
-        info[i] = (st, work, name, firm_email)
-    # max 2 contacts per firm. One firm can sit under two or three website domains (example.com, exampleequity.com), so
-    # the firm is the email's domain; keep the 2 best rows: valid, then catch_all, then ambiguous, then greylisted.
+        role = title_role_ok(r.get("title"), C[r["key"]]["name"], r.get("domain"))
+        firm_email = work and same_firm(r, alias) and name == "match" and owner.get(r["email"]) == i and role
+        info[i] = (st, work, name, firm_email, role)
+    # max 2 contacts per firm. One firm can sit under two or three domains (example.com, exampleequity.com, and an email
+    # alias), so the firm is every website and email domain linked by a lead; keep its 2 best rows: valid, then catch_all,
+    # then ambiguous, then greylisted.
     rank = {"valid": 0, "catch_all": 1, "ambiguous": 2, "greylisted": 3}
+    parent = {}
+
+    def root(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    usable = [i for i, (st, work, name, firm_email, role) in info.items() if firm_email and st in rank]
+    for i in usable:
+        parent[root(led[i]["domain"])] = root(domain(led[i]["email"].split("@")[-1]))
     groups_of = collections.defaultdict(list)
-    for i, (st, work, name, firm_email) in info.items():
-        if firm_email and st in rank:
-            groups_of[domain(led[i]["email"].split("@")[-1])].append(i)
+    for i in usable:
+        groups_of[root(led[i]["domain"])].append(i)
     kept = set()
     for g in groups_of.values():
         g.sort(key=lambda i: (rank[info[i][0]], order_t.get(C[led[i]["key"]]["tier"], 9), i))
@@ -83,10 +99,11 @@ def main():
         for i in g:
             firm_ready[led[i]["key"]] = {"firm_email_domain": gdom, "ready": n}
     dump_json(firm_ready, os.path.join(RUN, "reveal", "firm_ready.json"))
+    dump_json({d: root(d) for d in list(parent)}, os.path.join(RUN, "reveal", "firm_groups.json"))
     for i, r in enumerate(led):
         f = C[r["key"]]
         groups = ["all", "src:" + f["source"], "stage:" + r["stage"]]
-        st, work, name, firm_email = info[i]
+        st, work, name, firm_email, role = info[i]
         ready = firm_email and st in READY and i in kept
         for g in groups:
             s = stats[g]
@@ -98,6 +115,7 @@ def main():
             s["email_not_this_person"] += work and name == "mismatch"
             s["generic_mailbox"] += work and name == "generic"
             s["duplicate_email"] += work and name == "match" and owner.get(r["email"]) != i
+            s["title_not_buyer_role"] += work and not role
             s["over_2_per_firm"] += firm_email and st in rank and i not in kept
             s["charged_without_email"] += (not r["email"]) and r["credits_used"] > 0
             s["verified"] += work and st is not None
@@ -129,7 +147,7 @@ def main():
                         "catch_all": sum(1 for x in rows if x["verify_status"] == "catch_all"),
                         "ambiguous_flagged": sum(1 for x in rows if x["verify_status"] == "ambiguous"),
                         "greylisted_flagged": sum(1 for x in rows if x["verify_status"] == "greylisted"),
-                        "firms": len({domain(x["email"].split("@")[-1]) for x in rows}),
+                        "firms": len({root(x["domain"]) for x in rows}),
                         "ready_by_segment_tier": {f"{a}|{b}": n for (a, b), n in sorted(seg.items())},
                         "projected_cpl": CPL, "ceiling": round(1.25 * CPL, 3)}
     with open(os.path.join(RUN, "checkpoint.json"), "w") as fh:

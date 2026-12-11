@@ -178,6 +178,9 @@ def email_name_check(first, last, email):
     ln = l_[-1] if l_ else ""
     canon = [k for k, v in NICK.items() if fn in v]
     firsts = ({fn, *NICK.get(fn, []), *canon} | {n for c in canon for n in NICK.get(c, [])}) - {""}
+    joined = "".join(f)  # "R.J." -> "rj", "Mary Ann" -> "maryann"
+    if len(joined) >= 2:
+        firsts.add(joined)
     if any(n == loc or (len(n) >= 3 and n in loc) or (len(n) == 2 and loc.startswith(n)) for n in firsts):
         return "match"
     if any(len(x) >= 3 and x in loc for x in l_):

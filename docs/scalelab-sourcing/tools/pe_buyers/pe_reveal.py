@@ -12,6 +12,8 @@ Without --execute it only prints the plan (no calls). Picks:
                    first: a contact without one costs nothing unless QuickEnrich finds an email), tiers T1
                    first, only as many as the firm is short. Skips a firm whose found emails all came back ambiguous or
                    greylisted (its mail server will not confirm a new address either).
+  --pull-fill-contacts   free: contact finder (every title) for the fill firms' domains, so the fill plan also sees ICP-title
+                   people QuickEnrich's own title filter missed (qe/qe_fill_contacts.json)
 Only firms labeled "fit" in <run>/icp_review/labels.json are ever revealed.
 Guards (fail closed):
   - first spend: refuses more than 100 attempts while the ledger is empty;
@@ -36,7 +38,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pe_lib import domain, load_json  # noqa: E402
-from pe_qe import rank, title_ok  # noqa: E402
+from pe_qe import rank, title_ok, title_role_ok  # noqa: E402
 
 RUN = sys.argv[1]
 A = sys.argv[2:]
@@ -60,17 +62,19 @@ def fit_keys():
     return {k for k, v in labels.items() if v.get("fit") == "fit"}
 
 
-def fill_plan(fit, cl):
+def fill_targets(fit, cl):
+    """[(firm, group, domains of the firm)] for ICP-fit firms short of 2 contact-ready leads, T1 first, with the number
+    still needed per group. Skips a firm whose found emails all came back ambiguous or greylisted."""
     led = ledger()
     ver = load_json(os.path.join(RUN, "verification.json"), {})
     ready = load_json(os.path.join(RUN, "reveal", "firm_ready.json"))
     alias = load_json(os.path.join(RUN, "reveal", "domain_alias.json"), {})
-    dc = load_json(os.path.join(RUN, "qe", "qe_domain_contacts.json"), {})
-    kw = {f["domain"]: f["contacts"] for f in load_json(os.path.join(RUN, "qe", "qe_keyword_firms.json"), [])}
-    to_alias = {k.split("|")[0]: k.split("|")[1] for k, v in alias.items() if v["same_firm"]}
+    groups = load_json(os.path.join(RUN, "reveal", "firm_groups.json"), {})
+    to_alias = collections.defaultdict(set)
+    for k, v in alias.items():
+        if v["same_firm"]:
+            to_alias[k.split("|")[0]].add(k.split("|")[1])
     have = {g["firm_email_domain"]: g["ready"] for g in ready.values()}
-    seen_emp = {(r["key"], r["emp_id"]) for r in led}
-    seen_slot = collections.Counter(r["key"] for r in led)
     statuses = collections.defaultdict(set)
     for r in led:
         if r["email"] and not r["personal_email"]:
@@ -81,15 +85,38 @@ def fill_plan(fit, cl):
         k, d = f["key"], f.get("domain") or ""
         if f["exclusions"] or k not in fit or not d:
             continue
-        g = (ready.get(k) or {}).get("firm_email_domain") or to_alias.get(d) or d
+        g = (ready.get(k) or {}).get("firm_email_domain") or groups.get(d) or next(iter(sorted(to_alias.get(d, []))), d)
         need.setdefault(g, 2 - have.get(g, 0))
-        st = statuses.get(g, set())
+        doms = {x for x, r in groups.items() if r == g} | {d, g} | to_alias.get(d, set())
+        st = set().union(*[statuses.get(x, set()) for x in doms])
         if need[g] <= 0 or (st and not st & {"valid", "catch_all"}):
             continue
+        out.append((f, g, sorted(doms)))
+    return out, need
+
+
+def fill_plan(fit, cl):
+    led = ledger()
+    dc = load_json(os.path.join(RUN, "qe", "qe_domain_contacts.json"), {})
+    kw = {f["domain"]: f["contacts"] for f in load_json(os.path.join(RUN, "qe", "qe_keyword_firms.json"), [])}
+    extra = load_json(os.path.join(RUN, "qe", "qe_fill_contacts.json"), {})
+    for d, cs in load_json(os.path.join(RUN, "qe", "qe_all_title_contacts.json"), {}).items():
+        extra[d] = (extra.get(d) or []) + cs
+    seen_emp = {(r["key"], r["emp_id"]) for r in led}
+    seen_name = {(r["key"], (r.get("first_name") or "").lower(), (r.get("last_name") or "").lower()) for r in led}
+    seen_slot = collections.Counter(r["key"] for r in led)
+    targets, need = fill_targets(fit, cl)
+    out = []
+    for f, g, doms in targets:
+        k, d = f["key"], f["domain"]
+        if need[g] <= 0:
+            continue
         cs, ids = [], set()
-        for c in (dc.get(d) or []) + (kw.get(d) or []):
+        for c in (dc.get(d) or []) + (kw.get(d) or []) + [c for x in doms for c in extra.get(x) or []]:
             i = c.get("emp_id") or (c.get("first_name"), c.get("last_name"))
-            if i in ids or not title_ok(c.get("title")) or (k, c.get("emp_id")) in seen_emp:
+            nm = (k, (c.get("first_name") or "").lower(), (c.get("last_name") or "").lower())
+            if (i in ids or not title_role_ok(c.get("title"), f["name"], d) or (k, c.get("emp_id")) in seen_emp
+                    or nm in seen_name):
                 continue
             ids.add(i)
             cs.append(c)
@@ -144,7 +171,22 @@ def reveal(c, dom):
     raise SystemExit("reveal: repeated failures, stopping (fail closed)")
 
 
+def pull_fill_contacts():
+    """Free: QuickEnrich contact finder, every title, for the domains of firms the fill stage targets (its website and
+    email-alias domains); stored in <run>/qe/qe_fill_contacts.json and filtered to ICP titles by the fill plan."""
+    from pe_qe import STATS, contacts_for
+    targets, _ = fill_targets(fit_keys(), load_json(os.path.join(RUN, "classified.json")))
+    doms = sorted({x for _, _, ds in targets for x in ds})
+    got = contacts_for(doms, os.path.join(RUN, "qe", "qe_fill_contacts.json"), title=None)
+    rows = [c for x in doms for c in got.get(x) or []]
+    print(json.dumps({"firms": len(targets), "domains": len(doms), "rows": len(rows),
+                      "icp_title_rows": sum(title_ok(c.get("title")) for c in rows), "calls": STATS["calls"],
+                      "remaining_credits": STATS["remaining_credits"]}))
+
+
 def main():
+    if "--pull-fill-contacts" in A:
+        return pull_fill_contacts()
     if not STAGE or not CAP or not CPL:
         raise SystemExit("--stage, --cap and --projected-cpl are required")
     led = ledger()
