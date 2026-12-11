@@ -5,6 +5,7 @@
 // "your area"), no company merge field, lowercase templates, Email 1 alone
 // signed "Deins", and the values derived from a source lead's stored fields.
 
+const crypto = require('node:crypto');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -109,4 +110,13 @@ test('RS-C8 with the ScaleLab compliance footer every email passes the staffing 
     assert.equal(staffingComplianceError(out.body), null, `Email ${step}`);
     assert.ok(out.body.startsWith(out.core));
   }
+});
+
+test('RS-C9 copy v1 is locked (owner 2026-12-11): its exact text is pinned and it stays the only version', () => {
+  const sha = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  assert.equal(sha(copy.RS_COPY.versions.v1), 'a154df27a8df410b994e0bed77695521a894a975465068883149e27a8926f836',
+    'copy v1 is locked: never edit it; add a new version beside it with the owner\'s approval');
+  assert.equal(copy.RS_COPY.current, 'v1');
+  assert.deepEqual(Object.keys(copy.RS_COPY.versions), ['v1']);
+  assert.ok(Object.isFrozen(copy.RS_COPY.versions.v1) && Object.isFrozen(copy.RS_COPY.versions.v1.emails));
 });

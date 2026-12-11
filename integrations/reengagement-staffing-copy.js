@@ -1,9 +1,13 @@
 'use strict';
 
 /**
- * Re-engagement Staffing Campaign copy (owner brief 2026-12-10): one 3-email
- * sequence for staffing agencies first mailed by Industrial Staffing Agency (V1,
+ * Re-engagement Staffing Campaign copy (owner brief 2026-12-10; final copy v1
+ * locked by the owner 2026-12-11): one 3-email sequence for staffing agencies
+ * first mailed by Industrial Staffing Agency (V1,
  * industrial_staffing_employer_acquisition_v1) in Sep–Oct 2026.
+ *
+ * v1 is LOCKED: test RS-C9 pins its exact text by SHA-256. Do not edit it; a
+ * wording change is a new version (v2) beside it, with the owner's approval.
  *
  *   Email 1 (day 0)                              subject "employer meetings in q1"
  *   Email 2 (3 business days after Email 1)      same thread ("Re: <Email 1 subject>")

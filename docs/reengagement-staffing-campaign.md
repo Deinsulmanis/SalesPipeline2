@@ -90,7 +90,10 @@ moved and writes nothing.
 ## Copy (Step 3, assigned to the 524)
 
 `integrations/reengagement-staffing-copy.js`, version `v1`, the owner's exact wording; tests
-`test/reengagement-staffing-copy.test.js` (RS-C1 to RS-C8).
+`test/reengagement-staffing-copy.test.js` (RS-C1 to RS-C9).
+
+**Copy v1 is locked (owner, 2026-12-11).** RS-C9 pins its exact text (SHA-256 `a154df27…f836`), so any edit fails the
+suite. A wording change is a new version (v2) beside it; the 524 leads keep `v1` in their sealed profile.
 
 - Email 1, subject "employer meetings in q1", signed "Deins". Email 2 (3 business days later) and Email 3 (4 business
   days after Email 2) in the same thread, no sign-off, as written.
