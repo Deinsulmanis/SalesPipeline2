@@ -30,7 +30,8 @@ read, then the Sheets mirror.
 At most 1,000 records per request. Only these campaigns are accepted:
 `commercial_roofing_campaign_1`, `security_firms_campaign_1`,
 `insurance_campaign_1`, `industrial_staffing_campaign_3`,
-`hold_company_test_campaign_4`.
+`hold_company_test_campaign_4`, and (owner, 2026-12-11)
+`reengagement_staffing_campaign_1`.
 
 ## What each action writes
 
@@ -68,5 +69,7 @@ older one):
 
 `emailVerificationRank(lead)`: 0 valid and not catch-all, 1 valid on a
 catch-all domain, 2 send last, 3 excluded or invalid, `null` with no record.
-No send path reads it yet; wiring it into a campaign's send order is a
-separate, reviewed change.
+Only the Re-engagement Staffing journey reads it (2026-12-11): its Email 1s go
+in this order, a lead with no record or an excluded one is never sent, and an
+Email 1 needs a record at most 14 days old
+(`integrations/reengagement-staffing-send.js`). No other send path reads it.

@@ -28,6 +28,7 @@ const {
 const { ACTION, POLICY_VERSION, POSITIVE_AUTOSEND_FLOOR } = require('./reply-response-policy');
 const { overlayStaffingReplyClassification } = require('./staffing-reply-policy');
 const { isStaffingCampaign } = require('./staffing-campaign');
+const { overlayReengagementReply } = require('./reengagement-staffing-replies');
 
 const REPLY_DECISION_EVENT = 'reply_decision_recorded';
 const REPLY_DECISION_VERSION = 'reply_decision_v1';
@@ -43,6 +44,9 @@ const CLASSIFICATION_SOURCE = Object.freeze({
   MODEL_FALLBACK: 'model_fallback',
   PRIOR_EVALUATION: 'prior_evaluation',
   STAFFING_OVERLAY: 'staffing_overlay',
+  // The Re-engagement Staffing Campaign's "more info" / "yes" / "no" answers
+  // (reengagement-staffing-replies.js). Applied where the staffing overlay is.
+  REENGAGEMENT_OVERLAY: 'reengagement_overlay',
 });
 
 // Which deterministic step chose the policy action.
@@ -163,6 +167,9 @@ function responseNeed({ classification = '', replyText = '', rule = {} } = {}) {
  */
 function finalCanonicalState({ classification, source, rule = {}, overlayCanonical = null }) {
   const kind = upper(classification);
+  if (source === CLASSIFICATION_SOURCE.REENGAGEMENT_OVERLAY) {
+    return (overlayCanonical && overlayCanonical.state) || CATEGORY_STATE[kind] || rule.state || null;
+  }
   if (source === CLASSIFICATION_SOURCE.STAFFING_OVERLAY) {
     // A blocked overlay (candidate-side, referral, existing provider) is a
     // review case whatever the rule classifier thought of the wording.
@@ -205,7 +212,8 @@ function createReplyDecision({
   const overlayApplied = Boolean(overlay && overlay.overlay && overlay.classification);
   if (overlayApplied) {
     classification = upper(overlay.classification);
-    source = CLASSIFICATION_SOURCE.STAFFING_OVERLAY;
+    source = overlay.source === CLASSIFICATION_SOURCE.REENGAGEMENT_OVERLAY
+      ? CLASSIFICATION_SOURCE.REENGAGEMENT_OVERLAY : CLASSIFICATION_SOURCE.STAFFING_OVERLAY;
   }
   const rule = ruleSummary(ruleCanonical);
   const need = responseNeed({ classification, replyText, rule });
@@ -382,10 +390,15 @@ async function interpretInboundReply({
     classifier = await classify();
   }
   const upstream = terminal ? terminal.classification : upper(classifier && classifier.classification);
-  // Opt-out and rejection are never relabelled.
-  const overlay = isStaffingCampaign(lead) && upstream !== 'UNSUBSCRIBE' && upstream !== 'NOT_INTERESTED'
-    ? overlayStaffingReplyClassification({ text: replyText, lead, classification: upstream, canonical: ruleCanonical })
-    : null;
+  // Opt-out and rejection are never relabelled. A Re-engagement Staffing
+  // Campaign lead is not a staffing-version lead (isStaffingCampaign is false
+  // for it); its own overlay reads the three answers its copy asks for.
+  const reengagement = overlayReengagementReply({ text: replyText, lead, classification: upstream });
+  const overlay = reengagement
+    ? { ...reengagement, source: CLASSIFICATION_SOURCE.REENGAGEMENT_OVERLAY }
+    : isStaffingCampaign(lead) && upstream !== 'UNSUBSCRIBE' && upstream !== 'NOT_INTERESTED'
+      ? overlayStaffingReplyClassification({ text: replyText, lead, classification: upstream, canonical: ruleCanonical })
+      : null;
   const decision = createReplyDecision({
     lead, message, ruleCanonical,
     ruleClassification: classifier

@@ -222,3 +222,17 @@ test('E11 the route is a dry run by default, canonical-only for writes, and wire
   assert.match(route, /applyLeadChanges\(/);
   assert.doesNotMatch(route, /releaseMarkers|campaign_notes|SEND_READY/);
 });
+
+test('E12 the Re-engagement Staffing Campaign is on the list (2026-12-11); a "send last" record leaves its lead sendable', () => {
+  assert.ok(ev.CAMPAIGNS.includes('reengagement_staffing_campaign_1'));
+  const rs = lead({ id: 'rs-1', email: 'pat@fixture-rs.example', intendedCampaignVersion: 'reengagement_staffing_campaign_1', stage: 'Done', notes: 'cohort=CORE_ICP' });
+  const result = plan([
+    record({ email: 'pat@fixture-rs.example', lead_id: 'rs-1', campaign_id: 'reengagement_staffing_campaign_1', result: 'ambiguous', catch_all: '', action: 'send_last' }),
+  ], [rs], { verified_on: '2026-12-11' });
+  assert.equal(result.refusals.length, 0);
+  assert.equal(result.changes[0].patch.notes, 'cohort=CORE_ICP [EMAIL VERIFY: getleads 2026-12-11 ambiguous; send last]');
+  assert.deepEqual(Object.keys(result.changes[0].patch), ['notes'], 'campaign_notes (the sealed profile) is never touched');
+  assert.equal(sendSuppressionReason({ notes: result.changes[0].patch.notes, email: rs.email }), null);
+  const held = plan([record({ email: 'pat@fixture-rs.example', campaign_id: 'reengagement_staffing_campaign_1', result: 'invalid', catch_all: false, action: 'hold' })], [rs]);
+  assert.ok(sendSuppressionReason({ notes: held.changes[0].patch.notes, email: rs.email }));
+});

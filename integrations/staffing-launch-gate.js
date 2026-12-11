@@ -33,10 +33,12 @@ function isStaffingLead(lead = {}) {
   return [lead.leadNiche, lead.tradeType, lead.emailTemplateId, lead.intendedCampaignVersion,
     lead.campaignId, lead.campaign, lead.campaignFamily].some(value => /staffing/i.test(String(value || '')));
 }
-function staffingSendBlockReason(lead, env = process.env, now = Date.now()) {
-  // Re-engagement Staffing Campaign: no send path yet, held at the final gate
-  // and the provider call whatever its fields say. Lazy require keeps this a leaf.
-  const reengagement = require('./reengagement-staffing-campaign').reengagementStaffingSendBlock(lead || {});
+function staffingSendBlockReason(lead, env = process.env, now = Date.now(), options = {}) {
+  // Re-engagement Staffing Campaign: held at the final gate and the provider call
+  // whatever its fields say, except for its own journey and the owner's reply,
+  // which name their purpose in `options`. Lazy require keeps this a leaf.
+  const reengagement = require('./reengagement-staffing-campaign').reengagementStaffingSendBlock(lead || {},
+    { ...options, env, now });
   if (reengagement) return reengagement;
   if (!isStaffingLead(lead)) return '';
   // Industrial Campaign 3 (staffing V4) is also held at the final gate
@@ -55,9 +57,9 @@ function staffingSendBlockReason(lead, env = process.env, now = Date.now()) {
   }
   return '';
 }
-function assertStaffingSendAllowed(lead, env = process.env, now = Date.now()) {
+function assertStaffingSendAllowed(lead, env = process.env, now = Date.now(), options = {}) {
   if (!lead) throw new Error('Provider delivery requires lead context');
-  const reason = staffingSendBlockReason(lead, env, now);
+  const reason = staffingSendBlockReason(lead, env, now, options);
   if (reason) throw new Error(reason);
 }
 module.exports = { ACTIVATION_VARIABLE, staffingLaunchState, isStaffingLead, staffingSendBlockReason, assertStaffingSendAllowed,

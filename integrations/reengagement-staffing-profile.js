@@ -21,8 +21,15 @@
  *     the pool run that selected it. Never changed after the move.
  *   - ASSIGNMENT fields: the owner's 3-email copy (reengagement-staffing-copy.js)
  *     with the two per-lead merge values, review status REVIEW_READY. Every
- *     moved lead is assigned in the move itself; SEND_READY is the owner's
- *     later approval, which no code path writes yet.
+ *     moved lead is assigned in the move itself.
+ *   - APPROVAL fields (approved_at, approved_by): present exactly when the
+ *     review status is SEND_READY, the owner's approval
+ *     (reengagement-staffing-approval.js). They are digested only when present,
+ *     so a profile without them keeps the digest the move wrote.
+ *
+ * verification_status is part of the move's record (NOT_VERIFIED) and never
+ * changes: a GetLeads result lives in the lead's notes as an [EMAIL VERIFY: ...]
+ * tag (email-verification-outcomes.js), which the send path reads.
  *
  * Leaf module: requires nothing from the rest of the app.
  */
@@ -59,11 +66,23 @@ const ASSIGNMENT_FIELDS = Object.freeze([
   'review_status', 'assigned_at', 'assigned_by',
 ]);
 const RS_FIELDS = Object.freeze([...MOVED_FIELDS, ...ASSIGNMENT_FIELDS]);
+// Present together, and only on a SEND_READY profile.
+const APPROVAL_FIELDS = Object.freeze(['approved_at', 'approved_by']);
 const DIGESTED = Object.freeze(['schema', ...RS_FIELDS].sort());
-const STORED = new Set([...DIGESTED, 'profile_digest']);
+const DIGESTED_APPROVED = Object.freeze([...DIGESTED, ...APPROVAL_FIELDS].sort());
+const STORED = new Set([...DIGESTED_APPROVED, 'profile_digest']);
+const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+/** The digested keys: the approval fields only when the profile carries them. */
+function digestedKeys(profile) {
+  const present = APPROVAL_FIELDS.filter(key => has(profile, key));
+  if (!present.length) return DIGESTED;
+  if (present.length !== APPROVAL_FIELDS.length) throw new Error('Re-engagement Staffing profile approval fields come together');
+  return DIGESTED_APPROVED;
+}
 
 function reengagementStaffingProfileDigest(profile) {
-  const pairs = DIGESTED.map(key => {
+  const pairs = digestedKeys(profile).map(key => {
     if (typeof profile[key] !== 'string') throw new Error(`Re-engagement Staffing profile is missing ${key}`);
     return [key, profile[key]];
   });
@@ -85,12 +104,22 @@ function profileProblem(profile) {
   if (!Object.values(REVIEW_STATUS).includes(profile.review_status)) return 'unknown review status';
   if (!profile.assigned_at || !profile.assigned_by) return 'assignment is not attributed';
   if (!profile.copy_metro) return 'an assigned lead has a metro ("your area" when none is known)';
+  const approved = APPROVAL_FIELDS.some(key => has(profile, key));
+  if (profile.review_status === REVIEW_STATUS.SEND) {
+    if (!APPROVAL_FIELDS.every(key => typeof profile[key] === 'string' && profile[key].trim())) return 'a SEND_READY profile names who approved it and when';
+    if (!Number.isFinite(Date.parse(profile.approved_at))) return 'approved_at must be a time';
+  } else if (approved) return 'only a SEND_READY profile carries approval fields';
   return null;
 }
 
 function serializeReengagementStaffingProfile(profile) {
   const ordered = { schema: RS_SCHEMA };
   for (const field of RS_FIELDS) {
+    if (typeof profile[field] !== 'string') throw new Error(`Re-engagement Staffing profile field ${field} must be text`);
+    ordered[field] = profile[field];
+  }
+  for (const field of APPROVAL_FIELDS) {
+    if (!has(profile, field) || profile[field] === undefined) continue;
     if (typeof profile[field] !== 'string') throw new Error(`Re-engagement Staffing profile field ${field} must be text`);
     ordered[field] = profile[field];
   }
@@ -119,7 +148,9 @@ function readReengagementStaffingProfile(lead = {}, { campaignId } = {}) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.schema !== RS_SCHEMA) return failed('profile has the wrong schema');
   const unexpected = Object.keys(parsed).filter(key => !STORED.has(key));
   if (unexpected.length) return failed(`unexpected field(s): ${unexpected.slice(0, 5).join(', ')}`);
-  const mistyped = DIGESTED.filter(key => typeof parsed[key] !== 'string');
+  let keys;
+  try { keys = digestedKeys(parsed); } catch (error) { return failed(error.message); }
+  const mistyped = keys.filter(key => typeof parsed[key] !== 'string');
   if (mistyped.length) return failed(`missing or wrongly typed field(s): ${mistyped.slice(0, 5).join(', ')}`);
   if (!/^[0-9a-f]{64}$/.test(String(parsed.profile_digest || '')) || reengagementStaffingProfileDigest(parsed) !== parsed.profile_digest) {
     return failed('profile digest does not match its contents');
@@ -133,9 +164,31 @@ function readReengagementStaffingProfile(lead = {}, { campaignId } = {}) {
   };
 }
 
+/**
+ * The profile JSON after the owner's approval (`approve`, with approvedBy and
+ * approvedAt) or its withdrawal (`revoke`): only the review status and the
+ * approval fields change. Throws when the profile is unreadable or not in the
+ * status the action starts from.
+ */
+function reengagementStaffingReviewedProfile(lead = {}, { action, approvedBy = '', approvedAt = '' } = {}) {
+  const read = readReengagementStaffingProfile(lead);
+  if (!read.ok) throw new Error(`Re-engagement Staffing profile is unreadable: ${read.reason}`);
+  const base = {};
+  for (const field of RS_FIELDS) base[field] = read.profile[field];
+  if (action === 'approve') {
+    if (read.profile.review_status !== REVIEW_STATUS.REVIEW) throw new Error(`profile is ${read.profile.review_status}, not ${REVIEW_STATUS.REVIEW}`);
+    return serializeReengagementStaffingProfile({ ...base, review_status: REVIEW_STATUS.SEND, approved_at: String(approvedAt), approved_by: String(approvedBy) });
+  }
+  if (action === 'revoke') {
+    if (read.profile.review_status !== REVIEW_STATUS.SEND) throw new Error(`profile is ${read.profile.review_status}, not ${REVIEW_STATUS.SEND}`);
+    return serializeReengagementStaffingProfile({ ...base, review_status: REVIEW_STATUS.REVIEW });
+  }
+  throw new Error('action must be approve or revoke');
+}
+
 module.exports = {
   RS_SCHEMA, RS_SCHEMA_MARKER, RS_PROFILE_INTEGRITY_FAILED, RS_VARIANTS, COPY_STATUS, REVIEW_STATUS, VERIFICATION_STATUS,
-  MOVED_FIELDS, SNAPSHOT_FIELDS, ASSIGNMENT_FIELDS, RS_FIELDS,
+  MOVED_FIELDS, SNAPSHOT_FIELDS, ASSIGNMENT_FIELDS, RS_FIELDS, APPROVAL_FIELDS,
   reengagementStaffingProfileDigest, serializeReengagementStaffingProfile, hasReengagementStaffingProfileMarker,
-  readReengagementStaffingProfile,
+  readReengagementStaffingProfile, reengagementStaffingReviewedProfile,
 };

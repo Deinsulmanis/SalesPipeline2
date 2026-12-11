@@ -15,6 +15,12 @@ sent; no cap, window or Railway variable changed. `crm_events` is untouched (0 e
 `campaign_version` = V1). Code `8f84d1c`, deployed to production 2026-12-11 06:50 UTC (Railway SUCCESS); full suite
 4,116 tests, 4,109 pass, 7 skipped, 0 fail.
 
+**Update 2026-12-11 (owner: "verify the emails, then do #2, don't choose the inboxes yet, do #4 and #5"):** the 524
+addresses are verified with GetLeads (below). The send path (the journey `reengagement_staffing_v1`), reply handling and
+the owner's SEND_READY approval step are built and tested, full suite 4,149 tests, 4,142 pass, 7 skipped, 0 fail.
+**Nothing can send:** no inbox is chosen, the journey is not armed (its variables are unset), no lead is approved, and
+the Dec 11 verification is too old for a Jan 5 Email 1.
+
 ## Step 1: the eligible pool (read-only, Supabase 2026-12-11)
 
 Source: `outreach_leads` where `coalesce(intended_campaign_version, campaign) = 'industrial_staffing_employer_acquisition_v1'`
@@ -106,25 +112,118 @@ suite. A wording change is a new version (v2) beside it; the 524 leads keep `v1`
 - The ScaleLab compliance footer (unchanged, "Ref: SA-48271" last) is appended at render, as for every ScaleLab
   campaign.
 
-## Launch notes (record only, nothing built)
+## Email verification (GetLeads, 2026-12-11)
 
-- Planned launch Mon 2027-01-05, after the Dec 22 – Jan 2 Email 1 freeze: about 125 Email 1s a day, Jan 5–9. No
-  weekend sends.
+All 524 addresses, one GetLeads job (`01M9K4V08441J6WJK9V4RWC2KH`), completed 18:20 UTC: 524 checked, 518 billed
+($0.259), 6 `temp_error` not billed. No Apollo. The results file with addresses is only in
+`runs-private/reengagement-staffing/verify/results.csv`.
+
+| GetLeads result | Leads | Outcome (roofing / insurance precedent) |
+|---|---:|---|
+| valid, not catch-all | 259 | record (send rank 0) |
+| valid, catch-all | 130 | record (rank 1) |
+| valid, catch-all unknown | 3 | record |
+| ambiguous (29 not catch-all, 83 unknown, 8 catch-all) | 120 | send last (rank 2) |
+| temp_error | 6 | send last |
+| greylisted | 3 | send last |
+| invalid (2 not catch-all, 1 catch-all) | 3 | hold: `[MANUAL HOLD]`, excluded |
+
+The outcomes are written to the rows' `notes` through `POST /api/email-verification/outcomes` (the campaign is on its
+allow list since this change), dry run first. **This verification is too old for a Jan 5 Email 1**: the journey needs
+one at most 14 days old, so every lead is verified again between 2026-12-22 and 2027-01-04 (a lead whose record is
+older is held, not sent).
+
+## Send path: the journey `reengagement_staffing_v1` (owner request 2026-12-11, "#2"; inboxes not chosen)
+
+`integrations/reengagement-staffing-send.js` (rules, pure), `integrations/reengagement-staffing-pass.js` (one run),
+wired in `outreach-agent.js` `runReengagementStaffingJourney` after the stage journeys. Tests
+`test/reengagement-staffing-send.test.js` (RSS1–RSS18).
+
+- **The only way these leads are mailed.** The row is never re-queued and V1's sequence is never resumed: cold,
+  follow-up, stage-sequence and every other purpose stay held (`campaign_not_live`). The journey sends through the final
+  gate with its own purpose `reengagement_staffing`, which any other lead is refused (`reengagement_purpose_refused`).
+- **Three emails, copy v1:** Email 1 in a new Gmail thread; Email 2 three business days later and Email 3 four business
+  days after Email 2, in Email 1's thread, from Email 1's inbox, subject "Re: employer meetings in q1", after Email 1's
+  thread is proven in that inbox. The ScaleLab compliance footer (no website line) ends each email.
+- **State lives in activity events only**, tagged `sequenceId: reengagement_staffing_v1`: `sequence_enrolled`,
+  `sequence_send_reserved` (`seq:CE-<id>:reengagement_staffing_v1:<n>:attempt:<k>`), `sequence_step_sent`,
+  `sequence_send_failed` (definite pre-delivery refusal only), `sequence_stopped`. The step event id is also the send
+  lock's action id, a namespace V1 never used. The row's stage, status, step, last send and sender stay as V1 left them.
+- **Never resend on uncertainty:** an unresolved reservation holds that lead's step for a person.
+- **Stops** on any reply, person, booking or outcome event, a bounce or out-of-office, `emailStatus` replied, a stage
+  other than Contacted or Done, or any suppression (opt-out, bounce, archive, `[MANUAL HOLD]`, the Suppression list).
+- **Send calendar:** nothing on a blackout day; no Email 1 during the Email 1 freeze (Dec 22 – Jan 2); follow-ups continue.
+- **Order:** follow-ups first, then Email 1s by verification (valid, valid catch-all, send last), then lead id.
+- **Daily share, its own bucket** (like Insurance Campaign 1): `allowance = min(share, ScaleLab cap − 170 − Insurance
+  Campaign 1 allowance)`; Campaign 3 and Campaign 4 keep their protected 170 and their split is computed over what is
+  left. Every step counts. With today's ScaleLab cap of 245 the allowance is at most **75 a day**; 125 a day needs new
+  inboxes and a cap of at least 295.
+
+**Nothing sends until all of these are set** (Railway variables; all unset today, so the journey logs "not armed"):
+
+| Variable | Meaning | Today |
+|---|---|---|
+| `REENGAGEMENT_STAFFING_LIVE` | `true` arms the journey | unset |
+| `REENGAGEMENT_STAFFING_INBOXES` | comma-separated sender ids; Email 1 uses the one with the fewest sends today | unset (**not chosen**) |
+| `REENGAGEMENT_STAFFING_DAILY_SENDS` | whole number, its own share | unset (0) |
+| `REENGAGEMENT_STAFFING_START_DATE` | first Email 1 day, `YYYY-MM-DD` | default `2027-01-05` |
+
+and each lead must be `SEND_READY` with a GetLeads record that is not invalid or excluded. An invalid value fails closed.
+
+## Owner approval (owner request 2026-12-11, "#5")
+
+`integrations/reengagement-staffing-approval.js`, `POST /api/reengagement-staffing/leads/approve`; tests
+`test/reengagement-staffing-approval.test.js` (RSA1–RSA7).
+
+```json
+{ "schema": "reengagement_staffing_approval_v1", "action": "approve", "lead_ids": ["..."],
+  "lead_ids_md5": "<md5 of the sorted ids joined by ','>", "approved_by": "owner", "dry_run": true }
+```
+
+- `approve`: REVIEW_READY to SEND_READY, adding `approved_at` and `approved_by` to the sealed profile. Each lead is
+  re-checked: this campaign's identity and an intact profile, Contacted or Done, not replied, no opt-out, bounce,
+  archive, hold or Suppression-list entry, and a GetLeads record that is not invalid or excluded.
+- `revoke`: SEND_READY back to REVIEW_READY; the profile returns byte-for-byte to what the move wrote.
+- Dry run unless `dry_run` is `false`; canonical-only; one compare-and-set per lead writing `campaign_notes` only. The
+  profile write guard accepts only these two changes. Approval sends nothing.
+- `GET /api/reengagement-staffing/status` shows the review statuses, the verification tallies and `journey` (armed,
+  reason, inboxes chosen, daily share, start date, today's allowance).
+
+**Not run.** All 524 are still `REVIEW_READY`; the owner decides when to approve.
+
+## Replies (owner request 2026-12-11, "#4")
+
+`integrations/reengagement-staffing-replies.js`; tests `test/reengagement-staffing-replies.test.js` (RSR1–RSR6).
+
+- "more info" → INTERESTED, promoted hot; a person replies with how many employers are hiring their roles in the
+  lead's metro.
+- "yes" → INTERESTED, promoted hot; a person replies to book the call.
+- "no" → NOT_INTERESTED: the existing negative close (sticky `[REPLY: Not Interested]`, the journey stops).
+- Only the prospect's own words, and only a bare answer (a greeting and a signature allowed). Anything longer, any
+  question, any quoted text: the generic classification and a person. An opt-out or a rejection is never relabelled.
+- **No automated reply for this campaign.** Every automated response becomes human review (the question auto-answer
+  becomes a draft); the final gate refuses the `warm` purpose (`reengagement_staffing_reply_by_person`). A person's
+  own reply from the reply screen (`human_reply`) is allowed.
+- Detection: the mailbox observer matches inbound mail by sender address and covers every ScaleLab lead on a
+  non-delegated inbox; on a delegated inbox it covers leads with a recorded send, which every journey send is.
+
+## Launch notes (record only)
+
+- Planned launch 2027-01-05, after the Dec 22 – Jan 2 Email 1 freeze: about 125 Email 1s a day, Jan 5–9, no weekend
+  sends. **2027-01-05 is a Tuesday** (Monday is Jan 4), so Jan 5–9 has four send days (Jan 9 is a Saturday).
 - HOLD list pass around 2027-02-02 (`scalelab-sourcing/runs/reengagement-pool-2026-12-11/hold-feb.csv`, by lead id; the
   private copy with domains is `runs-private/reengagement-staffing/hold-feb.csv`).
 
-## Launch blockers (not built)
+## Launch checklist (what is left)
 
-1. GetLeads verification of every lead between Dec 22 and Jan 4 (the verify-within-14-days rule; GetLeads only, no
-   Apollo).
-2. Reply handling for "more info", "yes" and "no". The staffing reply overlay (`reply-decision.js`
-   `isStaffingCampaign`) does not apply to the moved rows, so a late reply to a V1 email now gets the generic
-   classification and human review.
-3. Which warmed inboxes send this campaign: not the domains burned in Sep–Oct. The rows still carry their V1
-   `sender_inbox_id`; the send path must assign the new inboxes, not reuse it.
-4. Send-path support for this campaign key: agent render branch, Email 2/3 cadence (3 and 4 business days), daily share
-   (~125 Email 1s a day Jan 5–9), and its own send reservation namespace. V1's `gmail-cold:<lead>:step:<n>` ids already
-   exist for these lead ids, so reusing them would read as "already sent".
-5. The owner's SEND_READY approval path per lead (the profile allows `SEND_READY`; no route sets it yet), then lifting
-   the `campaign_not_live` hold.
+1. **Choose the inboxes** (warmed, not the domains burned in Sep–Oct) and confirm each is observed (Gmail history
+   cursor healthy, bounce detection on) before arming. The journey never uses the rows' V1 `sender_inbox_id`.
+2. **Capacity:** 125 a day needs the ScaleLab cap raised to at least 295 (today 245, all of it in use: Campaign 3 175,
+   Campaign 4 70). Without a raise the journey gets at most 75 a day, and only by taking it from Campaign 3/4's split
+   above their protected 170.
+3. **Re-verify all leads between 2026-12-22 and 2027-01-04** with GetLeads (14-day rule), then write the outcomes.
+   Re-check the 6 `temp_error` and 3 greylisted addresses.
+4. **Owner approval** (dry run, then live) of the leads to send.
+5. **Arm:** set the four variables above (outside send windows), then watch `[ReengagementStaffing]` log lines and
+   `GET /api/reengagement-staffing/status`.
 6. LinkedIn: unchanged; the moved rows keep the V1 LinkedIn exclusion behaviour.

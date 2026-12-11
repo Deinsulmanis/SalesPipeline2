@@ -363,7 +363,7 @@ function completedCampaignByLabel(label) {
  * out of the completed V1 campaign, so they stay stopped everywhere V1's
  * completion stopped them. Lazy require: that module's own requires are leaves.
  */
-function retiredOfferBlock(lead) {
+function retiredOfferBlock(lead, options = {}) {
   const match = retiredOfferFor(lead);
   if (match) {
     return {
@@ -372,7 +372,7 @@ function retiredOfferBlock(lead) {
     };
   }
   const completed = completedCampaignFor(lead);
-  if (!completed) return require('./reengagement-staffing-campaign').reengagementStaffingHold(lead);
+  if (!completed) return require('./reengagement-staffing-campaign').reengagementStaffingHold(lead, options);
   return {
     code: 'campaign_completed', offerId: '', campaignId: completed.id,
     reason: `the ${completed.label} campaign was completed on ${completed.completedAt}; nothing may be sent for it`,
@@ -383,13 +383,18 @@ function retiredOfferBlock(lead) {
  * Why nothing may be sent to this lead on archive or offer grounds, or null.
  * The one question every send path asks; archive first because it is the more
  * specific fact about this lead.
+ *
+ * `options` ({ purpose, step, senderInboxId, env, now }) reaches only the
+ * Re-engagement Staffing Campaign's hold, which lets its own journey and the
+ * owner's reply-screen send through when they name their purpose. Without
+ * options every lead is stopped exactly as before; nothing else reads them.
  */
-function outreachBlockForLead(lead) {
+function outreachBlockForLead(lead, options = {}) {
   if (isArchivedLead(lead)) {
     return { code: 'archived',
       reason: `lead is archived (${archiveReasonFromNotes(lead.notes) || 'archived stage'}); restore it before any send` };
   }
-  return retiredOfferBlock(lead);
+  return retiredOfferBlock(lead, options);
 }
 
 // ── Archive records ─────────────────────────────────────────────────────────

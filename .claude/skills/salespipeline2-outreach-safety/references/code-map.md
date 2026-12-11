@@ -43,7 +43,7 @@ slot synchronously). `/api/agent/status` shows `running`.
 | Concern | Where |
 |---|---|
 | Hold, send-last and result record from a verifier's result | `integrations/email-verification-outcomes.js` (`planEmailVerificationOutcomes`, `applyEmailVerificationOutcomes`); `POST /api/email-verification/outcomes` (dry run by default, canonical-only, one CAS per lead through `applyLeadChanges`). Writes `notes` only: `[MANUAL HOLD]` for a hold, plus one `[EMAIL VERIFY: <provider> <date> <result>[ catch-all| not catch-all][; send last|; excluded]]` tag. An invalid result can only be held; a hold a past `[RESUME:` would release is refused. Never touches `campaign_notes` (sealed profiles, `review_status`), stage, status, step or sender |
-| Send rank from the tag | `readEmailVerification`, `emailVerificationRank` (0 valid not catch-all, 1 valid catch-all, 2 send last, 3 excluded). Not read by any send path yet |
+| Send rank from the tag | `readEmailVerification`, `emailVerificationRank` (0 valid not catch-all, 1 valid catch-all, 2 send last, 3 excluded). Read only by the Re-engagement Staffing journey (Email 1 order and its 14-day freshness rule) |
 | Docs | `docs/email-verification-outcomes.md` |
 
 ## Insurance Campaign 1 (ScaleLab, paused, no copy)
@@ -57,6 +57,18 @@ slot synchronously). `/api/agent/status` shows `running`.
 | 3-email sequence with per-lead values (2026-12-08) | `integrations/insurance-campaign-1-sequence.js` (copy, opener rules, `cleanFirstName`, `sequenceVarsProblem`, `sequenceCopyProblem`, `renderInsuranceSequence`), `-sequence-assign.js`; `POST /api/insurance/campaign-1/sequence/assign` (REVIEW_READY only) |
 | Daily share (own bucket; 170 protected for Campaigns 3 and 4) | `integrations/insurance-campaign-1-share.js`; `[insurance-share]` log line per send run |
 | Design, assignment and turn-on steps | `docs/insurance-campaign-1.md` |
+
+## Re-engagement Staffing Campaign (ScaleLab, moved V1 rows, not armed)
+
+| Concern | Where |
+|---|---|
+| Identity, sealed profile, hold on every other path, write guards | `integrations/reengagement-staffing-campaign.js` (`reengagementStaffingSendBlock` by purpose, `reengagementStaffingHold`, `reengagementStaffingApprovalTransition`, `reengagementStaffingCampaignNotesRefusal`), `-profile.js` (`approved_at` / `approved_by` only on `SEND_READY`), `-move.js` |
+| Journey rules (pure) | `integrations/reengagement-staffing-send.js`: env `REENGAGEMENT_STAFFING_{LIVE,INBOXES,DAILY_SENDS,START_DATE}` (all off by default), readiness (SEND_READY, GetLeads record not invalid or excluded, Email 1 verification at most 14 days old, start date), cadence (Email 2 +3 business days, Email 3 +4, Email 1's thread and inbox), send calendar, stop rules, daily share (`min(share, cap − 170 − insurance allowance)`), ids `seq:CE-<id>:reengagement_staffing_v1:<n>` |
+| Journey run | `integrations/reengagement-staffing-pass.js` (`runReengagementStaffingPass`: final gate, ENROLLED, `sequence_send_reserved` `…:attempt:<k>`, provider, `sequence_step_sent`; uncertain = reservation unresolved, never resent); wired in `outreach-agent.js` `runReengagementStaffingJourney` (after the stage journeys; `sendEmail` action type `gmail_reengagement_step` → gate purpose `reengagement_staffing`); own split bucket `rs` |
+| Final gate | `evaluateFreshSendSafety` purpose `reengagement_staffing` (codes `reengagement_staffing_held`, `reengagement_purpose_refused` for any other lead); `warm` → `reengagement_staffing_reply_by_person`; `human_reply` allowed |
+| Owner approval | `integrations/reengagement-staffing-approval.js`; `POST /api/reengagement-staffing/leads/approve` (approve / revoke, md5 of ids, dry run by default, canonical-only, CAS on `campaign_notes`); `GET /api/reengagement-staffing/status` (`journey`, `byVerification`) |
+| Replies | `integrations/reengagement-staffing-replies.js` ("more info" / "yes" → INTERESTED, "no" → NOT_INTERESTED, bare answers only; every automated response → HUMAN_REVIEW); overlay in `reply-decision.js` `interpretInboundReply`, policy in `handlePositiveAutomation`, draft-only in `handleQuestion` |
+| Docs | `docs/reengagement-staffing-campaign.md` |
 
 ## Canonical state
 

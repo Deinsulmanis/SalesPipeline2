@@ -255,6 +255,13 @@ const { isCampaign4Marked } = require('./integrations/staffing-campaign');
 // Campaign 4 split, and catch-all addresses last among its own queued leads.
 const { isInsuranceMarked, insuranceCatchAllsLast, insuranceC1Live, insuranceQueueBlock } = require('./integrations/insurance-campaign');
 const { commercialRoofingQueueBlock } = require('./integrations/commercial-roofing-campaign');
+const { isReengagementStaffingMarked } = require('./integrations/reengagement-staffing-campaign');
+const {
+  RS_ACTION_TYPE, RS_JOURNEY_PURPOSE, RS_BUCKET, reengagementStaffingSendConfig, reengagementShare, businessDayKey,
+  capAfterReengagement,
+} = require('./integrations/reengagement-staffing-send');
+const { runReengagementStaffingPass } = require('./integrations/reengagement-staffing-pass');
+const { reengagementReplyPolicy, reengagementHumanReplyReason } = require('./integrations/reengagement-staffing-replies');
 const { securityFirmsQueueBlock } = require('./integrations/security-firms-campaign');
 
 // A queued lead of a paused campaign whose queue is open (queueing only,
@@ -1085,7 +1092,13 @@ function toRawMessage({ to, subject, body, html, inReplyTo, references, messageI
 
 async function sendEmail({ lead, to, subject, body, html, threadId, inReplyTo, references, messageId, sender = PRIMARY_GMAIL_SENDER, sendAction, extraHeaders = [] }) {
   if (!sendLockEnabled()) throw preDeliveryRefusal('send_lock_required', 'durable action reservation is required');
-  try { assertSendAuthorized(); assertStaffingSendAllowed(lead); }
+  // The Re-engagement Staffing journey (action type gmail_reengagement_step) names
+  // its own purpose and step, so its campaign's hold lets it, and nothing else,
+  // through (reengagement-staffing-send.js). Every other send passes no options.
+  const journeyGate = sendAction?.actionType === 'gmail_reengagement_step'
+    ? { purpose: 'reengagement_staffing', step: Number((/:(\d+)$/.exec(String(sendAction.actionId || '')) || [])[1]) || undefined, senderInboxId: sender?.id || '' }
+    : {};
+  try { assertSendAuthorized(); assertStaffingSendAllowed(lead, process.env, Date.now(), journeyGate); }
   catch (error) { throw preDeliveryRefusal(error.code || 'send_authorization_refused', error.message); }
   const window = clientSendWindowVerdict(tenantOf(lead), { scheduledClientScope: SCHEDULED_CLIENT_SCOPE });
   if (!window.allowed) throw preDeliveryRefusal('send_window_closed', window.reason);
@@ -1101,7 +1114,8 @@ async function sendEmail({ lead, to, subject, body, html, threadId, inReplyTo, r
         // The candidate checks above remain. This is the final canonical read
         // after quota and action reservations, directly before Gmail dispatch.
         const purpose = sendAction.actionType === 'gmail_warm_reply' ? 'warm'
-          : sendAction.actionType === 'gmail_sequence_step' ? 'sequence' : 'cold';
+          : sendAction.actionType === 'gmail_sequence_step' ? 'sequence'
+            : sendAction.actionType === 'gmail_reengagement_step' ? 'reengagement_staffing' : 'cold';
         let gate;
         try {
           gate = await guardProviderSend(lead, {
@@ -1109,14 +1123,15 @@ async function sendEmail({ lead, to, subject, body, html, threadId, inReplyTo, r
             classifyRecipient: email => recipientProviderClassifier.peek(email),
           }, { purpose, senderInboxId: sender.id, coldSender: sender,
             // The step lets the final gate apply the holiday Email 1 freeze (send-calendar.js).
-            ...(purpose === 'cold' ? { step: Number((/:step:(\d+)$/.exec(String(sendAction.actionId || '')) || [])[1]) || undefined } : {}) });
+            ...(purpose === 'cold' ? { step: Number((/:step:(\d+)$/.exec(String(sendAction.actionId || '')) || [])[1]) || undefined } : {}),
+            ...(purpose === 'reengagement_staffing' ? { step: journeyGate.step } : {}) });
         } catch (error) {
           // This read is before the provider request; classify its failure as
           // definite pre-delivery for both the action and quota reservations.
           throw preDeliveryRefusal('fresh_send_read_failed', error.message);
         }
         if (!gate.allowed) throw preDeliveryRefusal(gate.code || 'fresh_send_refused', gate.reason);
-        try { assertSendAuthorized(); assertStaffingSendAllowed(lead); }
+        try { assertSendAuthorized(); assertStaffingSendAllowed(lead, process.env, Date.now(), journeyGate); }
         catch (error) { throw preDeliveryRefusal(error.code || 'send_authorization_refused', error.message); }
         const finalWindow = clientSendWindowVerdict(owner.clientId,
           { scheduledClientScope: SCHEDULED_CLIENT_SCOPE });
@@ -1985,6 +2000,9 @@ let activeInsuranceShare = null;
 function campaignSplitBucket(lead) {
   const owner = resolveLeadClient(lead);
   if (owner.ok && owner.clientId !== DEFAULT_CLIENT_ID) return null;
+  // Re-engagement Staffing has its own share (reengagement-staffing-send.js) and
+  // sends only through its own journey: it never counts as Campaign 3.
+  if (isReengagementStaffingMarked(lead)) return RS_BUCKET;
   if (isInsuranceMarked(lead)) return INSURANCE_BUCKET;
   return isCampaign4Marked(lead) ? 'c4' : 'c3';
 }
@@ -1993,6 +2011,7 @@ function campaignSplitBucket(lead) {
 function campaignSplitSlot(lead, step, senderId = '') {
   const bucket = campaignSplitBucket(lead);
   if (!bucket) return { ok: true };
+  if (bucket === RS_BUCKET) return { ok: false, reason: 'Re-engagement Staffing Campaign sends only through its own journey' };
   if (bucket === INSURANCE_BUCKET) {
     if (!activeInsuranceShare) return { ok: false, reason: 'Insurance Campaign 1 daily share unavailable' };
     return activeInsuranceShare.reserve(lead, step);
@@ -2675,6 +2694,15 @@ async function handleQuestion(lead, message, replyText, todaySent, activities = 
     mode = 'draft';
     gateCode = 'agent_v2_question_draft_only';
     gateReason = 'staffing questions require human review during the Agent v2 qualification rollout';
+    answer.reason = `${answer.reason} — held: ${gateReason}`;
+  }
+  // Re-engagement Staffing Campaign: no automated reply is approved for its
+  // copy (reengagement-staffing-replies.js). A confident answer is a draft for
+  // a person, never a send; the final gate refuses the warm purpose too.
+  if (mode === 'auto' && isReengagementStaffingMarked(lead)) {
+    mode = 'draft';
+    gateCode = 'reengagement_staffing_reply_by_person';
+    gateReason = reengagementHumanReplyReason(lead);
     answer.reason = `${answer.reason} — held: ${gateReason}`;
   }
   if (mode === 'auto') {
@@ -4170,6 +4198,10 @@ async function handlePositiveAutomation(lead, message, classification, activitie
     family: familyForLead(lead),
     qualificationFit: overlay?.fit || '',
   });
+  // Re-engagement Staffing Campaign: every automated response becomes human
+  // review naming the next step ("more info": the demand count for the lead's
+  // metro; "yes": book the call). The lead was already promoted as hot.
+  policy = reengagementReplyPolicy(lead, policy, { intent: overlay?.intent || '' });
   // A staffing reply this conversation has already had is not sent again: a
   // qualified lead is not re-asked, and the information is not re-sent.
   const repeated = policy.send
@@ -5146,6 +5178,78 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ── MAIN ──────────────────────────────────────────────────────────────────────
 
+// Re-engagement Staffing Campaign journey (integrations/reengagement-staffing-send.js
+// has the rules, reengagement-staffing-pass.js the attempt order). Not armed by
+// default: REENGAGEMENT_STAFFING_LIVE, _INBOXES and _DAILY_SENDS are all unset,
+// so it returns before reading anything. Its own final-gate purpose; never the
+// V1 row's queue, step or sender.
+async function runReengagementStaffingJourney(allLeads, {
+  observationBySender = new Map(), activitiesForCycle = null, sendsBySender = null,
+  quotaState = { globalCount: 0 }, windowQuota = null,
+} = {}) {
+  const config = reengagementStaffingSendConfig(process.env);
+  if (!config.armed) { console.log(`[ReengagementStaffing] not armed (${config.reason}) — nothing considered.`); return 0; }
+  if (CHECK_ONLY) { console.log('[ReengagementStaffing] check-only — send-capable pass skipped.'); return 0; }
+  if (DRY_RUN) { console.log('[ReengagementStaffing] dry run — skipped.'); return 0; }
+  if (!SENDING_ENABLED) { console.log('[ReengagementStaffing] sending disabled — skipped.'); return 0; }
+  const activities = activitiesForCycle || await withAuth(readColdCallActivities);
+  const dayKey = businessDayKey(new Date());
+  const senderCounts = sendsBySender || senderCountsToday(activities, dayKey);
+  for (const [senderId, count] of senderCountsToday(activities, dayKey)) {
+    senderCounts.set(senderId, Math.max(senderCounts.get(senderId) || 0, count));
+  }
+  let todaySent = Math.max(Number(quotaState.globalCount || 0), countTodaySends(allLeads), successfulSendCountToday(activities, dayKey));
+  quotaState.globalCount = todaySent;
+  const scalelabCap = Number(SENDER_CAPACITY.clientLimits?.[DEFAULT_CLIENT_ID]?.daily) || 0;
+  const summary = await runReengagementStaffingPass({
+    leads: leadsInEmailScope(allLeads, DEFAULT_CLIENT_ID), activities, suppressedEmails: SUPPRESSED_EMAILS, dayKey, config,
+    senders: GMAIL_SENDERS, scalelabDailyCap: scalelabCap,
+    insuranceAllowance: insuranceShareFromEnv(process.env, scalelabCap).allowance,
+    deps: {
+      senderAvailable: sender => {
+        if (!senderMayStillSend(sender)) return { ok: false, reason: 'not delivery eligible' };
+        if (observationBySender.get(sender.id) !== true) return { ok: false, reason: 'Gmail observation is not healthy for this inbox' };
+        if ((senderCounts.get(sender.id) || 0) >= Number(sender.dailyLimit)) return { ok: false, reason: 'inbox daily limit reached' };
+        const windowGate = windowQuota ? sendingWindowVerdict(windowQuota, sender.id) : { allowed: true };
+        if (!windowGate.allowed) return { ok: false, reason: windowGate.reason };
+        if (activeSendQuota && !activeSendQuota.canStart(sender.id)) return { ok: false, reason: 'this run\'s quota for the inbox is used' };
+        return { ok: true };
+      },
+      senderSentToday: senderId => senderCounts.get(senderId) || 0,
+      globalRoom: () => todaySent < DAILY_SEND_LIMIT,
+      verifyThread: ({ sender, threadId, recipientEmail }) => verifyThreadOwnership({
+        gmail: gmailForSender(sender), threadId, senderEmail: sender.email, recipientEmail }),
+      appendFooter: body => appendStaffingComplianceFooter(body, staffingSenderIdentity(), { includeWebsite: false }),
+      deliveryGate: async ({ lead, sender }) => {
+        const classification = await recipientProviderClassifier.classify(lead.email);
+        const verdict = coldDeliveryVerdict({ sender, classification });
+        return verdict.allowed ? { allowed: true } : { allowed: false, code: verdict.code, reason: verdict.reason };
+      },
+      finalGate: ({ lead, sender, step }) => guardProviderSend(lead, { ...freshSendSafetyDeps(),
+        classifyRecipient: email => recipientProviderClassifier.peek(email) },
+      { purpose: RS_JOURNEY_PURPOSE, step, senderInboxId: sender.id, coldSender: sender }),
+      assertGmailProvider: lead => assertGmailProviderAllowed({
+        lead, campaignProviders: CAMPAIGN_PROVIDERS, mappings: liveSmartleadMappings(lead),
+        activities: activities.filter(row => String(row.sourceLeadId || '') === String(lead.id) || String(row.leadId || '') === `CE-${lead.id}`),
+      }),
+      recordActivity: row => recordColdCallActivityStrict(row),
+      messageIdFor: (eventId, senderEmail) => sequenceRfcMessageId(eventId, senderEmail),
+      ownership: (lead, sender) => actionOwnership(lead, sender, { senders: GMAIL_SENDERS }),
+      send: args => sendEmail(args),
+      isDefinitePreDeliveryFailure,
+      onDelivered: sender => {
+        if (windowQuota) consumeSendingWindowSuccess(windowQuota, sender.id);
+        todaySent += 1;
+        quotaState.globalCount = todaySent;
+        senderCounts.set(sender.id, (senderCounts.get(sender.id) || 0) + 1);
+      },
+      confirmReservation: actionId => confirmOutboundReservation(actionId),
+      log: line => console.log(line),
+    },
+  });
+  return summary.sent;
+}
+
 // ── STAGE-SPECIFIC FOLLOW-UP PASS ───────────────────────────────────────────
 // The recovery journeys. This is a SELECTOR, not a new sending engine: it works
 // out which lead is due which step, then goes through the same sendEmail, the
@@ -5932,6 +6036,10 @@ async function runInner() {
       observationBySender, activitiesForCycle: ownershipActivities,
       boardLeadsForCycle: ownershipBoard, sendsBySender, quotaState, windowQuota,
     });
+    // Re-engagement Staffing journey: inert until armed (all switches off by default).
+    await runReengagementStaffingJourney(all, {
+      observationBySender, activitiesForCycle: ownershipActivities, sendsBySender, quotaState, windowQuota,
+    });
   }
   todaySent = quotaState.globalCount;
   dailyRemaining = Math.max(0, DAILY_SEND_LIMIT - todaySent);
@@ -6021,7 +6129,10 @@ async function runInner() {
       id => leadsById.has(id) && isInsuranceMarked(leadsById.get(id)));
     activeInsuranceShare = createInsuranceShareThrottle({ share: insuranceShare, sent: insuranceSent });
     console.log(insuranceShareLogLine(insuranceShare, senderDayKey, { sent: insuranceSent, paused: !insuranceC1Live() }));
-    const split = campaignSplitFromEnv(process.env, capForCampaignSplit(scalelabCap, insuranceShare));
+    // Re-engagement Staffing next, from the cap above the 170 and the insurance
+    // allowance: 0 while its journey is not armed (today), so unchanged.
+    const reengagement = reengagementShare(reengagementStaffingSendConfig(process.env), scalelabCap, insuranceShare.allowance);
+    const split = campaignSplitFromEnv(process.env, capAfterReengagement(capForCampaignSplit(scalelabCap, insuranceShare), reengagement));
     const sent = campaignSendsToday(ownershipActivities, senderDayKey,
       id => (leadsById.has(id) ? campaignSplitBucket(leadsById.get(id)) : 'unknown'));
     const endOfDay = addVancouverDays(vancouverDayStart(senderDayKey), 1) - 1;

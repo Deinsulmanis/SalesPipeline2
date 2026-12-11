@@ -140,24 +140,34 @@ test('RS4. a moved lead is held everywhere V1 was: universal stop, final gate fo
   assert.equal(retiredOfferBlock(after).code, campaign.CAMPAIGN_NOT_LIVE);
   assert.equal(outreachBlockForLead(after).code, campaign.CAMPAIGN_NOT_LIVE);
   assert.match(staffingSendBlockReason(after, ACTIVATED), /awaiting the owner's SEND_READY approval/);
-  for (const purpose of ['cold', 'sequence', 'warm', 'human_reply']) {
+  for (const purpose of ['cold', 'sequence', 'warm', 'reengagement_staffing', undefined]) {
     const verdict = evaluateFreshSendSafety(after, after, new Set(), { purpose, env: ACTIVATED });
     assert.equal(verdict.allowed, false, purpose);
-    assert.equal(verdict.code, 'reengagement_staffing_held', purpose);
+    assert.equal(verdict.code, purpose === 'warm' ? 'reengagement_staffing_reply_by_person' : 'reengagement_staffing_held', purpose);
   }
+  // The owner answering a prospect on the reply screen is the one other path (2026-12-11):
+  // this campaign's hold lets human_reply through; nothing automated is.
+  const human = evaluateFreshSendSafety(after, after, new Set(), { purpose: 'human_reply', env: ACTIVATED });
+  assert.notEqual(human.code, 'reengagement_staffing_held');
+  assert.notEqual(human.code, campaign.CAMPAIGN_NOT_LIVE);
+  assert.equal(outreachBlockForLead(after, { purpose: 'human_reply' }), null);
+  assert.equal(reengagementStaffingSendBlock(after, { purpose: 'human_reply' }), null);
+  assert.equal(outreachBlockForLead(after, { purpose: 'cold' }).code, campaign.CAMPAIGN_NOT_LIVE);
   const stale = { id: after.id, email: after.email, stage: 'Contacted', clientId: 'scalelab' };
   assert.equal(evaluateFreshSendSafety(stale, after, new Set(), { purpose: 'cold', env: ACTIVATED }).code, 'reengagement_staffing_held');
   assert.equal(routedLeadReady(after, ACTIVATED).ok, false);
   assert.equal(routedLeadReady({ ...after, routingRequired: '' }, ACTIVATED).ok, false);
-  // Even a SEND_READY profile with complete identity has no send path.
-  const approved = { ...after, campaign_notes: (() => {
-    const p = JSON.parse(after.campaign_notes);
-    delete p.profile_digest;
-    return profileModule.serializeReengagementStaffingProfile({ ...p, review_status: 'SEND_READY' });
-  })() };
-  assert.equal(reengagementStaffingSendBlock(approved), 'Re-engagement Staffing Campaign has no send path yet');
+  // Even a SEND_READY profile with complete identity has no path but its own journey.
+  const approved = { ...after, campaign_notes: profileModule.reengagementStaffingReviewedProfile(after,
+    { action: 'approve', approvedBy: 'owner', approvedAt: '2026-12-11T09:00:00.000Z' }) };
+  assert.equal(reengagementStaffingSendBlock(approved), campaign.NO_OTHER_PATH);
   assert.equal(reengagementStaffingQueueBlock(approved), 'Re-engagement Staffing Campaign is not open for queueing');
-  assert.equal(evaluateFreshSendSafety(approved, approved, new Set(), { purpose: 'cold', env: ACTIVATED }).code, 'reengagement_staffing_held');
+  for (const purpose of ['cold', 'sequence']) {
+    assert.equal(evaluateFreshSendSafety(approved, approved, new Set(), { purpose, env: ACTIVATED }).code, 'reengagement_staffing_held');
+  }
+  // Its journey is not armed by default: refused there too.
+  assert.match(reengagementStaffingSendBlock(approved, { purpose: 'reengagement_staffing', env: ACTIVATED, step: 1, senderInboxId: 'primary' }),
+    /only from its chosen inboxes/);
   // Any field naming the campaign holds the lead, even with the rest stripped.
   for (const partial of [{ campaign: REENGAGEMENT_STAFFING.name }, { intendedCampaignVersion: REENGAGEMENT_STAFFING.id },
     { emailTemplateId: REENGAGEMENT_STAFFING.emailTemplateId }, { campaign_notes: after.campaign_notes }]) {
@@ -171,8 +181,8 @@ test('RS4. a moved lead is held everywhere V1 was: universal stop, final gate fo
   assert.equal(reengagementStaffingHold(before), null);
   assert.equal(reengagementStaffingHold(null), null);
   const gate = read('integrations/send-safety-revalidate.js');
-  assert.match(gate, /const reengagement = reengagementStaffingSendBlock\(lead\);\s+if \(reengagement\) return \{ allowed: false, code: 'reengagement_staffing_held'/);
-  assert.match(gate, /const reengagementNow = reengagementStaffingSendBlock\(current\);\s+if \(reengagementNow\) return \{ allowed: false, code: 'reengagement_staffing_held'/);
+  assert.match(gate, /const reengagement = reengagementStaffingSendBlock\(lead, campaignOptions\);\s+if \(reengagement\) return \{ allowed: false, code: reengagementCode/);
+  assert.match(gate, /const reengagementNow = reengagementStaffingSendBlock\(current, campaignOptions\);\s+if \(reengagementNow\) return \{ allowed: false, code: reengagementCode/);
 });
 
 test('RS5. it cannot be queued: queue route, routing, the lead-write path and the full-row edit all refuse', async () => {
@@ -220,10 +230,13 @@ test('RS6. campaign_notes: only the move writes the profile, onto the V1 row it 
   for (const current of refused) {
     assert.match(String(staffingV2CampaignNotesRefusal(current, after.campaign_notes)), /_profile_read_only/, JSON.stringify(current).slice(0, 80));
   }
+  const sendReady = profileModule.reengagementStaffingReviewedProfile(after,
+    { action: 'approve', approvedBy: 'owner', approvedAt: '2026-12-11T09:00:00.000Z' });
+  assert.match(String(staffingV2CampaignNotesRefusal(before, sendReady)), /reengagement_staffing_profile_read_only/);
+  // A SEND_READY profile without who approved it and when is unreadable.
   const p = JSON.parse(after.campaign_notes);
   delete p.profile_digest;
-  const sendReady = profileModule.serializeReengagementStaffingProfile({ ...p, review_status: 'SEND_READY' });
-  assert.match(String(staffingV2CampaignNotesRefusal(before, sendReady)), /reengagement_staffing_profile_read_only/);
+  assert.throws(() => profileModule.serializeReengagementStaffingProfile({ ...p, review_status: 'SEND_READY' }), /names who approved it and when/);
 });
 
 test('RS7. the planner re-checks every exclusion and refuses with a reason; nothing is inferred', () => {

@@ -6,7 +6,7 @@ const { staffingSendBlockReason } = require('./staffing-launch-gate');
 const { insuranceSendBlock } = require('./insurance-campaign');
 const { commercialRoofingSendBlock } = require('./commercial-roofing-campaign');
 const { securityFirmsSendBlock } = require('./security-firms-campaign');
-const { reengagementStaffingSendBlock } = require('./reengagement-staffing-campaign');
+const { reengagementStaffingSendBlock, isReengagementStaffingMarked, MOVABLE_STAGES } = require('./reengagement-staffing-campaign');
 const { NON_COLD_STAGES } = require('./automation-ownership');
 const { sendAuthorization } = require('./send-authorization');
 const { checkClientConsistency, resolveLeadClient } = require('./clients/ownership');
@@ -14,6 +14,8 @@ const { clientSendBlock } = require('./clients/send-policy');
 const { evaluateScopedSuppression } = require('./clients/suppression');
 const { outreachBlockForLead } = require('./lead-archive');
 const { providerVerdict, coldDeliveryVerdict, isProspectingSend, recipientValidityVerdict } = require('./cold-delivery-policy');
+
+const REENGAGEMENT_PURPOSE = 'reengagement_staffing';
 
 function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
@@ -32,6 +34,15 @@ function suppressionCode(reason) {
 function terminalReason(current, { purpose = 'cold' } = {}) {
   if (purpose === 'warm' || purpose === 'human_reply') return null;
   const status = String(current.emailStatus || '').trim().toLowerCase();
+  // The Re-engagement Staffing journey mails rows V1 finished with (Done, or
+  // Contacted where V1 stopped early). A reply or any other stage ends it.
+  if (purpose === REENGAGEMENT_PURPOSE) {
+    if (status === 'replied') return { code: 'terminal_state', reason: 'emailStatus is replied' };
+    if (!MOVABLE_STAGES.includes(String(current.stage || '').trim())) {
+      return { code: 'terminal_state', reason: `stage ${current.stage || '(blank)'} is not a re-engagement stage` };
+    }
+    return null;
+  }
   if (status === 'replied' || status === 'done') {
     return { code: 'terminal_state', reason: `emailStatus is ${status}` };
   }
@@ -58,18 +69,27 @@ function terminalReason(current, { purpose = 'cold' } = {}) {
  *   warm     — identity + suppression + staffing only (caller keeps extra hold/booking checks)
  *   human_reply — as warm, but a [MANUAL HOLD] alone does not refuse (owner-initiated
  *              reply-screen Send only; opt-out, bounce, suppression and archive still refuse)
+ *   reengagement_staffing — the Re-engagement Staffing journey only
+ *              (reengagement-staffing-send.js); every other lead is refused it
  */
 function evaluateFreshSendSafety(lead, current, suppressedEmails, {
-  purpose = 'cold', env = process.env, senderInboxId = '', senders, clientSuppression,
+  purpose = 'cold', env = process.env, senderInboxId = '', senders, clientSuppression, step, now,
 } = {}) {
   if (!lead || !lead.id) {
     return { allowed: false, code: 'invalid_identity', reason: 'lead identity is missing' };
   }
+  // The journey's purpose belongs to Re-engagement Staffing leads alone.
+  if (purpose === REENGAGEMENT_PURPOSE && (!isReengagementStaffingMarked(lead) || (current && !isReengagementStaffingMarked(current)))) {
+    return { allowed: false, code: 'reengagement_purpose_refused', reason: 'only a Re-engagement Staffing Campaign lead may be sent for its journey' };
+  }
   // Re-engagement Staffing Campaign first (the staffing gate also refuses it, under
-  // a staffing code): no send path yet, every purpose refused, its own code.
-  const reengagement = reengagementStaffingSendBlock(lead);
-  if (reengagement) return { allowed: false, code: 'reengagement_staffing_held', reason: reengagement };
-  const staffing = staffingSendBlockReason(lead, env);
+  // a staffing code), with its own codes. Only its journey and the owner's
+  // reply-screen send pass, each by its own purpose (reengagement-staffing-campaign.js).
+  const campaignOptions = { purpose, env, step, senderInboxId, now };
+  const reengagementCode = purpose === 'warm' ? 'reengagement_staffing_reply_by_person' : 'reengagement_staffing_held';
+  const reengagement = reengagementStaffingSendBlock(lead, campaignOptions);
+  if (reengagement) return { allowed: false, code: reengagementCode, reason: reengagement };
+  const staffing = staffingSendBlockReason(lead, env, now === undefined ? Date.now() : now, campaignOptions);
   if (staffing) return { allowed: false, code: 'staffing_launch_paused', reason: staffing };
   // Insurance Campaign 1 has its own gate (it is not a staffing lead): no
   // assigned copy, paused or not SEND_READY refuses every purpose.
@@ -89,9 +109,9 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
     return { allowed: false, code: 'identity_changed', reason: 'lead email changed since selection' };
   }
 
-  const reengagementNow = reengagementStaffingSendBlock(current);
-  if (reengagementNow) return { allowed: false, code: 'reengagement_staffing_held', reason: reengagementNow };
-  const staffingNow = staffingSendBlockReason(current, env);
+  const reengagementNow = reengagementStaffingSendBlock(current, campaignOptions);
+  if (reengagementNow) return { allowed: false, code: reengagementCode, reason: reengagementNow };
+  const staffingNow = staffingSendBlockReason(current, env, now === undefined ? Date.now() : now, campaignOptions);
   if (staffingNow) return { allowed: false, code: 'staffing_launch_paused', reason: staffingNow };
   const insuranceNow = insuranceSendBlock(current);
   if (insuranceNow) return { allowed: false, code: 'insurance_campaign_1_held', reason: insuranceNow };
@@ -140,7 +160,7 @@ function evaluateFreshSendSafety(lead, current, suppressedEmails, {
   // suppression above, coded 'archived'; this also covers the archived stage
   // on a warm send, which skips the terminal check.) A retired offer stays
   // blocked after a restore: this never reads the archive to decide the offer.
-  const blocked = outreachBlockForLead(current) || outreachBlockForLead(lead);
+  const blocked = outreachBlockForLead(current, campaignOptions) || outreachBlockForLead(lead, campaignOptions);
   if (blocked) return { allowed: false, code: blocked.code, reason: blocked.reason };
 
   return { allowed: true, code: '', reason: '', current, clientId: owner.clientId };

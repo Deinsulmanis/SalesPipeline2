@@ -93,7 +93,7 @@ test('Gmail sendEmail calls assertSendAuthorized before constructing the provide
     source.indexOf('async function sendEmail('),
     source.indexOf('async function loadOutreachProviderState('),
   );
-  assert.match(code, /try \{ assertSendAuthorized\(\); assertStaffingSendAllowed\(lead\); \}/);
+  assert.match(code, /try \{ assertSendAuthorized\(\); assertStaffingSendAllowed\(lead, process\.env, Date\.now\(\), journeyGate\); \}/);
 
   let constructed = 0;
   class Provider {

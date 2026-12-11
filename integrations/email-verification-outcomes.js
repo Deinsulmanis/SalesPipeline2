@@ -46,10 +46,12 @@ const EMAIL_VERIFICATION_SCHEMA = 'email_verification_outcomes_v1';
 const PROVIDERS = Object.freeze(['getleads']);
 const RESULTS = Object.freeze(['valid', 'invalid', 'ambiguous', 'temp_error', 'greylisted']);
 const ACTIONS = Object.freeze(['hold', 'send_last', 'record']);
-// The campaigns this path may touch (owner brief 2026-12-09). Any other lead is refused.
+// The campaigns this path may touch (owner brief 2026-12-09; the Re-engagement
+// Staffing Campaign added 2026-12-11, when the owner had its addresses verified).
+// Any other lead is refused.
 const CAMPAIGNS = Object.freeze([
   'commercial_roofing_campaign_1', 'security_firms_campaign_1', 'insurance_campaign_1',
-  'industrial_staffing_campaign_3', 'hold_company_test_campaign_4',
+  'industrial_staffing_campaign_3', 'hold_company_test_campaign_4', 'reengagement_staffing_campaign_1',
 ]);
 const MAX_RECORDS = 1000;
 const TAG_PREFIX = '[EMAIL VERIFY: ';
@@ -152,7 +154,7 @@ function planEmailVerificationOutcomes(payload, { leads = [], suppressedEmails =
     const campaignId = text(record.campaign_id);
     if (!RESULTS.includes(result)) return refuse('invalid_record', `result must be one of ${RESULTS.join(', ')}`);
     if (!ACTIONS.includes(action)) return refuse('invalid_record', `action must be one of ${ACTIONS.join(', ')}`);
-    if (!CAMPAIGNS.includes(campaignId)) return refuse('campaign_not_allowed', 'this path only touches the campaigns named in the 2026-12-09 brief');
+    if (!CAMPAIGNS.includes(campaignId)) return refuse('campaign_not_allowed', 'this path only touches the campaigns the owner named (2026-12-09, 2026-12-11)');
     if (result === 'invalid' && action !== 'hold') return refuse('invalid_must_be_held', 'an invalid address can only be held, never left sendable');
     let catchAll;
     try { catchAll = catchAllOf(record.catch_all); } catch (error) { return refuse('invalid_record', error.message); }

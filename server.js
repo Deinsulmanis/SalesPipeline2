@@ -192,6 +192,9 @@ const { convertCampaign3Leads } = require('./integrations/staffing-campaign-3-co
 const { REENGAGEMENT_STAFFING, isReengagementStaffingMarked, reengagementStaffingCopyState, reengagementStaffingQueueRefusal,
   reengagementStaffingSendBlock, reengagementStaffingQueueBlock } = require('./integrations/reengagement-staffing-campaign');
 const { moveReengagementStaffingLeads } = require('./integrations/reengagement-staffing-move');
+const { approveReengagementStaffingLeads } = require('./integrations/reengagement-staffing-approval');
+const { reengagementStaffingSendConfig, reengagementShare } = require('./integrations/reengagement-staffing-send');
+const { readEmailVerification: readLeadEmailVerification } = require('./integrations/email-verification-outcomes');
 const { staffingReviewStatus, isStaffingV2Marked, STAFFING_CAMPAIGN_V2,
   staffingV2CampaignNotesRefusal, STAFFING_V2_PROFILE_READ_ONLY } = require('./integrations/staffing-campaign');
 const { importStaffingV2Leads } = require('./integrations/staffing-v2-import');
@@ -3539,6 +3542,54 @@ app.post('/api/reengagement-staffing/leads/move', requireAuth, async (req, res) 
   }
 });
 
+// Re-engagement Staffing Campaign approval (integrations/reengagement-staffing-approval.js):
+// the owner's SEND_READY approval of named leads (action approve), or its
+// withdrawal (revoke). Writes campaign_notes only (the sealed profile's review
+// status and who approved it and when), one compare-and-set per lead through
+// applyLeadChanges. Approval needs a GetLeads verification record that is not
+// invalid or excluded. dry_run is the default and writes nothing. A live run
+// requires canonical (Supabase) reads and writes. Never queues or sends: the
+// journey stays off until it is armed.
+app.post('/api/reengagement-staffing/leads/approve', requireAuth, async (req, res) => {
+  const body = req.body || {};
+  const dryRun = body.dry_run !== false;
+  if (outreachStateMode() !== 'primary' || outreachWriteAuthority() !== 'supabase') {
+    return res.status(409).json({ error: 'Re-engagement Staffing approval requires Supabase primary reads and canonical writes', code: 'authority_not_canonical' });
+  }
+  try {
+    const result = await withAuth(() => approveReengagementStaffingLeads({
+      payload: body, dryRun,
+      readCorpus: readCampaign3ConvertCorpus,
+      applyChanges: async changes => {
+        // One column read resolves every row; a lead that is not exactly one
+        // ColdEmail row fails on its own, never guessed.
+        const column = await sheets().spreadsheets.values.get({ spreadsheetId: SPREADSHEET_ID, range: `${CE_SHEET_NAME}!A:A` });
+        const rowsById = new Map();
+        (column.data.values || []).forEach((cells, index) => {
+          if (index > 0 && cells[0]) rowsById.set(cells[0], [...(rowsById.get(cells[0]) || []), index + 1]);
+        });
+        const resolvable = changes.filter(change => (rowsById.get(change.leadId) || []).length === 1);
+        const unresolved = changes.filter(change => !resolvable.includes(change)).map(change => ({
+          leadId: change.leadId, status: 'failed', reason: 'lead identity is not exactly one ColdEmail row' }));
+        if (!resolvable.length) return unresolved;
+        const batch = await applyLeadChanges(resolvable.map(change => ({
+          leadId: change.leadId, patch: change.patch, row: rowsById.get(change.leadId)[0],
+          expectedState: change.expectedState,
+        })), { sheetsClient: sheets(), spreadsheetId: SPREADSHEET_ID });
+        return [...unresolved, ...batch.results];
+      },
+    }));
+    if (!dryRun) { invalidateOutreachCache('reengagement_staffing_approval'); ceRowMap.clear(); }
+    res.json(result);
+  } catch (e) {
+    if (e.isAuthError) return res.status(401).json({ error: 'unauthenticated' });
+    if (e.code === 'invalid_payload') return res.status(422).json({ error: e.message, code: e.code });
+    if (e.code === 'corpus_unavailable') return res.status(503).json({ error: e.message, code: e.code });
+    console.error('[Re-engagement Staffing Approval]', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // Read-only status: how many Re-engagement Staffing Campaign leads exist and
 // where each stands. Counts and lead ids only; one canonical corpus read.
 app.get('/api/reengagement-staffing/status', requireAuth, async (_req, res) => {
@@ -3549,8 +3600,18 @@ app.get('/api/reengagement-staffing/status', requireAuth, async (_req, res) => {
     const states = new Map(leads.map(lead => [lead, reengagementStaffingCopyState(lead)]));
     const tally = keyOf => leads.reduce((acc, lead) => { const key = keyOf(lead) || '(blank)'; acc[key] = (acc[key] || 0) + 1; return acc; }, {});
     const ids = leads.map(lead => String(lead.id || '')).sort();
+    const journey = reengagementStaffingSendConfig(process.env);
+    const scalelabCap = Number(capacityFromEnv(configuredSenders()).clientLimits?.[DEFAULT_CLIENT_ID]?.daily) || 0;
+    const verificationOf = lead => {
+      const record = readLeadEmailVerification(lead);
+      if (!record) return 'not verified';
+      return `${record.result}${record.catchAll === true ? ' catch-all' : ''}${record.excluded ? ' excluded' : record.sendLast ? ' send last' : ''}`;
+    };
     res.json({
-      campaignId: REENGAGEMENT_STAFFING.id, campaign: REENGAGEMENT_STAFFING.name, live: false, queueOpen: false,
+      campaignId: REENGAGEMENT_STAFFING.id, campaign: REENGAGEMENT_STAFFING.name, live: journey.armed, queueOpen: false,
+      journey: { armed: journey.armed, reason: journey.reason, live: journey.live, inboxesChosen: journey.inboxes.length,
+        inboxes: journey.inboxes, dailySends: journey.dailySends, startDate: journey.startDate,
+        allowanceToday: reengagementShare(journey, scalelabCap, 0).allowance, scalelabCap },
       leads: leads.length,
       leadIdsMd5: ids.length ? crypto.createHash('md5').update(ids.join(','), 'utf8').digest('hex') : '',
       byCopyState: tally(lead => states.get(lead)?.state),
@@ -3561,6 +3622,8 @@ app.get('/api/reengagement-staffing/status', requireAuth, async (_req, res) => {
       metroFallback: leads.filter(lead => states.get(lead)?.metroFallback).length,
       greetingFallback: leads.filter(lead => states.get(lead)?.greetingFallback).length,
       queued: leads.filter(lead => String(lead.stage || '').trim() === 'Queued').length,
+      byVerification: tally(verificationOf),
+      byVerifiedOn: tally(lead => readLeadEmailVerification(lead)?.verifiedOn || ''),
       sendable: leads.filter(lead => !reengagementStaffingSendBlock(lead)).length,
       queueGateOpen: leads.filter(lead => !reengagementStaffingQueueBlock(lead)).length,
     });

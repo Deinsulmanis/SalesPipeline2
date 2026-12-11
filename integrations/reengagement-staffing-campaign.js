@@ -18,24 +18,34 @@
  * the staffing versions (staffing-campaign.js STAFFING_CAMPAIGNS), so no
  * staffing copy, cadence or launch rule ever applies to it.
  *
- * STATE: built, not live, no send path. Nothing may queue or send a lead of
- * this campaign, for any purpose:
- *   - reengagementStaffingSendBlock refuses every lead at the final gate
- *     (send-safety-revalidate.js) and the provider call (staffing-launch-gate.js);
+ * STATE: built, not live. A lead of this campaign is sent to by exactly two
+ * paths, each by its own final-gate purpose; every other purpose is refused:
+ *   - `reengagement_staffing`: its own journey (reengagement-staffing-send.js),
+ *     which sends nothing until it is armed (live switch, chosen inboxes, a
+ *     daily share; all off by default) and the lead is SEND_READY with a fresh
+ *     email verification;
+ *   - `human_reply`: the owner pressing Send on the reply screen, to answer a
+ *     prospect who wrote. Replies are answered by a person (owner, 2026-12-11).
+ * Everything else holds:
+ *   - reengagementStaffingSendBlock refuses cold, sequence, warm and unnamed
+ *     purposes at the final gate (send-safety-revalidate.js) and the provider
+ *     call (staffing-launch-gate.js);
  *   - reengagementStaffingHold stops it wherever V1's own completion stop
  *     applied before the move (lead-archive.js outreachBlockForLead: every send
  *     gate, follow-up selector, sender rebalance, ownership verdict and active
- *     analytics), so a moved lead is never less stopped than it was;
+ *     analytics), so a moved lead is never less stopped than it was; only the
+ *     two purposes above, passed explicitly, are let through;
  *   - the queue is closed (outreach-state.js, outreach-queue.js, the
- *     dashboard's row edit).
- * Opening any of it is a later, reviewed change (docs/reengagement-staffing-campaign.md).
+ *     dashboard's row edit): the V1 row is never re-queued.
+ * docs/reengagement-staffing-campaign.md has the launch steps.
  *
  * Leaf-ish: requires only its profile and copy modules (both leaves), so the
- * gates and lead-archive.js can require it.
+ * gates and lead-archive.js can require it. The journey's own rules
+ * (reengagement-staffing-send.js) are required lazily, only for its purpose.
  */
 
 const {
-  RS_SCHEMA_MARKER, RS_PROFILE_INTEGRITY_FAILED, REVIEW_STATUS, SNAPSHOT_FIELDS,
+  RS_SCHEMA_MARKER, RS_PROFILE_INTEGRITY_FAILED, REVIEW_STATUS, SNAPSHOT_FIELDS, RS_FIELDS, APPROVAL_FIELDS,
   hasReengagementStaffingProfileMarker, readReengagementStaffingProfile,
 } = require('./reengagement-staffing-profile');
 const { copyVersionText, copyVarsProblem, METRO_FALLBACK } = require('./reengagement-staffing-copy');
@@ -80,8 +90,8 @@ function reengagementStaffingRenderProblem(read) {
   return copyVarsProblem(read.vars || {});
 }
 
-/** The checks queueing and sending share, in order; null when they all pass. Marked leads only. */
-function reengagementStaffingReadinessBlock(lead) {
+/** The lead's identity and sealed profile: why they are not this campaign's own, or null. Marked leads only. */
+function reengagementStaffingIdentityBlock(lead) {
   if (text(lead.campaign) !== REENGAGEMENT_STAFFING.name
     || text(lead.emailTemplateId) !== REENGAGEMENT_STAFFING.emailTemplateId
     || text(lead.intendedCampaignVersion) !== REENGAGEMENT_STAFFING.id) {
@@ -93,20 +103,51 @@ function reengagementStaffingReadinessBlock(lead) {
   if (text(lead.id) && read.profile.original_lead_id !== text(lead.id)) return 'Re-engagement Staffing Campaign lead profile belongs to another lead';
   const renderProblem = reengagementStaffingRenderProblem(read);
   if (renderProblem) return `Re-engagement Staffing Campaign lead cannot render its copy: ${renderProblem}`;
+  return null;
+}
+
+/** The checks queueing and sending share, in order; null when they all pass. Marked leads only. */
+function reengagementStaffingReadinessBlock(lead) {
+  const identity = reengagementStaffingIdentityBlock(lead);
+  if (identity) return identity;
+  const read = readReengagementStaffingProfile(lead, { campaignId: REENGAGEMENT_STAFFING.id });
   if (read.profile.review_status !== REVIEW_STATUS.SEND) return 'Re-engagement Staffing Campaign lead is awaiting the owner\'s SEND_READY approval';
   return null;
 }
 
+// The final-gate purposes this campaign answers to. Every other purpose holds.
+const JOURNEY_PURPOSE = 'reengagement_staffing';
+const HUMAN_REPLY_PURPOSE = 'human_reply';
+const NO_OTHER_PATH = 'Re-engagement Staffing Campaign sends only through its own journey (reengagement_staffing_v1)';
+const REPLY_BY_PERSON = 'Re-engagement Staffing Campaign replies are answered by a person: no automated reply is approved';
+
 /**
- * Why a Re-engagement Staffing Campaign lead may not be SENT, or null (null
- * for every other lead). Never null for one of its leads: after the readiness
- * checks it refuses because the campaign has no send path yet (no render
- * branch, cadence, daily share, inbox choice or reservation namespace). A
- * refusal is a hold: nothing falls back to V1 or another campaign.
+ * Why a Re-engagement Staffing Campaign lead may not be SENT for `purpose`, or
+ * null (null for every other lead). A refusal is a hold: nothing falls back to
+ * V1 or another campaign.
+ *   human_reply            the lead's identity and profile only (the owner answers a prospect);
+ *   reengagement_staffing  SEND_READY plus the journey's own rules for `step`
+ *                          (armed, chosen inbox, verification, start date);
+ *   warm                   refused: replies are answered by a person;
+ *   anything else          refused: no other path may mail these leads.
+ * Options: { purpose, step, senderInboxId, env, now }.
  */
-function reengagementStaffingSendBlock(lead = {}) {
+function reengagementStaffingSendBlock(lead = {}, options = {}) {
   if (!isReengagementStaffingMarked(lead)) return null;
-  return reengagementStaffingReadinessBlock(lead) || 'Re-engagement Staffing Campaign has no send path yet';
+  const purpose = text(options.purpose).toLowerCase();
+  if (purpose === HUMAN_REPLY_PURPOSE) return reengagementStaffingIdentityBlock(lead);
+  const readiness = reengagementStaffingReadinessBlock(lead);
+  if (purpose === 'warm') return readiness || REPLY_BY_PERSON;
+  if (purpose !== JOURNEY_PURPOSE) return readiness || NO_OTHER_PATH;
+  if (readiness) return readiness;
+  const journey = require('./reengagement-staffing-send');
+  const config = journey.reengagementStaffingSendConfig(options.env || process.env);
+  const senderInboxId = text(options.senderInboxId);
+  if (!senderInboxId || !config.inboxes.includes(senderInboxId)) {
+    return `Re-engagement Staffing journey sends only from its chosen inboxes (${senderInboxId || 'no inbox named'})`;
+  }
+  const at = options.now === undefined ? Date.now() : options.now;
+  return journey.reengagementJourneyLeadBlock(lead, { config, step: options.step, dayKey: journey.businessDayKey(at) });
 }
 
 /** Why a Re-engagement Staffing Campaign lead may not be QUEUED, or null for every other lead. The queue is closed. */
@@ -122,8 +163,12 @@ function reengagementStaffingQueueBlock(lead = {}) {
  * there; this keeps them stopped there after it.
  */
 const CAMPAIGN_NOT_LIVE = 'campaign_not_live';
-function reengagementStaffingHold(lead) {
+function reengagementStaffingHold(lead, options = {}) {
   if (!lead || typeof lead !== 'object' || !isReengagementStaffingMarked(lead)) return null;
+  // Only the two purposes this campaign answers to, named explicitly by the
+  // final gate, pass, and only when the send block itself passes them.
+  const purpose = text(options?.purpose).toLowerCase();
+  if ((purpose === JOURNEY_PURPOSE || purpose === HUMAN_REPLY_PURPOSE) && !reengagementStaffingSendBlock(lead, options)) return null;
   return {
     code: CAMPAIGN_NOT_LIVE, offerId: '', campaignId: REENGAGEMENT_STAFFING.id,
     reason: `the ${REENGAGEMENT_STAFFING.name} is not live (${reengagementStaffingSendBlock(lead)}); nothing may be sent for it`,
@@ -148,8 +193,11 @@ function reengagementStaffingCopyState(lead = {}) {
 // A lead's campaign_notes holds this campaign's profile only through the move:
 // one write onto a V1 row that has not moved, is not stopped by a reply,
 // bounce, hold or archive, and whose every snapshot field equals the row as it
-// is. The profile is then read-only: the owner's SEND_READY approval is a
-// later, reviewed path, and no writer can put this profile on any other lead.
+// is. After that the profile changes in exactly two ways, both the owner's
+// (reengagement-staffing-approval.js): approve (REVIEW_READY to SEND_READY,
+// adding who approved and when) and revoke (back to REVIEW_READY, removing
+// them). Every other field stays as the move wrote it, and no writer can put
+// this profile on any other lead.
 const REENGAGEMENT_STAFFING_PROFILE_READ_ONLY = 'reengagement_staffing_profile_read_only';
 const TERMINAL_MARKERS = /\[(REPLY:|BOUNCED|ARCHIVED)/i;
 const MOVABLE_STAGES = Object.freeze(['Contacted', 'Done']);
@@ -173,12 +221,42 @@ function reengagementStaffingMoveAllowed(current = {}, next) {
   return !reengagementStaffingRenderProblem(after);
 }
 
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
+const APPROVER = /^[a-z][a-z0-9_. -]{0,39}$/i;
+
+/**
+ * 'approve' or 'revoke' when `next` is exactly `current`'s profile with only its
+ * review status (and the approval fields) changed by the owner's approval path,
+ * else null. An approval needs the lead's own identity and a lead no reply,
+ * bounce, archive or hold stopped. Pure.
+ */
+function reengagementStaffingApprovalTransition(current = {}, next) {
+  if (!isReengagementStaffingMarked(current) || reengagementStaffingIdentityBlock(current)) return null;
+  const before = readReengagementStaffingProfile(current, { campaignId: REENGAGEMENT_STAFFING.id });
+  const after = readReengagementStaffingProfile({ campaign_notes: next }, { campaignId: REENGAGEMENT_STAFFING.id });
+  if (!before.ok || !after.ok) return null;
+  const a = before.profile;
+  const b = after.profile;
+  if (RS_FIELDS.some(field => field !== 'review_status' && a[field] !== b[field])) return null;
+  if (a.review_status === REVIEW_STATUS.REVIEW && b.review_status === REVIEW_STATUS.SEND) {
+    if (!ISO_INSTANT.test(text(b.approved_at)) || !Number.isFinite(Date.parse(b.approved_at)) || !APPROVER.test(text(b.approved_by))) return null;
+    const notes = String(current.notes || '');
+    if (TERMINAL_MARKERS.test(notes) || notes.includes('[MANUAL HOLD]')) return null;
+    if (text(current.emailStatus).toLowerCase() === 'replied' || !MOVABLE_STAGES.includes(text(current.stage))) return null;
+    return 'approve';
+  }
+  if (a.review_status === REVIEW_STATUS.SEND && b.review_status === REVIEW_STATUS.REVIEW
+    && APPROVAL_FIELDS.every(field => !Object.prototype.hasOwnProperty.call(b, field))) return 'revoke';
+  return null;
+}
+
 /** Why writing `nextNotes` over `current`'s campaign_notes is refused, or null. Pure. */
 function reengagementStaffingCampaignNotesRefusal(current = {}, nextNotes) {
   const next = String(nextNotes ?? '');
   if (next === String(current.campaign_notes ?? current.campaignNotes ?? '')) return null;
   if (isReengagementStaffingMarked(current)) {
-    return `${REENGAGEMENT_STAFFING_PROFILE_READ_ONLY}: a Re-engagement Staffing Campaign lead's campaign_notes is its sealed profile; it is written once, by the move`;
+    if (reengagementStaffingApprovalTransition(current, next)) return null;
+    return `${REENGAGEMENT_STAFFING_PROFILE_READ_ONLY}: a Re-engagement Staffing Campaign lead's campaign_notes is its sealed profile; it is written once, by the move, and changed only by the owner's approve or revoke`;
   }
   if (next.includes(RS_SCHEMA_MARKER) && !reengagementStaffingMoveAllowed(current, next)) {
     return `${REENGAGEMENT_STAFFING_PROFILE_READ_ONLY}: a Re-engagement Staffing Campaign profile is written only by the move, onto the V1 lead it describes`;
@@ -201,8 +279,9 @@ function reengagementStaffingQueueRefusal(current = {}, patch = {}) {
 
 module.exports = {
   REENGAGEMENT_STAFFING, CAMPAIGN_NOT_LIVE, REENGAGEMENT_STAFFING_PROFILE_READ_ONLY, REENGAGEMENT_STAFFING_QUEUE_REFUSED,
-  MOVABLE_STAGES, TERMINAL_MARKERS,
+  MOVABLE_STAGES, TERMINAL_MARKERS, JOURNEY_PURPOSE, HUMAN_REPLY_PURPOSE, NO_OTHER_PATH, REPLY_BY_PERSON,
   isReengagementStaffingMarked, reengagementStaffingSendBlock, reengagementStaffingQueueBlock,
+  reengagementStaffingIdentityBlock, reengagementStaffingApprovalTransition,
   reengagementStaffingReadinessBlock, reengagementStaffingRenderProblem, reengagementStaffingHold,
   reengagementStaffingCopyState, reengagementStaffingMoveAllowed, reengagementStaffingCampaignNotesRefusal,
   reengagementStaffingQueueRefusal,
