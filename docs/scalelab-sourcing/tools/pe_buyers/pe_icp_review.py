@@ -8,6 +8,9 @@ Usage:
   python3 -I pe_icp_review.py <run> pilot --seed 20261211
       Seeded random pilot from the ICP-fit enrichable firms: 50 per source (all when fewer), stratified by segment;
       stage 1 = the first two thirds of each source (<= 99 firms in all), stage 2 = the rest -> <run>/pilot_fit.json.
+  python3 -I pe_icp_review.py <run> rebuild [--batch 240]
+      "unsure" firms whose deeper fetch (pe_sites_deep.py) found new pages -> rbatch_NN.jsonl for a second look;
+      their labels (rlabels_NN.jsonl) override the first ones at merge.
   python3 -I pe_icp_review.py <run> merge
       Reads <run>/icp_review/labels_NN.jsonl ({"key", "fit": "fit"|"not_fit"|"unsure", "segment", "reason"}) ->
       <run>/icp_review/labels.json and prints counts. Only "fit" firms are enriched.
@@ -53,7 +56,8 @@ def snippets(text, rx, n=3, width=110):
 
 def record(f):
     rec = load_json(os.path.join(RUN, "sitecache", (f.get("domain") or "x") + ".json")) or {}
-    pages = rec.get("pages") or []
+    deep = load_json(os.path.join(RUN, "sitecache_deep", (f.get("domain") or "x") + ".json")) or {}
+    pages = (rec.get("pages") or []) + (deep.get("pages") or [])
     home = pages[0] if pages else {}
     text = " ".join((p.get("text") or "")[:15000] for p in pages)
     adv = f.get("adv") or {}
@@ -69,8 +73,15 @@ def record(f):
         "qe": {k: qe.get(k) for k in ("industry", "employee_count", "keywords") if qe.get(k)},
         "home_title": (home.get("title") or "")[:120], "home_desc": (home.get("desc") or "")[:220],
         "site_status": f["site_status"],
-        "buyer_snippets": snippets(text, POS), "non_icp_snippets": snippets(text, NEG, n=2),
+        "buyer_snippets": snippets(text, POS, n=5 if deep.get("pages") else 3),
+        "non_icp_snippets": snippets(text, NEG, n=3 if deep.get("pages") else 2),
+        "pages_read": [urlpath(p.get("url")) for p in pages][:8],
     }
+
+
+def urlpath(u):
+    m = re.match(r"https?://[^/]+(/[^?#]*)?", u or "")
+    return (m.group(1) or "/") if m else ""
 
 
 def build():
@@ -85,6 +96,8 @@ def build():
     os.makedirs(OUT, exist_ok=True)
     size = int(arg("--batch", "250"))
     done = set(load_json(os.path.join(OUT, "labels.json"), {}))
+    for bp in glob.glob(os.path.join(OUT, "batch_*.jsonl")):  # already queued for review
+        done |= {json.loads(x)["key"] for x in open(bp) if x.strip()}
     order = [f for f in order if f["key"] not in done]
     nb = 0
     start = len(glob.glob(os.path.join(OUT, "batch_*.jsonl")))
@@ -100,7 +113,7 @@ def build():
 
 def merge():
     labels = load_json(os.path.join(OUT, "labels.json"), {})
-    for p in sorted(glob.glob(os.path.join(OUT, "labels_*.jsonl"))):
+    for p in sorted(glob.glob(os.path.join(OUT, "labels_*.jsonl"))) + sorted(glob.glob(os.path.join(OUT, "rlabels_*.jsonl"))):
         for line in open(p):
             line = line.strip()
             if not line:
@@ -122,6 +135,27 @@ def merge():
             c[f"seg:{v.get('segment')}"] += 1
             c[f"tier:{f.get('tier')}"] += 1
     print(json.dumps(dict(sorted(c.items())), indent=1))
+
+
+def rebuild():
+    """Second look: "unsure" firms whose deeper site fetch found new pages -> rbatch_NN.jsonl (labels go to rlabels_NN)."""
+    labels = load_json(os.path.join(OUT, "labels.json"), {})
+    C = load_json(os.path.join(RUN, "classified.json"))
+    queued = set()
+    for bp in glob.glob(os.path.join(OUT, "rbatch_*.jsonl")):
+        queued |= {json.loads(x)["key"] for x in open(bp) if x.strip()}
+    todo = [f for f in sorted(C, key=lambda x: x["key"]) if (labels.get(f["key"]) or {}).get("fit") == "unsure"
+            and f["key"] not in queued and f.get("domain")
+            and (load_json(os.path.join(RUN, "sitecache_deep", f["domain"] + ".json")) or {}).get("pages")]
+    size = int(arg("--batch", "240"))
+    start = len(glob.glob(os.path.join(OUT, "rbatch_*.jsonl")))
+    nb = 0
+    for i in range(0, len(todo), size):
+        with open(os.path.join(OUT, f"rbatch_{start + nb:02d}.jsonl"), "w") as fh:
+            for f in todo[i:i + size]:
+                fh.write(json.dumps(record(f), ensure_ascii=False) + "\n")
+        nb += 1
+    print(json.dumps({"unsure_with_new_pages": len(todo), "batches": nb}))
 
 
 def pilot():
@@ -155,4 +189,4 @@ def pilot():
 
 
 if __name__ == "__main__":
-    {"build": build, "merge": merge, "pilot": pilot}[CMD]()
+    {"build": build, "merge": merge, "pilot": pilot, "rebuild": rebuild}[CMD]()
