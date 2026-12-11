@@ -211,6 +211,8 @@ def main():
         data = d.get("data") if isinstance(d.get("data"), dict) else {}
         meta = d.get("meta") or {}
         email = (data.get("email") or "").strip().lower()
+        if email and not domain(email.split("@")[-1]):
+            email = ""  # "<name>@n/a": QuickEnrich's free placeholder when it has no address
         edom = email.split("@")[-1] if email else ""
         used = meta.get("credits_used") or 0
         rec = {"key": key, "slot": slot, "stage": STAGE, "emp_id": c.get("emp_id"),

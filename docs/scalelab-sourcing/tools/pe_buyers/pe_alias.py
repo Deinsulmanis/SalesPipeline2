@@ -1,9 +1,10 @@
 """Decide whether an email domain that differs from the firm's website is the same firm (free, plain HTTP GET).
 
-Usage: python3 -I pe_alias.py <run>
+Usage: python3 -I pe_alias.py <run> [--recheck]   (--recheck: look again at every pair not yet shown to be the same firm)
 
 For each revealed email whose domain is not the firm's domain: fetch both homepages. Same firm when one is a subdomain
-of the other, or either site redirects to the other, or the email domain's page links to the firm's domain, or that page
+of the other, or either site redirects to the other, or the firm's own site shows email addresses at the email domain
+(a plain link does not count: firms link to portfolio companies), or the email domain's page links to the firm's domain, or that page
 names the firm (its two first distinctive name words, or its only one when that is also in the email domain). A page that loads with no text,
 or no page at all, is "no_content"/"unreachable": pe_leads then falls back to its shared-prefix rule. Anything else is
 another company (a portfolio company, an affiliate, or the person's new firm) and the email is not used.
@@ -32,13 +33,15 @@ def check(item):
     (fdom, edom), name = item
     if fdom.endswith("." + edom) or edom.endswith("." + fdom):
         return (fdom, edom), {"same_firm": True, "basis": "subdomain"}
-    for u in (f"https://{fdom}", f"https://www.{fdom}"):
+    for u in (f"https://{fdom}", f"https://www.{fdom}", f"http://{fdom}"):
         try:
-            _, fu, _ = get(u, timeout=15)
+            _, fu, fh = get(u, timeout=15)
         except Exception:  # noqa: BLE001
             continue
         if domain(urllib.parse.urlparse(fu).netloc) == edom:
             return (fdom, edom), {"same_firm": True, "basis": "firm_redirects_to_it"}
+        if re.search(r"[\w.+-]@(www\.)?" + re.escape(edom) + r"\b", fh, re.I):
+            return (fdom, edom), {"same_firm": True, "basis": "firm_site_mails_at_it"}
         break
     for u in (f"https://{edom}", f"https://www.{edom}", f"http://{edom}"):
         try:
@@ -71,8 +74,11 @@ def main():
         if not r["email"] or r["on_domain"]:
             continue
         pair = (r["domain"], domain(r["email"].split("@")[-1]))
-        if "|".join(pair) not in have:
+        if not pair[1]:  # a personal mail domain: never the firm's
+            continue
+        if "|".join(pair) not in have or ("--recheck" in sys.argv and not have["|".join(pair)]["same_firm"]):
             todo[pair] = C[r["key"]]["name"]
+    have = {k: v for k, v in have.items() if k.split("|")[1]}
     with cf.ThreadPoolExecutor(12) as ex:
         for pair, res in ex.map(check, todo.items()):
             have["|".join(pair)] = res

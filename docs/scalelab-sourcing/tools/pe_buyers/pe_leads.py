@@ -50,6 +50,11 @@ def same_firm(r, alias):
 
 def main():
     led = [json.loads(x) for x in open(os.path.join(RUN, "reveal", "ledger.jsonl"))]
+    placeholder = collections.Counter()
+    for r in led:  # QuickEnrich answers "<name>@n/a" (free) when it has no address: that is "not found"
+        if r["email"] and not domain(r["email"].split("@")[-1]):
+            placeholder[r["stage"]] += 1
+            r["email"], r["_ph"] = "", True
     ver = load_json(os.path.join(RUN, "verification.json"), {})
     alias = load_json(os.path.join(RUN, "reveal", "domain_alias.json"), {})
     C = {f["key"]: f for f in load_json(os.path.join(RUN, "classified.json"))}
@@ -118,6 +123,7 @@ def main():
             s["title_not_buyer_role"] += work and not role
             s["over_2_per_firm"] += firm_email and st in rank and i not in kept
             s["charged_without_email"] += (not r["email"]) and r["credits_used"] > 0
+            s["placeholder_not_found"] += r.get("_ph", False)
             s["verified"] += work and st is not None
             if work and st:
                 s["status:" + st] += 1
