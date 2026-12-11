@@ -4,7 +4,7 @@ Usage: python3 -I pe_leads.py <run> [--projected-cpl 1.01]
 
 Joins reveal/ledger.jsonl, verification.json, classified.json and icp_review/labels.json.
 A contact-ready lead: ICP-fit firm, a work email (not a personal mail domain) on the firm's own domain or an obvious alias of it, GetLeads status
-valid or catch_all. Ambiguous emails are kept in leads.csv, flagged, and not counted as contact-ready; invalid,
+valid or catch_all. Ambiguous and greylisted emails are kept in leads.csv, flagged, and not counted as contact-ready; invalid,
 disposable and consumer emails are dropped. Phones are never stored.
 Writes <run>/leads.csv (firm, domain, segment, tier, signals, fund_size_band, source, contact name, title, email,
 verify_status, verify_date) and <run>/checkpoint.json; prints counts only.
@@ -63,7 +63,7 @@ def main():
             if work and st:
                 s["status:" + st] += 1
             s["contact_ready"] += ready
-        if firm_email and st and st in READY + ("ambiguous",):
+        if firm_email and st and st in READY + ("ambiguous", "greylisted"):
             lab = labels.get(r["key"]) or {}
             rows.append({"firm": f["name"], "domain": f.get("domain"), "segment": lab.get("segment") or f["segment"],
                          "tier": f["tier"], "signals": ";".join(f["signals"]), "fund_size_band": f.get("fund_size_band") or "",
@@ -87,6 +87,7 @@ def main():
                         "valid": sum(1 for x in rows if x["verify_status"] == "valid"),
                         "catch_all": sum(1 for x in rows if x["verify_status"] == "catch_all"),
                         "ambiguous_flagged": sum(1 for x in rows if x["verify_status"] == "ambiguous"),
+                        "greylisted_flagged": sum(1 for x in rows if x["verify_status"] == "greylisted"),
                         "firms": len({x["domain"] for x in rows}),
                         "ready_by_segment_tier": {f"{a}|{b}": n for (a, b), n in sorted(seg.items())},
                         "projected_cpl": CPL, "ceiling": round(1.25 * CPL, 3)}
