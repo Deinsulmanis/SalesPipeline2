@@ -200,10 +200,15 @@ and each lead must be `SEND_READY` with a GetLeads record that is not invalid or
 - "yes" → INTERESTED, promoted hot; a person replies to book the call.
 - "no" → NOT_INTERESTED: the existing negative close (sticky `[REPLY: Not Interested]`, the journey stops).
 - Only the prospect's own words, and only a bare answer (a greeting and a signature allowed). Anything longer, any
-  question, any quoted text: the generic classification and a person. An opt-out or a rejection is never relabelled.
+  question, any quoted text, or a line after the answer that says no, stop or the like ("yes / no more emails"): the
+  generic classification and a person. Only an open label (none, NEEDS_HUMAN, QUESTION, INTERESTED, SEND_INFO) is
+  relabelled; an opt-out, a rejection, a wrong person, an already-handled note, an auto-reply or a meeting request keeps
+  its own.
 - **No automated reply for this campaign.** Every automated response becomes human review (the question auto-answer
-  becomes a draft); the final gate refuses the `warm` purpose (`reengagement_staffing_reply_by_person`). A person's
-  own reply from the reply screen (`human_reply`) is allowed.
+  becomes a draft for a person; a lead suppressed in its own right stays blocked, as before); the final gate refuses
+  the `warm` purpose (`reengagement_staffing_reply_by_person`). A person's own reply from the reply screen
+  (`human_reply`, exact purpose names only) is allowed: the owner can now answer these leads from the reply screen,
+  which the campaign hold refused before.
 - Detection: the mailbox observer matches inbound mail by sender address and covers every ScaleLab lead on a
   non-delegated inbox; on a delegated inbox it covers leads with a recorded send, which every journey send is.
 

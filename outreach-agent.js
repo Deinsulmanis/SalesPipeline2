@@ -2699,7 +2699,10 @@ async function handleQuestion(lead, message, replyText, todaySent, activities = 
   // Re-engagement Staffing Campaign: no automated reply is approved for its
   // copy (reengagement-staffing-replies.js). A confident answer is a draft for
   // a person, never a send; the final gate refuses the warm purpose too.
-  if (mode === 'auto' && isReengagementStaffingMarked(lead)) {
+  // A lead that is suppressed in its own right (opt-out, bounce, hold,
+  // Suppression list) stays blocked below, exactly as before the campaign.
+  if (mode === 'auto' && isReengagementStaffingMarked(lead)
+    && !sendSuppressionReason(lead, { suppressedEmails: SUPPRESSED_EMAILS })) {
     mode = 'draft';
     gateCode = 'reengagement_staffing_reply_by_person';
     gateReason = reengagementHumanReplyReason(lead);

@@ -132,9 +132,12 @@ const REPLY_BY_PERSON = 'Re-engagement Staffing Campaign replies are answered by
  *   anything else          refused: no other path may mail these leads.
  * Options: { purpose, step, senderInboxId, env, now }.
  */
+const exactPurpose = value => (typeof value === 'string' ? value : '');
 function reengagementStaffingSendBlock(lead = {}, options = {}) {
   if (!isReengagementStaffingMarked(lead)) return null;
-  const purpose = text(options.purpose).toLowerCase();
+  // Exact purpose only: the final gate passes its canonical purpose names, so a
+  // variant spelling ("HUMAN_REPLY", " warm") is no purpose of this campaign's.
+  const purpose = exactPurpose(options.purpose);
   if (purpose === HUMAN_REPLY_PURPOSE) return reengagementStaffingIdentityBlock(lead);
   const readiness = reengagementStaffingReadinessBlock(lead);
   if (purpose === 'warm') return readiness || REPLY_BY_PERSON;
@@ -167,7 +170,7 @@ function reengagementStaffingHold(lead, options = {}) {
   if (!lead || typeof lead !== 'object' || !isReengagementStaffingMarked(lead)) return null;
   // Only the two purposes this campaign answers to, named explicitly by the
   // final gate, pass, and only when the send block itself passes them.
-  const purpose = text(options?.purpose).toLowerCase();
+  const purpose = exactPurpose(options?.purpose);
   if ((purpose === JOURNEY_PURPOSE || purpose === HUMAN_REPLY_PURPOSE) && !reengagementStaffingSendBlock(lead, options)) return null;
   return {
     code: CAMPAIGN_NOT_LIVE, offerId: '', campaignId: REENGAGEMENT_STAFFING.id,

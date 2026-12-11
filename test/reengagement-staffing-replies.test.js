@@ -50,22 +50,35 @@ test('RSR2. anything more than the bare answer, or any quoted text, is not recog
     'more info on pricing would help, we already use a vendor for this and want to compare', 'yes\n> reply "more info" and i\'ll show you',
     'no\nOn Tue, Jan 12, 2027 at 9:00 AM Deins wrote:', 'who is this?', 'yes we are hiring', 'not right now but maybe later',
     'yes\n' + Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n'),
+    // An opt-out or an objection after the answer is never a signature (review 2026-12-11).
+    'yes\nno more emails', 'Yes\nStop', 'yes\nnever contact me again', 'Yes\nLeave me alone', 'Sure\nwrong person',
+    'no\nno more emails', 'yes\ntake me off your list', 'more info\nbut not now', 'yes\nplease don\u2019t email me', 'yes\nunsubscribe',
   ]) assert.equal(reengagementReplyIntent(reply), '', JSON.stringify(reply));
+  // A real signature still passes.
+  assert.equal(reengagementReplyIntent('yes\n\nPat Lee | Branch Manager\nFixture Staff, Columbus OH\nOffice 555-010-0000\nfixturestaff.example'), 'yes');
 });
 
 test('RSR3. the overlay: only for this campaign, never over an opt-out or a rejection', () => {
   const lead = rsLead();
   const more = overlayReengagementReply({ text: 'more info', lead, classification: 'QUESTION' });
   assert.deepEqual([more.classification, more.intent, more.confidence, more.canonical.state], ['INTERESTED', 'more_info', 95, 'positive']);
-  const yes = overlayReengagementReply({ text: 'yes', lead, classification: 'NEUTRAL' });
+  const yes = overlayReengagementReply({ text: 'yes', lead, classification: 'NEEDS_HUMAN' });
   assert.deepEqual([yes.classification, yes.intent], ['INTERESTED', 'yes']);
-  const no = overlayReengagementReply({ text: 'no', lead, classification: 'NEUTRAL' });
+  const no = overlayReengagementReply({ text: 'no', lead, classification: 'NEEDS_HUMAN' });
   assert.deepEqual([no.classification, no.intent, no.canonical.state], ['NOT_INTERESTED', 'no', 'negative']);
   assert.equal(overlayReengagementReply({ text: 'yes', lead, classification: 'UNSUBSCRIBE' }), null);
   assert.equal(overlayReengagementReply({ text: 'more info', lead, classification: 'NOT_INTERESTED' }), null);
-  assert.equal(overlayReengagementReply({ text: 'maybe later', lead, classification: 'NEUTRAL' }), null);
+  assert.equal(overlayReengagementReply({ text: 'maybe later', lead, classification: 'NEEDS_HUMAN' }), null);
+  // Only an open label is relabelled: a wrong person, an already-handled note, an auto-reply or a meeting request keeps its own.
+  for (const upstream of ['WRONG_PERSON', 'ALREADY_HANDLED', 'OUT_OF_OFFICE', 'MEETING_REQUEST', 'SOMETHING_NEW']) {
+    assert.equal(overlayReengagementReply({ text: 'yes', lead, classification: upstream }), null, upstream);
+    assert.equal(overlayReengagementReply({ text: 'no', lead, classification: upstream }), null, upstream);
+  }
+  for (const upstream of ['', 'NEEDS_HUMAN', 'QUESTION', 'INTERESTED', 'SEND_INFO']) {
+    assert.equal(overlayReengagementReply({ text: 'more info', lead, classification: upstream })?.intent, 'more_info', upstream);
+  }
   const v1 = { id: 'v1fx', email: 'lee@v1fixture.example', campaign: 'Industrial Staffing Agency', notes: '' };
-  assert.equal(overlayReengagementReply({ text: 'yes', lead: v1, classification: 'NEUTRAL' }), null, 'other campaigns are unchanged');
+  assert.equal(overlayReengagementReply({ text: 'yes', lead: v1, classification: 'NEEDS_HUMAN' }), null, 'other campaigns are unchanged');
 });
 
 test('RSR4. through the reply pass: the overlay decides "more info", "yes" and "no"; an opt-out stays an opt-out', async () => {
@@ -78,8 +91,11 @@ test('RSR4. through the reply pass: the overlay decides "more info", "yes" and "
   const optOut = await interpret(lead, 'unsubscribe');
   assert.equal(optOut.decision.finalClassification, 'UNSUBSCRIBE');
   assert.equal(optOut.overlay, null);
-  const longer = await interpret(lead, 'yes, but what does it cost?');
-  assert.notEqual(longer.overlay?.source, CLASSIFICATION_SOURCE.REENGAGEMENT_OVERLAY);
+  for (const reply of ['yes, but what does it cost?', 'Sure\nwrong person', 'yes\nno more emails', 'Yes\nLeave me alone']) {
+    const result = await interpret(lead, reply);
+    assert.notEqual(result.overlay?.source, CLASSIFICATION_SOURCE.REENGAGEMENT_OVERLAY, reply);
+    assert.notEqual(result.decision.finalClassification, 'INTERESTED', reply);
+  }
 });
 
 test('RSR5. the policy: every automated response for this campaign becomes human review with the next step', () => {
@@ -102,6 +118,7 @@ test('RSR6. wiring: the reply pass, the question auto-answer and the positive au
   assert.match(decision, /const reengagement = overlayReengagementReply\(\{ text: replyText, lead, classification: upstream \}\);/);
   assert.ok(decision.indexOf('overlayReengagementReply({') < decision.indexOf('overlayStaffingReplyClassification({ text: replyText'));
   const agent = read('outreach-agent.js');
-  assert.match(agent, /if \(mode === 'auto' && isReengagementStaffingMarked\(lead\)\) \{\s*mode = 'draft';\s*gateCode = 'reengagement_staffing_reply_by_person';/);
+  // A question becomes a draft for a person, unless the lead is suppressed in its own right (then blocked, as before).
+  assert.match(agent, /if \(mode === 'auto' && isReengagementStaffingMarked\(lead\)\s*&& !sendSuppressionReason\(lead, \{ suppressedEmails: SUPPRESSED_EMAILS \}\)\) \{\s*mode = 'draft';\s*gateCode = 'reengagement_staffing_reply_by_person';/);
   assert.match(agent, /policy = reengagementReplyPolicy\(lead, policy, \{ intent: overlay\?\.intent \|\| '' \}\);/);
 });

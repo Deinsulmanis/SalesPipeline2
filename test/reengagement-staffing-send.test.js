@@ -277,6 +277,10 @@ test('RSS12. final gate: purpose reengagement_staffing passes only an approved, 
   }
   assert.equal(gate(lead, { purpose: 'warm' }).code, 'reengagement_staffing_reply_by_person');
   assert.equal(gate(lead, { purpose: 'human_reply', step: undefined }).allowed, true, 'a person may answer a reply');
+  // Exact purposes only: a variant spelling is no purpose of this campaign's (review 2026-12-11).
+  for (const purpose of ['HUMAN_REPLY', ' human_reply', 'Reengagement_Staffing', 'reengagement_staffing ']) {
+    assert.equal(gate(lead, { purpose }).allowed, false, JSON.stringify(purpose));
+  }
   // The purpose belongs to this campaign only.
   const other = { id: 'plain1', email: 'pat@plainstaff.example', company: 'Plain Staff', clientId: 'scalelab', stage: 'Queued',
     emailStatus: 'pending', campaign: 'Industrial Staffing Campaign 3', notes: '' };

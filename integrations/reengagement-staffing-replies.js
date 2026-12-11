@@ -31,8 +31,12 @@
  * is the answer: an optional greeting line, the answer on the first line, and
  * then nothing but a signature. Our own copy contains "more info", "yes" and
  * "no" in quotes, so a reply with any quoted text left in it never matches and
- * falls through to the generic path and a person. An opt-out or an explicit
- * rejection is never relabelled.
+ * falls through to the generic path and a person. A line after the answer
+ * that says no, stop or the like ("yes / no more emails") is not a signature,
+ * so that reply goes to a person too. Only an open upstream label (none,
+ * NEEDS_HUMAN, QUESTION, INTERESTED, SEND_INFO) is relabelled: an opt-out, a
+ * rejection, a wrong person, an already-handled note, an auto-reply or a
+ * meeting request keeps its own.
  *
  * Pure: no I/O.
  */
@@ -60,9 +64,17 @@ const ANSWERS = Object.freeze([
 // the bare answer, and a person reads it.
 const MAX_SIGNATURE_LINES = 10;
 const MAX_SIGNATURE_CHARS = 600;
+// A signature never says no, stop or anything like it: a line after the answer
+// with any of these words ("yes / no more emails", "sure / wrong person") is
+// not a bare answer, and a person reads it. Failing closed costs only a
+// manual read.
+const SIGNATURE_REFUSED = /\b(?:no|not|nope|nah|never|stop|stopped|cease|quit|unsubscribe|unsub|remove|removed|opt|optout|list|leave|alone|wrong|longer|left|retired|spam|block|report|dont|don't|do not|cant|can't|cannot|wont|won't|but|however|already|maybe|later|busy|off)\b/i;
 const signatureLike = lines => lines.length <= MAX_SIGNATURE_LINES
   && lines.join('\n').length <= MAX_SIGNATURE_CHARS
-  && lines.every(line => !line.includes('?') && line.split(/\s+/).filter(Boolean).length <= 8 && !/^(?:>|on .+ wrote:?$)/i.test(line));
+  && lines.every(line => !line.includes('?') && line.split(/\s+/).filter(Boolean).length <= 8
+    && !/^(?:>|on .+ wrote:?$)/i.test(line) && !SIGNATURE_REFUSED.test(line.replace(/[’]/g, "'")));
+
+const RELABELLED_UPSTREAM = Object.freeze(['', 'NEEDS_HUMAN', 'QUESTION', 'INTERESTED', 'SEND_INFO']);
 
 /** The bare answer the whole message gives ('more_info' / 'yes' / 'no'), or ''. Pure. */
 function reengagementReplyIntent(text) {
@@ -92,7 +104,9 @@ function metroOf(lead) {
 function overlayReengagementReply({ text = '', lead = {}, classification = '' } = {}) {
   if (!isReengagementStaffingMarked(lead)) return null;
   const upstream = String(classification || '').trim().toUpperCase();
-  if (upstream === 'UNSUBSCRIBE' || upstream === 'NOT_INTERESTED') return null;
+  // Only an open label is relabelled. An opt-out, a rejection, a wrong person,
+  // an already-handled note, an auto-reply or a meeting request keeps its own.
+  if (!RELABELLED_UPSTREAM.includes(upstream)) return null;
   const intent = reengagementReplyIntent(text);
   if (!intent) return null;
   if (intent === INTENT.NO) {
@@ -132,5 +146,5 @@ function reengagementReplyPolicy(lead = {}, policy = {}, { intent = '' } = {}) {
 }
 
 module.exports = {
-  INTENT, reengagementReplyIntent, overlayReengagementReply, reengagementHumanReplyReason, reengagementReplyPolicy,
+  INTENT, RELABELLED_UPSTREAM, reengagementReplyIntent, overlayReengagementReply, reengagementHumanReplyReason, reengagementReplyPolicy,
 };
