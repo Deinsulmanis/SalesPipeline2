@@ -175,7 +175,13 @@ test('the drafter writes only for alert intents, keeps the booking link and turn
 });
 
 // ── reply screen actions ─────────────────────────────────────────────────────
-function screenDeps({ notes = '[MANUAL HOLD]', latestId = 'M1', sendImpl } = {}) {
+// The production send authorization (send-authorization.js): kill switch on,
+// this process is the authorized sender, send lock on.
+const AUTHORIZED_SEND_ENV = Object.freeze({
+  SENDING_ENABLED: 'true', SEND_AUTHORIZED_ENV: 'production', RAILWAY_ENVIRONMENT: 'production',
+  SEND_AUTHORIZED_TOKEN: 'test-token', SEND_WORKER_ROLE: 'outreach-sender', SEND_LOCK_ENABLED: 'true',
+});
+function screenDeps({ notes = '[MANUAL HOLD]', latestId = 'M1', sendImpl, envOverride = {} } = {}) {
   const store = memoryQueue();
   store.rows.set(ACTION, { action_id: ACTION, status: 'pending', lead_id: 'L1', message_id: 'M1', thread_id: 'T1', mailbox_id: 'primary', alert_attempts: 0 });
   const sent = [];
@@ -192,7 +198,7 @@ function screenDeps({ notes = '[MANUAL HOLD]', latestId = 'M1', sendImpl } = {})
     messages: { send: sendImpl || (async request => { sent.push(request); return { data: { id: 'G1', threadId: 'T1' } }; }) },
     drafts: { create: async request => { sent.push({ draft: request }); return { data: { id: 'D1' } }; } },
   } };
-  const deps = { store, gmail, sender: { id: 'primary', email: 'deins@scalelab.example', fromName: 'Deins' }, env: { SENDING_ENABLED: 'true' },
+  const deps = { store, gmail, sender: { id: 'primary', email: 'deins@scalelab.example', fromName: 'Deins' }, env: { ...AUTHORIZED_SEND_ENV, ...envOverride },
     readLead: async () => ({ lead, current: lead, suppressedEmails: new Set() }),
     withGmailProviderSend: async ({ run }) => run(), confirmReservation: async () => ({ ok: true }),
     ownership: () => ({ clientId: 'scalelab' }), recordActivity: async event => activities.push(event), ensureHold: async l => holds.push(l.id) };
@@ -224,6 +230,27 @@ test('Send replies in the same thread with correct In-Reply-To and References, l
   const again = await sendFromReplyScreen({ actionId: ACTION, draftText: 'Hi Pat,\n\nAgain.\n\nDeins', deps });
   assert.equal(again.code, 'not_pending');
   assert.equal(sent.length, 1);
+});
+
+test('Send obeys the kill switch: SENDING_ENABLED=false or an unauthorized process refuses before any read or send', async () => {
+  // Security audit 2026-12-06 (M3).
+  for (const [envOverride, code] of [
+    [{ SENDING_ENABLED: 'false' }, 'sending_disabled'],
+    [{ SENDING_ENABLED: '' }, 'sending_disabled'],
+    [{ RAILWAY_ENVIRONMENT: 'staging' }, 'send_unauthorized'],
+    [{ SEND_LOCK_ENABLED: 'false' }, 'send_lock_required'],
+  ]) {
+    const { deps, sent, store, activities } = screenDeps({ envOverride });
+    let reads = 0;
+    const readLead = deps.readLead;
+    deps.readLead = async id => { reads += 1; return readLead(id); };
+    const result = await sendFromReplyScreen({ actionId: ACTION, draftText: 'Hi Pat,\n\nThanks.\n\nDeins', deps });
+    assert.deepEqual([result.ok, result.code], [false, code], JSON.stringify(envOverride));
+    assert.equal(sent.length, 0);
+    assert.equal(reads, 0);
+    assert.equal(activities.length, 0);
+    assert.equal(store.rows.get(ACTION).status, 'pending', 'the reply stays pending so it can be sent once sending is back on');
+  }
 });
 
 test('Send refuses opted-out leads and newer thread activity; an uncertain send is never retried', async () => {

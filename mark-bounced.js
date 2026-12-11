@@ -1,6 +1,15 @@
 /**
- * One-time cleanup: mark known-bounced addresses as Done.
- * Run once via: node -r dotenv/config mark-bounced.js
+ * Manual cleanup: mark bounced addresses as Done and add them to Suppression.
+ *
+ * DRY RUN IS THE DEFAULT (security audit 2026-12-06, L14). Name the addresses
+ * on the command line; nothing is written without --apply:
+ *
+ *   node mark-bounced.js --email=bounced@example.com --email=other@example.org
+ *   node mark-bounced.js --email=bounced@example.com --apply
+ *
+ * This script writes the ColdEmail sheet directly, so --apply is refused once
+ * Supabase owns canonical writes (SUPABASE_OUTREACH_WRITES=supabase): use the
+ * dashboard then, so the change goes through the canonical store.
  */
 
 require('dotenv').config();
@@ -12,12 +21,13 @@ const TOKEN_PATH     = path.join(__dirname, 'token.json');
 const SPREADSHEET_ID = process.env.SPREADSHEET_ID;
 const SHEET_NAME     = 'ColdEmail';
 
-const KNOWN_BOUNCED = [
-  'user@domain.com',
-  '1k2info@gumdocs.com',
-  'dev@studiothink.com',
-  'columbiainfo@mrcbc.ca',
-];
+const { outreachWriteAuthority } = require('./integrations/outreach-state');
+
+const ARGV  = process.argv.slice(2);
+const APPLY = ARGV.includes('--apply');
+// Addresses come from the command line only; none are kept in the repository.
+const KNOWN_BOUNCED = ARGV.filter(arg => arg.startsWith('--email='))
+  .map(arg => arg.slice('--email='.length).trim()).filter(Boolean);
 
 const oauth2Client = new google.auth.OAuth2(
   process.env.GOOGLE_CLIENT_ID,
@@ -88,6 +98,17 @@ async function addSuppression(email, company, known) {
 }
 
 async function run() {
+  if (!KNOWN_BOUNCED.length) {
+    console.error('Name at least one address: node mark-bounced.js --email=bounced@example.com [--apply]');
+    process.exitCode = 2;
+    return;
+  }
+  if (APPLY && outreachWriteAuthority() === 'supabase') {
+    console.error('Refusing --apply: Supabase owns canonical lead writes, and this script writes the '
+      + 'ColdEmail sheet directly. Mark the bounce from the dashboard instead.');
+    process.exitCode = 2;
+    return;
+  }
   if (!SPREADSHEET_ID) throw new Error('SPREADSHEET_ID missing from .env');
   loadToken();
 
@@ -107,6 +128,13 @@ async function run() {
 
   if (!targets.length) {
     console.log('No matching leads found for known-bounced list.');
+    return;
+  }
+
+  if (!APPLY) {
+    console.log(`DRY RUN: ${targets.length} lead(s) would be marked as bounced:`);
+    for (const lead of targets) console.log(`  ${lead.email} (${lead.company || '—'}) — row ${lead._row}`);
+    console.log('\nNothing was written. Re-run with --apply to mark them.');
     return;
   }
 

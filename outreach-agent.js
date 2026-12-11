@@ -147,7 +147,7 @@ const { manualHoldReleased, applyHoldToNotes, applyResumeToNotes, stageRequiresH
 const {
   evaluateStageSequence, buildSequenceEmail, sequenceStepEventId, SEQUENCE_EVENTS,
   resolveSequenceThread, provenSequenceSenderId, automaticEnrollmentDecision,
-  automaticEnrollmentEventId, deriveSequenceState,
+  automaticEnrollmentEventId, deriveSequenceState, sequenceComplianceError,
 } = require('./integrations/stage-sequences');
 const {
   GENERIC_SEQUENCE_ID, genericConfig, genericEligibility, genericJourneyThread,
@@ -360,6 +360,17 @@ const SENT_STAGE  = process.env.SENT_STAGE  || 'Contacted';   // stage the agent
 const FROM_EMAIL  = process.env.FROM_EMAIL;                   // must be the authed Google account
 const FROM_NAME   = process.env.FROM_NAME || 'ScaleLab AI';
 const MAILING_ADDRESS   = process.env.MAILING_ADDRESS || 'ScaleLab AI, New Westminster, BC';
+// Sender identity for the stage-sequence footer (audit M9). An empty identity
+// makes buildSequenceEmail refuse, so a missing COMMERCIAL_MAILING_ADDRESS
+// blocks the follow-up instead of sending it without an address.
+function sequenceComplianceIdentity() {
+  try {
+    const identity = staffingSenderIdentity();
+    return { companyName: identity.companyName, mailingAddress: identity.mailingAddress };
+  } catch {
+    return {};
+  }
+}
 const SIGNATURE_NAME    = process.env.SIGNATURE_NAME    || 'Deins Ulmanis';
 const SIGNATURE_COMPANY = process.env.SIGNATURE_COMPANY || 'ScaleLabAi';
 const SIGNATURE_SITE    = process.env.SIGNATURE_SITE    || 'scalelabai.ca';
@@ -1062,21 +1073,29 @@ function fromNameForSender(sender) {
   return client.isDefault ? FROM_NAME : (client.senderIdentity?.fromName || client.displayName);
 }
 
+// A header value must stay on its own line. Inbound Subject, Message-ID and
+// References values are copied into replies, so a CR or LF in one could add a
+// header (for example Bcc:). Line breaks become spaces, which is also how a
+// folded header unfolds (security audit M11).
+function headerLine(value) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ');
+}
+
 function toRawMessage({ to, subject, body, html, inReplyTo, references, messageId, fromEmail = FROM_EMAIL, fromName = FROM_NAME, extraHeaders = [] }) {
   const alternative = html ? require('./integrations/email-alternative').buildMultipartAlternative(body, html) : null;
   const headers = [
-    `From: ${fromName} <${fromEmail}>`,
-    `To: ${to}`,
-    `Subject: ${encodeHeaderValue(subject)}`,
+    `From: ${headerLine(fromName)} <${headerLine(fromEmail)}>`,
+    `To: ${headerLine(to)}`,
+    `Subject: ${encodeHeaderValue(headerLine(subject))}`,
     'MIME-Version: 1.0',
     alternative ? `Content-Type: ${alternative.contentType}` : 'Content-Type: text/plain; charset="UTF-8"',
   ];
   for (const header of extraHeaders) {
-    if (header) headers.push(header);
+    if (header) headers.push(headerLine(header));
   }
-  if (inReplyTo) headers.push(`In-Reply-To: ${inReplyTo}`);
-  if (references) headers.push(`References: ${references}`);
-  if (messageId) headers.push(`Message-ID: ${messageId}`);
+  if (inReplyTo) headers.push(`In-Reply-To: ${headerLine(inReplyTo)}`);
+  if (references) headers.push(`References: ${headerLine(references)}`);
+  if (messageId) headers.push(`Message-ID: ${headerLine(messageId)}`);
   const msg = headers.join('\r\n') + '\r\n\r\n' + (alternative ? alternative.body : body);
   return Buffer.from(msg)
     .toString('base64')
@@ -5422,8 +5441,14 @@ async function runStageSequencePass(allLeads, {
       return;
     }
     if (!verifiedThread.ok && !freshThreadAllowed) { console.warn(`[StageSeq] ${boardLead.email} blocked: ${verifiedThread.reason}`); return; }
-    const built = buildSequenceEmail(verdict.sequenceId, step, boardLead, { thread: verifiedThread });
+    const built = buildSequenceEmail(verdict.sequenceId, step, boardLead, {
+      thread: verifiedThread, compliance: sequenceComplianceIdentity(),
+    });
     if (built.error) { console.warn(`[StageSeq] ${built.error}`); return; }
+    // Security audit 2026-12-06, M9: never send a commercial follow-up without
+    // the postal address and opt-out line.
+    const complianceGap = sequenceComplianceError(built.body);
+    if (complianceGap) { console.warn(`[StageSeq] ${boardLead.email} blocked: ${complianceGap}`); return; }
     built.messageId = sequenceRfcMessageId(eventId, sender.email);
 
     // Gmail is the durable delivery ledger. A deterministic RFC Message-ID lets
@@ -5533,6 +5558,7 @@ async function runStageSequencePass(allLeads, {
       result = await sendEmail({
         lead: twin || boardLead, to: boardLead.email.trim(), subject: built.subject, body: built.body,
         sender, messageId: built.messageId, sendAction,
+        extraHeaders: commercialListUnsubscribeHeaders({ fromEmail: sender.email || FROM_EMAIL }),
         ...(built.replyToThread ? {
           threadId: built.threadId,
           inReplyTo: built.inReplyTo || undefined,

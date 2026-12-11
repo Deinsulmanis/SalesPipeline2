@@ -116,7 +116,11 @@ async function getJson(url, config, timeoutMs = REQUEST_TIMEOUT_MS) {
   }
 }
 
-const quote = value => `"${String(value).split('"').join('')}"`;
+// Inside in.(...) lists and or=(...) trees PostgREST parses double quotes. Each
+// element is also percent-encoded (security audit 2026-12-06, L17), so `&`, `#`,
+// `+` and `%` reach PostgREST literally, and a backslash (its escape character
+// inside quotes) is escaped.
+const quote = value => encodeURIComponent(`"${String(value).split('"').join('').split('\\').join('\\\\')}"`);
 
 /**
  * Canonical activity for one lead, from the mirror.

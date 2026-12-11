@@ -250,12 +250,17 @@ test('collector path: every method but POST is a bare 405 before dashboard auth;
   });
 });
 
-test('server.js: Smartlead webhook and collector before the JSON parser and dashboard auth; mark routes after auth', () => {
+test('server.js: Smartlead webhook and collector before dashboard auth and the JSON parser; mark routes after both', () => {
+  // Security audit 2026-12-06 (L1): the global JSON parser now sits right
+  // after dashboard auth, so unauthenticated bodies are never parsed. The
+  // public webhook and collector still come before both, and there is exactly
+  // one global JSON parser.
   const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').replace(/\r\n/g, '\n');
   const smartlead = server.indexOf("app.post('/api/webhooks/smartlead', express.raw(");
   const collector = server.indexOf('registerLandingCollectorRoute(app)');
   const json = server.indexOf("app.use(express.json({ limit: '10mb' }))");
   const auth = server.indexOf('app.use(requireAuth);');
   const mark = server.indexOf('registerLandingInternalMarkRoutes(app, requireAuth');
-  assert.ok(smartlead > 0 && smartlead < collector && collector < json && json < auth && auth < mark);
+  assert.ok(smartlead > 0 && smartlead < collector && collector < auth && auth < json && json < mark);
+  assert.equal(server.split("app.use(express.json(").length - 1, 1);
 });

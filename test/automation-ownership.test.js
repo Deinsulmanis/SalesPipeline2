@@ -117,7 +117,7 @@ test('10. a suppressed lead owns nothing and can never send', () => {
 });
 
 test('11. an invalid identity blocks everything, before any other judgement', () => {
-  const o = own({ ...COLD, email: '-687-1887silverspringsspa@gmail.com' });
+  const o = own({ ...COLD, email: '-555-0100examplespa@example.com' });
   assert.equal(o.owner, OWNER.NONE);
   assert.equal(o.blockedBy, BLOCKED_BY.INVALID_IDENTITY);
   // Even if it would otherwise look like an ordinary cold lead.

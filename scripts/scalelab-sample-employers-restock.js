@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 // Weekly sample-employer restock, runnable by hand:
-//   node scripts/scalelab-sample-employers-restock.js [--max 300]
+//   node scripts/scalelab-sample-employers-restock.js --apply [--max 300]
+// Without --apply the command line only says what it would do (audit L14).
+// The weekly server job calls runRestock() directly and is unaffected.
 // Demand-first: states where Campaign 3 agencies wait on fewer than 5 listable
 // employers go first. Tops each state up to 10 employers with 2+ roles from the
 // pool, and adds new direct employers from main-city job searches when a state
@@ -23,7 +25,12 @@ async function runRestock({ env = process.env, maxChecks = 300, log = console.wa
 if (require.main === module) {
   const at = process.argv.indexOf('--max');
   const maxChecks = at > 0 ? Number(process.argv[at + 1]) || 300 : 300;
-  runRestock({ maxChecks }).then(summary => console.log(JSON.stringify(summary)))
-    .catch(error => { console.error(error.message); process.exitCode = 1; });
+  if (!process.argv.includes('--apply')) {
+    console.log(`DRY RUN: would make up to ${maxChecks} GetLeads search_jobs call(s) and update `
+      + 'sample_employers check fields. Nothing was called or written. Re-run with --apply.');
+  } else {
+    runRestock({ maxChecks }).then(summary => console.log(JSON.stringify(summary)))
+      .catch(error => { console.error(error.message); process.exitCode = 1; });
+  }
 }
 module.exports = { runRestock };

@@ -207,6 +207,16 @@ test('in.(...) batch reads are unchanged and still resolve every id', () => with
   assert.match(db.requests[0].url, /lead_id=in\.\(/);
 }));
 
+test('in.(...) elements are percent-encoded: + & # stay literal and add no term (audit L17)', () => withDouble(async (db, env) => {
+  const result = await batchGetOutreachLeads(['a+b&c#d', 'ce-1', 'ce-1&lead_id=eq.ce-2', 'x\\y'], { env });
+  assert.equal(result.ok, true, result.reason);
+  assert.deepEqual([...result.byId.keys()].sort(), ['a+b&c#d', 'ce-1'], 'the odd id resolves; the hostile one adds nothing');
+  for (const request of db.requests) {
+    const terms = request.params.map(([name]) => name).filter(name => !['select', 'limit'].includes(name));
+    assert.deepEqual(terms, ['lead_id'], `exactly one filter term: ${request.url}`);
+  }
+}, { rows: [...LEADS, { lead_id: 'a+b&c#d', email: 'odd@example.com', stage: 'Queued', email_status: '', email_step: '' }] }));
+
 test('a hostile value stays one literal: it matches nothing and adds no filter term', () => withDouble(async (db, env) => {
   for (const hostile of ['ce-1","ce-2', 'ce-1&lead_id=eq.ce-2', 'ce-1&or=(lead_id.eq.ce-2)', 'ce-1,ce-2', 'ce-1#']) {
     const byId = await getOutreachLeadById(hostile, { env });

@@ -51,8 +51,38 @@ function createAuthAttemptGuard({
   maxFailures = 10,
   blockMs = 10 * 60 * 1000,
   now = () => Date.now(),
+  // Security audit 2026-12-06, L4: the map is bounded and swept, so a flood of
+  // distinct client keys cannot grow it without limit, and a burst of failures
+  // across all clients is logged once per window. There is deliberately no
+  // global lockout: that would let an attacker lock the owner out.
+  maxKeys = 10000,
+  globalAlertFailures = 100,
+  log = message => console.warn(message),
 } = {}) {
   const attempts = new Map();
+  let globalWindowStart = now();
+  let globalFailures = 0;
+  let globalAlerted = false;
+
+  function sweep() {
+    for (const key of [...attempts.keys()]) prune(key);
+    // Still over the bound: drop the oldest entries (Map keeps insertion order).
+    while (attempts.size > maxKeys) attempts.delete(attempts.keys().next().value);
+  }
+
+  function countGlobalFailure() {
+    if (now() - globalWindowStart >= windowMs) {
+      globalWindowStart = now();
+      globalFailures = 0;
+      globalAlerted = false;
+    }
+    globalFailures += 1;
+    if (!globalAlerted && globalFailures >= globalAlertFailures) {
+      globalAlerted = true;
+      log(`[auth] ${globalFailures} failed dashboard logins across ${attempts.size} client(s) in the last `
+        + `${Math.round(windowMs / 60000)} min; possible password guessing`);
+    }
+  }
 
   function prune(key) {
     const rec = attempts.get(key);
@@ -79,6 +109,8 @@ function createAuthAttemptGuard({
     rec.count += 1;
     if (rec.count >= maxFailures) rec.blockedUntil = now() + blockMs;
     attempts.set(key, rec);
+    countGlobalFailure();
+    if (attempts.size > maxKeys) sweep();
     return inspect(key);
   }
 
@@ -86,7 +118,7 @@ function createAuthAttemptGuard({
     attempts.delete(key);
   }
 
-  return { inspect, recordFailure, recordSuccess };
+  return { inspect, recordFailure, recordSuccess, size: () => attempts.size };
 }
 
 function createRequireAuth(options = {}) {

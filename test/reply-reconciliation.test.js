@@ -150,7 +150,7 @@ test('a human saying a colleague is "back in the office" is NOT a closure', () =
 // ── Identity: fail closed ───────────────────────────────────────────────────
 
 test('Silver Springs: a malformed identity is never reconciled', () => {
-  const row = lead('silver', { email: '-687-1887silverspringsspa@gmail.com', notes: '[REPLY: Interested]' });
+  const row = lead('silver', { email: '-555-0100examplespa@example.com', notes: '[REPLY: Interested]' });
   const plan = planOne(row, [msg({ from: row.email, body: 'Yes please send pricing' })]);
   assert.equal(plan.status, RECONCILE_STATUS.IDENTITY_UNUSABLE);
   assert.equal(plan.proposedEvent, null);
@@ -258,15 +258,16 @@ test('the scrape-time sanitizer now rejects phone-bleed addresses', () => {
     'enrichment must use the canonical rule, not a private copy');
   assert.match(src, /if \(classifyLeadEmail\(e\) !== 'CLEAN'\) return false;/);
 
-  // The seven real production values that slipped through the old check.
+  // Synthetic versions of the seven production values that slipped through the
+  // old check (same shapes; real addresses are not kept in the repository).
   for (const email of [
-    '780-278-0669info@merakimedicalaesthetics.com',
-    '0939information@refinemedispa.ca',
-    '1k2info@gumdocs.com',
-    '2828info@f1skinlab.ca',
-    '7321info.van@ertclinic.ca',
-    '800-7297info@clearcomplexionsco.ca',
-    '-687-1887silverspringsspa@gmail.com',
+    '780-555-0100info@aesthetics-example.com',
+    '0939information@medispa-example.ca',
+    '1k2info@docs-example.com',
+    '2828info@skinlab-example.ca',
+    '7321info.van@clinic-example.ca',
+    '800-5550info@complexions-example.ca',
+    '-555-0100examplespa@example.com',
   ]) {
     assert.notEqual(classifyLeadEmail(email), 'CLEAN', `${email} must be rejected`);
     // The OLD rule only rejected a non-alphanumeric first character, which is

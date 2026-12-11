@@ -12,14 +12,17 @@
  * Idempotent: emails already on the tab are skipped, so re-running is safe.
  * Read-only against ColdEmail; only ever APPENDS to Suppression.
  *
- *   node migrate-suppression.js            # perform the backfill
- *   node migrate-suppression.js --dry      # report what it would add, write nothing
+ * DRY RUN IS THE DEFAULT (security audit 2026-12-06, L14):
+ *
+ *   node migrate-suppression.js            # report what it would add, write nothing
+ *   node migrate-suppression.js --apply    # perform the backfill
  */
 'use strict';
 require('dotenv').config();
 const { google } = require('googleapis');
 
-const DRY = process.argv.includes('--dry');
+// --dry is still accepted; without --apply nothing is written either way.
+const DRY = !process.argv.includes('--apply') || process.argv.includes('--dry');
 const CE_SHEET  = 'ColdEmail';
 const SUP_SHEET = 'Suppression';
 const SUP_HEADER = ['email', 'reason', 'company', 'suppressedAt', 'source'];
@@ -77,7 +80,7 @@ const auth = new google.auth.GoogleAuth({
   toAdd.forEach(r => console.log(`   + ${r[0].padEnd(38)} ${r[1].padEnd(12)} ${r[2]}`));
 
   if (!toAdd.length) { console.log('\nNothing to migrate.'); return; }
-  if (DRY) { console.log('\n[dry] no rows written.'); return; }
+  if (DRY) { console.log('\n[dry] no rows written. Re-run with --apply to append them.'); return; }
 
   await s.spreadsheets.values.append({
     spreadsheetId: SID, range: `${SUP_SHEET}!A:E`,

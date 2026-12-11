@@ -6,6 +6,7 @@
 const { evaluateFreshSendSafety } = require('./send-safety-revalidate');
 const { hasPlaceholder, replyHeaders, buildReplyRaw } = require('./scalelab-fast-reply');
 const { outboundEventId } = require('./human-outbound');
+const { sendAuthorization } = require('./send-authorization');
 
 const refused = (code, reason) => ({ ok: false, code, reason: reason || code });
 const headerOf = (message, name) => (message?.payload?.headers || []).find(h => String(h.name).toLowerCase() === name.toLowerCase())?.value || '';
@@ -33,6 +34,12 @@ async function sendFromReplyScreen({ actionId, draftText, deps }) {
   const text = String(draftText || '').replace(/\r/g, '').trim();
   if (!text) return refused('empty_draft');
   if (hasPlaceholder(text)) return refused('placeholder_present', 'replace every [FILL: ...] before sending');
+  // The process-wide send authorization cold sends already pass (security
+  // audit M3): SENDING_ENABLED=false stops this Send too. Only the kill switch
+  // and the env binding apply here, not the cold quota or send calendar, so a
+  // reply is never held back by cold-send limits.
+  const authorization = sendAuthorization(deps.env || process.env);
+  if (!authorization.allowed) return refused(authorization.code, authorization.reason);
   const row = await store.get(actionId);
   if (!row || row.status !== 'pending') return refused('not_pending', 'this reply is no longer pending');
   if (!sender || sender.id !== row.mailbox_id) return refused('sender_unavailable', 'the original inbox is not available');

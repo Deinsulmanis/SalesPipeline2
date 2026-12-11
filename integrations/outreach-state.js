@@ -461,8 +461,11 @@ async function selectLeads(query, { env = process.env, timeoutMs = REQUEST_TIMEO
 const eqFilter = value => `eq.${encodeURIComponent(String(value))}`;
 
 // Inside an in.(...) list, and only there, PostgREST DOES parse double quotes:
-// they delimit an element that contains a comma or a parenthesis.
-const quote = value => `"${String(value).split('"').join('')}"`;
+// they delimit an element that contains a comma or a parenthesis. The element
+// is also percent-encoded (security audit 2026-12-06, L17), so `&`, `#`, `+`
+// and `%` reach PostgREST literally, and a backslash (its escape character
+// inside quotes) is escaped.
+const quote = value => encodeURIComponent(`"${String(value).split('"').join('').split('\\').join('\\\\')}"`);
 
 async function getOutreachLeadById(id, options = {}) {
   if (!String(id || '').trim()) return { ok: false, lead: null, reason: 'no lead id supplied' };

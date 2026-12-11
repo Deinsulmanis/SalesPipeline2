@@ -1392,7 +1392,10 @@ test('lead state for the sweep is read from canonical Supabase only, narrowly, a
     assert.deepEqual([result.byId.get('A').id, result.byId.get('A').contactName, result.byId.get('A').notes, result.byId.get('A').clientId], ['A', 'Anna Lee', '[MANUAL HOLD]', 'scalelab']);
     assert.equal(requests.length, 1, 'one request for the whole set');
     assert.ok(requests[0].includes(`select=${LEAD_STATE_COLUMNS.join(',')}`) && !requests[0].includes('campaign_notes'), 'never the sealed profile');
-    assert.ok(requests[0].includes('lead_id=in.("A","B")'));
+    // Pin narrowed (security audit 2026-12-06, L17): in.(...) elements are now
+    // percent-encoded, so compare the decoded query. The id list is unchanged.
+    assert.ok(requests[0].includes('lead_id=in.(%22A%22,%22B%22)'));
+    assert.ok(decodeURIComponent(requests[0]).includes('lead_id=in.("A","B")'));
     // Unless Supabase is the authority the read is refused: it cannot decide from a mirror.
     for (const env of [{ ...canonical, SUPABASE_OUTREACH_MODE: 'dual' }, { ...canonical, SUPABASE_OUTREACH_WRITES: 'sheets' }, {}]) {
       const refused = await readCanonicalLeadStates(['A'], { env });

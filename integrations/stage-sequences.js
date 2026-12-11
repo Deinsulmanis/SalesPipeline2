@@ -36,6 +36,7 @@ const {
   GENERIC_SEQUENCE_ID, GENERIC_LABEL, genericConfig, renderGenericCopy,
 } = require('./generic-reengagement');
 const GENERIC_CONFIG = genericConfig();
+const { isValidCommercialMailingAddress } = require('./staffing-compliance');
 
 // ── TIMING ──────────────────────────────────────────────────────────────────
 // Every delay in one place. Business days, matching the Hot conversation clock —
@@ -734,9 +735,33 @@ const SEQUENCE_COPY = Object.freeze({
   ],
 });
 
+// ── COMPLIANCE FOOTER ───────────────────────────────────────────────────────
+// Security audit 2026-12-06, M9: these follow-ups are commercial email, so each
+// one carries the sender's name, a valid postal mailing address and an opt-out
+// line (CAN-SPAM 15 U.S.C. 7704(a)(3)-(5); CASL). The caller supplies the
+// identity (options.compliance) so this module stays pure; the agent resolves
+// it from COMMERCIAL_MAILING_ADDRESS and refuses the send when it is missing.
+const SEQUENCE_OPT_OUT_LINE = 'This is a commercial email. Reply "unsubscribe" and I\'ll remove you right away.';
+
+function sequenceComplianceFooter(identity = {}) {
+  const company = String(identity.companyName || '').trim();
+  const address = String(identity.mailingAddress || '').trim();
+  if (!company || !isValidCommercialMailingAddress(address)) {
+    return { error: 'sequence email needs a sender name and a valid postal mailing address (COMMERCIAL_MAILING_ADDRESS); not sending without the compliance footer' };
+  }
+  return { footer: `---\n${company}\n${address}\n${SEQUENCE_OPT_OUT_LINE}` };
+}
+
+/** Null when the body carries the opt-out line; otherwise why it may not be sent. */
+function sequenceComplianceError(body) {
+  return String(body || '').includes(SEQUENCE_OPT_OUT_LINE)
+    ? null : 'sequence email is missing the commercial notice and unsubscribe line';
+}
+
 /**
  * Build the exact email for one step. Pure and deterministic, so the dry-run
- * preview and the sender produce byte-identical output.
+ * preview and the sender produce byte-identical output when both pass the same
+ * options.compliance identity.
  */
 function buildSequenceEmail(sequenceId, step, lead = {}, options = {}) {
   const allowed = sequenceAllowedForLead(sequenceId, lead);
@@ -766,9 +791,15 @@ function buildSequenceEmail(sequenceId, step, lead = {}, options = {}) {
   const thread = !freshOnly && options.thread && String(options.thread.threadId || '').trim()
     ? options.thread : null;
   const subject = thread ? built.subjectThread : built.subjectFresh;
+  let body = built.body;
+  if (options.compliance) {
+    const compliance = sequenceComplianceFooter(options.compliance);
+    if (compliance.error) return { error: compliance.error };
+    body = `${String(body).replace(/\s+$/, '')}\n\n${compliance.footer}`;
+  }
   return {
     sequenceId, step, subject,
-    body: built.body,
+    body,
     replyToThread: Boolean(thread),
     threadId: thread ? thread.threadId : '',
     inReplyTo: thread ? (thread.rfcMessageId || '') : '',
@@ -787,6 +818,7 @@ module.exports = {
   INBOUND_REPLY_EVENTS, HUMAN_INTERVENTION_EVENTS, BOOKING_EVENTS,
   hasManualHold, stageSequenceSuppressionReason, sequenceStopReason,
   deriveSequenceState, nextStepDueAt, evaluateStageSequence, sequenceStepEventId,
-  SEQUENCE_COPY, buildSequenceEmail, resolveSequenceThread, provenSequenceSenderId,
+  SEQUENCE_COPY, buildSequenceEmail,
+  SEQUENCE_OPT_OUT_LINE, sequenceComplianceFooter, sequenceComplianceError, resolveSequenceThread, provenSequenceSenderId,
   automaticEnrollmentDecision, automaticEnrollmentEventId, sequenceAllowedForLead,
 };

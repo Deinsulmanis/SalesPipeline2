@@ -102,8 +102,8 @@ test('6. a stage never manufactures a positive classification either', () => {
 });
 
 test('7. a malformed identity cannot manufacture reply evidence', () => {
-  // The real production value, which an import fused a phone number onto.
-  const bad = '-687-1887silverspringsspa@gmail.com';
+  // Synthetic, shaped like a real production value: an import fused a phone number onto it.
+  const bad = '-555-0100examplespa@example.com';
   assert.ok(!isUsableReplyIdentity(bad));
   assert.match(malformedEmailReason(bad), /punctuation/);
   const lead = { id: 's1', email: bad, stage: 'Unsubscribed', emailStatus: 'replied', notes: '[REPLY: Interested]' };

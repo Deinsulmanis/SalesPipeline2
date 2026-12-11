@@ -17,7 +17,7 @@ const { SmartleadOutreachProvider } = require('./integrations/outreach-providers
 const { verifySignature, verifySharedSecret, normalizeEvent } = require('./integrations/smartlead-events');
 const { leadEligibility } = require('./integrations/outreach-policy');
 const { buildEventKey, buildMappingKey, mappingMatchesEvent, normalizeEmail, canApplyProviderTransition, safeAuditPayload, executeEventAttempt, KeyedLock, fetchAllCampaignLeads, aggregateProviderStats, reconciliationHealth, admitSmartleadWebhook, suppressionFromProviderStatus } = require('./integrations/smartlead-safety');
-const { createRequireAuth } = require('./integrations/dashboard-auth');
+const { createRequireAuth, timingSafeEqualString } = require('./integrations/dashboard-auth');
 const { assertSendAuthorized } = require('./integrations/send-authorization');
 const { guardProviderSend } = require('./integrations/send-safety-revalidate');
 const { withOutboundReservation, confirmOutboundReservation, confirmReconciledReservation, sendLockHealth, listUnresolvedReservations, getOutboundReservation, markReservationReconciliationRequired } = require('./integrations/send-lock');
@@ -41,6 +41,15 @@ const { parseRegistry: parseGmailInboxRegistry,
   credentialsFor: gmailInboxCredentialsFor, withDefaultInboxes, parseRuntimeOverlay,
   verifyInbox: verifyGmailInbox, verifyMailboxAccess, isStaffingOnlySender } = require('./integrations/gmail-inbox-registry');
 const { configuredSenders, observableSenders, senderCountsToday, successfulSendCountToday } = require('./integrations/gmail-sender-routing');
+// Security audit 2026-12-06, M5: in production, mask lead email addresses in
+// everything this process writes to its logs, including relayed agent output.
+// Our own sender domains stay readable. The dashboard run log is unchanged.
+// See integrations/log-redaction.js; LOG_EMAIL_REDACTION=off disables it.
+{
+  let keepEmails = [];
+  try { keepEmails = configuredSenders().map(sender => sender.email); } catch { keepEmails = []; }
+  require('./integrations/log-redaction').installStreamRedaction({ keepEmails });
+}
 // ScaleLab fast reply mode (owner alerts + reply screen). Flags default OFF.
 const { fastReplyConfig, inActiveHours } = require('./integrations/scalelab-fast-reply');
 const { createReplyQueueStore } = require('./integrations/scalelab-reply-queue-store');
@@ -76,7 +85,7 @@ const {
   mirrorOutreachLeadsInBackground, mirrorOutreachLeadFieldsInBackground, outreachStateMode,
   applyLeadChange, applyLeadChanges, outreachWriteDiagnostics,
   readOutreachCorpus, sheetsFallbackAllowed, outreachWriteAuthority, outreachCorpusReadStats,
-  readCanonicalLead, readCanonicalOutreachRecipient, readCanonicalLeadStates,
+  readCanonicalLead, readCanonicalOutreachRecipient, readCanonicalLeadStates, mergeNotesPatch,
 } = require('./integrations/outreach-state');
 // HeyReach (LinkedIn) for ScaleLab. Off unless HEYREACH_ENABLED is exactly "true".
 const heyreachRoutes = require('./integrations/heyreach-routes');
@@ -297,6 +306,13 @@ const { latestResponseAt, isResponseEvidence } = require('./integrations/prospec
 const SENDING_ENABLED = () => process.env.SENDING_ENABLED === 'true';
 
 const app = express();
+// Security audit 2026-12-06: no framework banner, baseline security headers on
+// every response (L5). See integrations/http-hardening.js.
+const httpHardening = require('./integrations/http-hardening');
+const publicRouteGuard = require('./integrations/public-route-guard');
+app.disable('x-powered-by');
+app.use(httpHardening.securityHeaders);
+const spawnedJobs = httpHardening.createSingleFlight();
 // Smartlead signs the exact request bytes. This public route must be registered
 // before the global JSON parser and dashboard authentication middleware.
 app.post('/api/webhooks/smartlead', express.raw({ type: 'application/json', limit: '1mb' }), handleSmartleadWebhook);
@@ -326,10 +342,22 @@ main{max-width:420px;padding:32px 24px;text-align:center}h1{font-size:22px;margi
 const landingCollectorRoutes = require('./integrations/landing-collector-route');
 const { runLandingReconciliation } = require('./integrations/landing-attribution-reconcile');
 const landingCollector = landingCollectorRoutes.registerLandingCollectorRoute(app);
-app.use(express.json({ limit: '10mb' }));
+// The JSON body parser is mounted after dashboard authentication (below), so
+// an unauthenticated request never has its body parsed (audit L1). The public
+// routes between here and there are GET-only and read no body.
 
 // ── PROPOSAL OPEN TRACKING (public — no auth) ─────────────────────────────────
 const BOT_PATTERNS = /curl|wget|python|java|go-http|axios|node-fetch|spider|crawler|bot|preview|scan|mimecast|barracuda|proofpoint|cloudmark|symantec/i;
+
+// Abuse limits for these public routes (security audit M10). The visitor always
+// gets the same redirect or pixel; only the Sheets write behind it is skipped
+// once a client (or everyone together) is over the limit.
+const trackingAppendLimiter = publicRouteGuard.createAppendLimiter();
+function trackingAppendAllowed(req, route) {
+  if (trackingAppendLimiter.allow(publicRouteGuard.limiterKey(req))) return true;
+  console.warn(`[${route}] tracking write skipped: rate limit`);
+  return false;
+}
 
 app.get('/p', (req, res) => {
   // String() guards against ?company=a&company=b, which Express parses as an array.
@@ -373,6 +401,8 @@ app.get('/p', (req, res) => {
     console.warn(`[/p] No resolvable company — not logging open. url: ${req.originalUrl} ip: ${clientIp}`);
     return res.redirect(302, dest);
   }
+
+  if (!trackingAppendAllowed(req, '/p')) return res.redirect(302, dest);
 
   const row = [new Date().toISOString(), company, niche, id, clientIp, ua];
 
@@ -421,6 +451,21 @@ function openKey(company) {
 // MUST stay in sync with proposalToken() in outreach-agent.js.
 const proposalToken = id => crypto.createHash('sha1').update(String(id)).digest('hex').slice(0, 10);
 
+// token -> lead, built from one read of columns A:F and reused (audit M10): a
+// known token is served from memory, and unknown tokens can trigger at most
+// one sheet read a minute instead of one per request.
+const proposalTokenIndex = publicRouteGuard.createTokenIndex({
+  load: async () => {
+    const resp = await sheets().spreadsheets.values.get({
+      spreadsheetId: SPREADSHEET_ID,
+      range:         `${CE_SHEET_NAME}!A:F`,   // A=id B=company C=contactName F=tradeType
+    });
+    return (resp.data.values || []).slice(1)
+      .filter(r => r[0])
+      .map(r => ({ token: proposalToken(r[0]), lead: { id: r[0], company: r[1] || '', contactName: r[2] || '', tradeType: r[5] || '' } }));
+  },
+});
+
 // Token-style proposal links: /p/<token> (additive — the query-param route
 // above keeps serving links already in circulation). Resolves the token to the
 // lead by hashing column A, logs the open with the SAME cleaned company the
@@ -441,14 +486,11 @@ app.get('/p/:token', async (req, res) => {
   let lead = null;
 
   try {
-    const resp = await sheets().spreadsheets.values.get({
-      spreadsheetId: SPREADSHEET_ID,
-      range:         `${CE_SHEET_NAME}!A:F`,   // A=id B=company C=contactName F=tradeType
-    });
-    const rows = (resp.data.values || []).slice(1);
-    const hit  = rows.find(r => r[0] && proposalToken(r[0]) === token);
+    // Every real token is 10 lowercase hex characters; anything else is unknown
+    // without touching the sheet.
+    const hit = publicRouteGuard.isProposalTokenShape(token) ? await proposalTokenIndex.resolve(token) : null;
     if (hit) {
-      lead = { id: hit[0], company: cleanCompanyName(hit[1] || ''), contactName: hit[2] || '', tradeType: hit[5] || '' };
+      lead = { id: hit.id, company: cleanCompanyName(hit.company || ''), contactName: hit.contactName || '', tradeType: hit.tradeType || '' };
       const url = new URL(proposalBase);
       const fwd = new URLSearchParams();
       if (lead.company)     fwd.set('company', lead.company);
@@ -460,10 +502,10 @@ app.get('/p/:token', async (req, res) => {
       url.search = fwd.toString();
       dest = url.toString();
     } else {
-      console.warn(`[/p/:token] Unknown token "${token}" — redirecting to bare page. ip: ${clientIp}`);
+      console.warn(`[/p/:token] Unknown token "${token.slice(0, 40).replace(/[^\w-]/g, '?')}" — redirecting to bare page.`);
     }
   } catch (e) {
-    console.warn(`[/p/:token] Resolution failed for "${token}": ${e.message} — redirecting to bare page.`);
+    console.warn(`[/p/:token] Resolution failed for "${token.slice(0, 40).replace(/[^\w-]/g, '?')}": ${e.message} — redirecting to bare page.`);
   }
 
   if (!lead) return res.redirect(302, dest);
@@ -476,6 +518,7 @@ app.get('/p/:token', async (req, res) => {
     console.warn(`[/p/:token] Bot skipped — company: ${lead.company}, ua: ${ua}`);
     return res.redirect(302, dest);
   }
+  if (!trackingAppendAllowed(req, '/p/:token')) return res.redirect(302, dest);
 
   const row = [new Date().toISOString(), lead.company, lead.tradeType || 'Unknown', lead.id, clientIp, ua];
   sheets().spreadsheets.values.append({
@@ -526,6 +569,8 @@ app.get('/engaged', (req, res) => {
     return sendPixel();
   }
 
+  if (!trackingAppendAllowed(req, '/engaged')) return sendPixel();
+
   const row = [new Date().toISOString(), company, niche, signal, clientIp, ua];
 
   sheets().spreadsheets.values.append({
@@ -547,14 +592,20 @@ app.get('/engaged', (req, res) => {
 function readinessTokenAuthorized(header) {
   const expected = String(process.env.GMAIL_READINESS_TOKEN || '');
   const supplied = String(header || '').replace(/^Bearer\s+/i, '');
-  return Boolean(expected && supplied && expected.length === supplied.length
-    && crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(supplied)));
+  // Byte-length-independent comparison: never throws on non-ASCII input and
+  // reveals nothing about the expected length (audit L2).
+  return Boolean(expected && supplied && timingSafeEqualString(supplied, expected));
 }
 const requireAuth = createRequireAuth({
   bypass: req => req.path.startsWith('/api/internal/gmail-')
     && readinessTokenAuthorized(req.headers.authorization || ''),
 });
 app.use(requireAuth);
+// Refuse state-changing requests another website's page made with the
+// operator's cached Basic credentials (audit M2). Same-origin dashboard calls,
+// scripts and server-to-server callers are unaffected.
+app.use(httpHardening.createCrossSiteGuard({ sideEffectGets: ['/api/ops/send-audit'] }));
+app.use(express.json({ limit: '10mb' }));
 // Isolated research previews only: no Sheets writes, enrollment or outbound provider.
 require('./integrations/staffing-preview-route').registerStaffingPreviewRoutes(app, requireAuth);
 require('./integrations/anthropic-usage-route').registerAnthropicUsageRoutes(app, requireAuth);
@@ -3656,7 +3707,9 @@ app.post('/api/coldemail/import', requireAuth, async (req, res) => {
       const existingEmails = await existingColdEmailAddresses(DEFAULT_CLIENT_ID);
       // Durable opt-out check: a suppressed address must never re-enter ColdEmail,
       // even if its original row was deleted (so existingEmails no longer has it).
-      const suppressedEmails = await loadSuppressedEmails();
+      // Strict read (security audit 2026-12-06, L9): if the Suppression tab cannot
+      // be read, the import is refused rather than run against an empty list.
+      const suppressedEmails = await loadSuppressionEmails();
       const now   = Date.now();
       const toAdd = [];
       const toMirror = [];   // the same leads as objects, for the Stage 3 mirror
@@ -5480,6 +5533,17 @@ function evaluateFor(ctx) {
 
 // What journey is available/active, and what the next email would say. Pure
 // read — this is the dry-run preview.
+
+// The preview renders the same compliance footer the agent sends (audit M9),
+// so the preview and the sent email stay byte-identical.
+function sequencePreviewIdentity() {
+  try {
+    const identity = require('./integrations/staffing-compliance').staffingSenderIdentity();
+    return { companyName: identity.companyName, mailingAddress: identity.mailingAddress };
+  } catch {
+    return {};
+  }
+}
 app.get('/api/leads/:id/sequence', requireAuth, async (req, res) => {
   try {
     const ctx = await loadSequenceContext(req.params.id);
@@ -5521,7 +5585,7 @@ app.get('/api/leads/:id/sequence', requireAuth, async (req, res) => {
     else if (!verdict.dueNow) gateReason = verdict.reason || 'waiting for the next due time';
     else gateReason = 'ready after live Gmail observation and thread verification';
     const preview = previewId && step <= maxSteps
-      ? buildSequenceEmail(previewId, step, ctx.lead, { thread })
+      ? buildSequenceEmail(previewId, step, ctx.lead, { thread, compliance: sequencePreviewIdentity() })
       : null;
     res.json({
       leadId: req.params.id,
@@ -7545,6 +7609,23 @@ app.put('/api/coldemail/:id', requireAuth, rejectArchived('coldemail'), async (r
       const row = resp.data.values?.[0] || [];
       return Object.fromEntries(CE_COLUMNS.map((field, i) => [field, row[i] || '']));
     });
+    // Sticky safety markers (security audit M4): this full-row edit may add to
+    // notes but never drops [REPLY: Unsubscribed], [REPLY: Not Interested],
+    // [BOUNCED...], [MANUAL HOLD] or the [RESUME:] tag that the row it
+    // overwrites, or the canonical lead, carries.
+    const notesAt = CE_EDITABLE_COLUMNS.indexOf('notes');
+    if (notesAt !== -1) {
+      let merged = mergeNotesPatch(current.notes, vals[0][notesAt]);
+      const canonical = await readCanonicalLead(req.params.id).catch(() => null);
+      if (canonical && canonical.ok && canonical.lead) {
+        const again = mergeNotesPatch(canonical.lead.notes, merged.notes);
+        merged = { notes: again.notes, kept: [...merged.kept, ...again.kept], resumeTagKept: merged.resumeTagKept || again.resumeTagKept };
+      }
+      if (merged.kept.length || merged.resumeTagKept) {
+        console.warn(`[ColdEmail PUT] ${req.params.id}: kept ${merged.kept.length} safety marker(s)${merged.resumeTagKept ? ' and the resume tag' : ''} the edit would have removed`);
+      }
+      vals[0][notesAt] = merged.notes;
+    }
     const notesRefusal = staffingV2CampaignNotesRefusal(current, vals[0][CE_EDITABLE_COLUMNS.indexOf('campaign_notes')]);
     if (notesRefusal) return res.status(422).json({ error: notesRefusal, code: STAFFING_V2_PROFILE_READ_ONLY });
     // Nor may it queue an Insurance Campaign 1 lead that has no assigned copy.
@@ -8017,9 +8098,19 @@ app.get('/api/ops/send-audit', requireAuth, (req, res) => {
   const client = req.query.client === undefined ? null : resolveClientId(req.query.client);
   if (client && !client.ok) return res.status(422).json({ error: client.reason });
   const scoped = client && client.clientId !== DEFAULT_CLIENT_ID ? [`--client=${client.clientId}`] : [];
-  const child = spawn('node', ['scripts/audit-gmail-crm-sends.js', `--date=${date}`, ...scoped], {
-    cwd: __dirname, env: process.env,
-  });
+  // One audit process at a time (security audit L6).
+  if (!spawnedJobs.tryStart('send-audit')) return res.status(409).json({ error: 'a send audit is already running' });
+  let child;
+  try {
+    child = spawn('node', ['scripts/audit-gmail-crm-sends.js', `--date=${date}`, ...scoped], {
+      cwd: __dirname, env: process.env,
+    });
+  } catch (error) {
+    spawnedJobs.finish('send-audit');
+    throw error;
+  }
+  child.on('close', () => spawnedJobs.finish('send-audit'));
+  child.on('error', () => spawnedJobs.finish('send-audit'));
   let stdout = '', stderr = '';
   const limit = 2 * 1024 * 1024;
   child.stdout.on('data', chunk => { if (stdout.length < limit) stdout += chunk; });
@@ -9174,7 +9265,8 @@ app.post('/api/integrations/smartlead/campaigns/:internalCampaignId/leads/:leadI
     if (!mapping || mapping.provider !== 'smartlead' || !mapping.externalCampaignId) return res.status(422).json({ error: 'Campaign is not mapped to Smartlead' });
     const found = await findColdEmailLead({ id: req.params.leadId });
     if (!found || !found.lead.email) return res.status(422).json({ error: 'Lead with an email address is required' });
-    const suppressed = await loadSuppressedEmails();
+    // Strict read (audit L9/L10): an unreadable Suppression tab refuses the push.
+    const suppressed = await loadSuppressionEmails();
     const providerLeads = await migrateProviderMappings();
     const eligibility = leadEligibility({ lead: found.lead, suppressedEmails: suppressed, providerMappings: providerLeads, externalCampaignId: mapping.externalCampaignId });
     if (!eligibility.ok) return res.status(409).json({ error: eligibility.reason });
@@ -9610,10 +9702,20 @@ app.get('/api/agent/status', requireAuth, (_req, res) => {
 });
 
 app.post('/api/enrich/names', requireAuth, (_req, res) => {
-  const child = spawn('node', ['enrich-names.js'], {
-    cwd: __dirname,
-    env: { ...process.env, DRY_RUN: 'false' },
-  });
+  // One (paid) enrichment process at a time (security audit L6).
+  if (!spawnedJobs.tryStart('enrich-names')) return res.status(409).json({ error: 'name enrichment is already running' });
+  let child;
+  try {
+    child = spawn('node', ['enrich-names.js'], {
+      cwd: __dirname,
+      env: { ...process.env, DRY_RUN: 'false' },
+    });
+  } catch (error) {
+    spawnedJobs.finish('enrich-names');
+    throw error;
+  }
+  child.on('close', () => spawnedJobs.finish('enrich-names'));
+  child.on('error', () => spawnedJobs.finish('enrich-names'));
   child.stdout.pipe(process.stdout);
   child.stderr.pipe(process.stderr);
   res.json({ started: true });
@@ -9973,6 +10075,10 @@ if (process.env.RAILWAY_ENVIRONMENT) {
 }
 
 const PORT = process.env.PORT || 3000;
+// Last in the stack: malformed or oversized JSON bodies get a plain 4xx and any
+// other unhandled route error a generic 500, never a stack trace (audit L1/L7).
+app.use(httpHardening.finalErrorHandler());
+
 app.listen(PORT, () => {
   console.log(`ScaleLab Pipeline → http://localhost:${PORT}`);
   // States the mirror's status once at boot, without ever naming a value. With

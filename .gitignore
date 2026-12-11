@@ -28,3 +28,6 @@ docs/scalelab-sourcing/runs/*/preview-summary.json
 
 # Private lead data (sourcing runs); never committed.
 runs-private/
+
+# Local script output (e.g. staffing-launch-dry-run); may hold lead data. Audit L20.
+outputs/

@@ -46,7 +46,9 @@ app.get('/oauth2callback', async (req, res) => {
 
   try {
     const { tokens } = await oauth2Client.getToken(code);
-    fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens, null, 2));
+    // Owner-only: the file holds a full-scope Gmail refresh token (audit L13).
+    fs.writeFileSync(TOKEN_PATH, JSON.stringify(tokens, null, 2), { mode: 0o600 });
+    fs.chmodSync(TOKEN_PATH, 0o600);
     console.log('token.json saved successfully.');
     console.log('  Path:', TOKEN_PATH);
     if (tokens.refresh_token) {

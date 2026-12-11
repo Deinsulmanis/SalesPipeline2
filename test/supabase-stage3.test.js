@@ -758,6 +758,24 @@ test('K4 — the parity report prints lead ids and field NAMES, never field valu
     'no comparison value may be interpolated into output');
 });
 
+test('K5 — the backfill refuses --apply once Supabase owns canonical writes (audit M4)', () => {
+  // Sheets is a lagging mirror then; upserting it back could erase newer state
+  // and sticky safety markers. The refusal happens before any read or write:
+  // the fake Supabase URL and spreadsheet below are never contacted.
+  const { spawnSync } = require('node:child_process');
+  const env = {
+    PATH: process.env.PATH,
+    SUPABASE_URL: 'http://127.0.0.1:9', SUPABASE_SECRET_KEY: SECRET,
+    SPREADSHEET_ID: 'test-sheet-not-real', GOOGLE_SERVICE_ACCOUNT_JSON: '{}',
+    SUPABASE_OUTREACH_WRITES: 'supabase',
+  };
+  const script = path.join(root, 'scripts', 'supabase-outreach-backfill.js');
+  const run = spawnSync(process.execPath, [script, '--apply'], { env, cwd: root, encoding: 'utf8', timeout: 20000 });
+  assert.equal(run.status, 2, 'a refused apply exits non-zero');
+  assert.match(run.stderr, /Refusing --apply: SUPABASE_OUTREACH_WRITES=supabase/);
+  assert.doesNotMatch(run.stdout, /supabase-outreach-backfill —/, 'it stops before reading ColdEmail');
+});
+
 // ── L. partial-row safety, end to end against a populated row (§9C) ─────────
 
 test('L1 — a twin passed to the FULL mirror cannot blank a single populated column', async () => {

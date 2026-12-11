@@ -30,6 +30,7 @@ const { mirrorConfig } = require('../integrations/supabase-mirror');
 const {
   TABLE, SHEET_FIELDS, NONCRITICAL_FIELDS,
   mirrorOutreachLeads, listOutreachLeads, countOutreachLeads, compareOutreachLead,
+  outreachWriteAuthority,
 } = require('../integrations/outreach-state');
 
 const SHEET_NAME = 'ColdEmail';
@@ -164,6 +165,19 @@ async function main() {
   }
   if (!process.env.SPREADSHEET_ID || !process.env.GOOGLE_SERVICE_ACCOUNT_JSON) {
     console.error('SPREADSHEET_ID and GOOGLE_SERVICE_ACCOUNT_JSON are required.');
+    process.exitCode = 2;
+    return;
+  }
+
+  // Security audit 2026-12-06, M4: once Supabase owns canonical writes, the
+  // ColdEmail tab is only a lagging mirror. Upserting it back would overwrite
+  // newer canonical state, including sticky safety markers such as
+  // [MANUAL HOLD] and [REPLY: Unsubscribed]. Dry run and --verify still work;
+  // the reverse direction is scripts/supabase-outreach-reconcile.js.
+  if (APPLY && !VERIFY_ONLY && outreachWriteAuthority() === 'supabase') {
+    console.error('Refusing --apply: SUPABASE_OUTREACH_WRITES=supabase, so Supabase is canonical '
+      + 'and ColdEmail is a mirror that may lag. Writing it back could erase newer state and '
+      + 'safety markers. Use --verify for parity, or supabase-outreach-reconcile.js.');
     process.exitCode = 2;
     return;
   }

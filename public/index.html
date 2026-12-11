@@ -4004,14 +4004,14 @@ function buildCard(lead) {
   const city      = lead.city || lead.cityTrade || '';
 
   let metaHtml = '';
-  if (lead.phone) metaHtml += `<div class="meta-row">${icon('phone')} ${lead.phone}</div>`;
-  if (city)       metaHtml += `<div class="meta-row">${icon('loc')} ${city}</div>`;
-  if (lead.website) metaHtml += `<div class="meta-row">${icon('web')} ${lead.website}</div>`;
+  if (lead.phone) metaHtml += `<div class="meta-row">${icon('phone')} ${esc(lead.phone)}</div>`;
+  if (city)       metaHtml += `<div class="meta-row">${icon('loc')} ${esc(city)}</div>`;
+  if (lead.website) metaHtml += `<div class="meta-row">${icon('web')} ${esc(lead.website)}</div>`;
 
   const legacyStageHtml = !STAGE_IDS.includes(lead.stage)
     ? `<div class="meta-row">Legacy stage: ${esc(lead.stage || 'unassigned')} · grouped under ${esc(stageLabel(displayStageFor(lead.stage)))}</div>` : '';
   const noteHtml = lead.notes
-    ? `<div class="card-note">${lead.notes.slice(0,120)}${lead.notes.length > 120 ? '…' : ''}</div>` : '';
+    ? `<div class="card-note">${esc(String(lead.notes).slice(0,120))}${String(lead.notes).length > 120 ? '…' : ''}</div>` : '';
 
   const fuHtml = fu
     ? `<span class="followup-tag ${fu.cls}">
@@ -4021,12 +4021,12 @@ function buildCard(lead) {
   card.innerHTML = `
     <div class="card-top">
       <div>
-        <div class="card-name">${lead.first} ${lead.last}</div>
-        ${subtitle ? `<div class="card-sub">${subtitle}</div>` : ''}
+        <div class="card-name">${esc(lead.first)} ${esc(lead.last)}</div>
+        ${subtitle ? `<div class="card-sub">${esc(subtitle)}</div>` : ''}
       </div>
       <div class="card-badges">
-        <div class="type-badge ${typeCls}">${typeLabel}</div>
-        ${lead.priority && lead.priority !== 'cold' ? `<div class="priority-badge ${priorityClass[lead.priority]}">${priorityMap[lead.priority]}</div>` : ''}
+        <div class="type-badge ${typeCls}">${esc(typeLabel)}</div>
+        ${lead.priority && lead.priority !== 'cold' ? `<div class="priority-badge ${escAttr(priorityClass[lead.priority] || '')}">${esc(priorityMap[lead.priority] || '')}</div>` : ''}
       </div>
     </div>
     ${(metaHtml || legacyStageHtml) ? `<div class="card-meta">${metaHtml}${legacyStageHtml}</div>` : ''}
@@ -4035,10 +4035,10 @@ function buildCard(lead) {
     <div class="card-footer">
       ${fuHtml}
       <div class="card-actions">
-        <button class="action-btn" onclick="event.stopPropagation();openEdit('${lead.id}')" title="Edit">
+        <button class="action-btn" onclick="event.stopPropagation();openEdit(${jsArg(lead.id)})" title="Edit">
           <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
         </button>
-        <button class="action-btn delete" onclick="event.stopPropagation();deleteLead('${lead.id}')" title="Delete">
+        <button class="action-btn delete" onclick="event.stopPropagation();deleteLead(${jsArg(lead.id)})" title="Delete">
           <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
         </button>
       </div>
@@ -4173,16 +4173,16 @@ function openDetail(id) {
     `<span class="type-badge type-trade">${esc(lead.tradeType || (lead.type === 'trade' ? 'Trade' : 'Legacy lead'))}</span>`;
 
   document.getElementById('d-stages').innerHTML = STAGES.map(s =>
-    `<button class="stage-chip ${displayStageFor(lead.stage) === s.id ? 'active' : ''}" data-s="${s.id}" onclick="setStage('${id}','${s.id}')">${s.label}</button>`
+    `<button class="stage-chip ${displayStageFor(lead.stage) === s.id ? 'active' : ''}" data-s="${s.id}" onclick="setStage(${jsArg(id)},${jsArg(s.id)})">${esc(s.label)}</button>`
   ).join('');
 
   const rows = [
-    lead.phone    && { label: 'Phone',     val: `<a href="tel:${lead.phone}">${lead.phone}</a>` },
-    lead.email    && { label: 'Email',     val: `<a href="mailto:${lead.email}">${lead.email}</a>` },
-    lead.website  && { label: 'Website',   val: `<a href="http://${lead.website.replace(/^https?:\/\//,'')}" target="_blank">${lead.website}</a>` },
-    (lead.company || lead.brokerage) && { label: 'Company', val: lead.company || lead.brokerage },
+    lead.phone    && { label: 'Phone',     val: `<a href="tel:${escAttr(String(lead.phone).replace(/[^0-9+()\-.\s]/g, ''))}">${esc(lead.phone)}</a>` },
+    lead.email    && { label: 'Email',     val: `<a href="mailto:${escAttr(lead.email)}">${esc(lead.email)}</a>` },
+    lead.website  && { label: 'Website',   val: safeWebHref(lead.website) ? `<a href="${safeWebHref(lead.website)}" target="_blank" rel="noopener noreferrer">${esc(lead.website)}</a>` : esc(lead.website) },
+    (lead.company || lead.brokerage) && { label: 'Company', val: esc(lead.company || lead.brokerage) },
     lead.followup && { label: 'Follow-up', val: new Date(lead.followup+'T00:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}) },
-    lead.priority && { label: 'Priority',  val: lead.priority.charAt(0).toUpperCase() + lead.priority.slice(1) },
+    lead.priority && { label: 'Priority',  val: esc(String(lead.priority).charAt(0).toUpperCase() + String(lead.priority).slice(1)) },
     { label: 'Added', val: formatAddedDate(lead.created) },
   ].filter(Boolean);
 
@@ -7591,13 +7591,36 @@ function escAttr(s) {
   return esc(s).replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
+// A JavaScript string argument inside a double-quoted inline handler
+// (onclick="fn(${jsArg(id)})"). JSON.stringify makes it a valid JS literal and
+// escAttr keeps it inside the attribute; the browser decodes the entities back.
+function jsArg(s) {
+  return escAttr(JSON.stringify(s === null || s === undefined ? '' : String(s)));
+}
+
+// href for a lead's website: http(s) only, so an imported value can never be a
+// javascript: or data: URL. Returns '' when the value is not a plain web address.
+function safeWebHref(s) {
+  const raw = String(s === null || s === undefined ? '' : s).trim();
+  if (!raw) return '';
+  const withScheme = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : 'https://' + raw.replace(/^\/+/, '');
+  if (!/^https?:\/\//i.test(withScheme)) return '';
+  return escAttr(withScheme);
+}
+
 function esc(s) {
   // String() rather than (s || ''): a NUMBER has no .replace, so esc(950) threw
   // while esc(0) silently worked because 0 is falsy. That is why the funnel
   // rendered fine for the empty current-campaign cohort and died the moment a
   // real cohort with 950 sent leads was selected — the render throw was caught
   // by loadFunnelAnalytics and reported as "Campaign analytics unavailable".
-  return (s === null || s === undefined ? '' : String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  //
+  // Quotes are escaped too (security audit M12): many renderers put esc()
+  // output inside double-quoted attributes such as href="mailto:...", where a
+  // bare quote in an imported value would end the attribute. &quot; and &#39;
+  // display as the same characters in element text.
+  return (s === null || s === undefined ? '' : String(s)).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
 function toggleCeRow(cb) {

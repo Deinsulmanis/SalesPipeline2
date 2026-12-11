@@ -191,7 +191,7 @@ test('the same Gmail message twice in one plan aborts', async () => {
 // ── Identity ────────────────────────────────────────────────────────────────
 
 test('a malformed identity aborts the whole run', async () => {
-  const plans = [plan('silver', ['m1'], { email: '-687-1887silverspringsspa@gmail.com' })];
+  const plans = [plan('silver', ['m1'], { email: '-555-0100examplespa@example.com' })];
   const sink = recorder();
   await assert.rejects(
     () => applyReconciliation({

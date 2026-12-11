@@ -147,7 +147,7 @@ const lower = value => String(value || '').toLowerCase();
 /**
  * Is this address structurally usable as a reply identity?
  *
- * Production contains `-687-1887silverspringsspa@gmail.com` — a phone number
+ * Production contained an address like `-555-0100examplespa@example.com` — a phone number
  * fused onto a mailbox name by an import. Mail to it goes nowhere, so anything
  * "matched" through it is fiction. A malformed address must never be allowed to
  * manufacture reply evidence, so this is checked before any classification.

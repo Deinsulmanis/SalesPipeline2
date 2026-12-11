@@ -43,6 +43,16 @@ function loadToken() {
 }
 
 const sheets = () => google.sheets({ version: 'v4', auth: oauth2Client });
+const { preserveSafetyMarkers } = require('./integrations/outreach-state');
+
+// Removes only the stale tag and appends the correction note. Everything else
+// in the cell stays, and the sticky safety markers ([REPLY: Unsubscribed],
+// [MANUAL HOLD], [BOUNCED...]) can never be dropped (security audit M4).
+function correctedNotes(notes) {
+  const without = String(notes || '').split(TAG).join(' ').replace(/\s{2,}/g, ' ').trim();
+  const next = [without, CORRECTED_NOTE].filter(Boolean).join(' ');
+  return preserveSafetyMarkers(notes, next).notes;
+}
 
 async function run() {
   if (!SPREADSHEET_ID) throw new Error('SPREADSHEET_ID missing from .env');
@@ -60,7 +70,7 @@ async function run() {
     const stage = row[7]  || '';
     const notes = row[11] || '';
     if (notes.includes(TAG) && STALE_STAGES.includes(stage)) {
-      targets.push({ rowNum: idx + 2, company: row[1] || '—', email: row[3] || '—', stage, notes });
+      targets.push({ rowNum: idx + 2, leadId: row[0] || '—', stage, notes, next: correctedNotes(notes) });
     }
   });
 
@@ -70,11 +80,9 @@ async function run() {
   }
 
   console.log(`${APPLY ? 'Clearing' : 'Would clear'} ${targets.length} stale tag(s):\n`);
+  // Lead ids only: no email addresses or note text in the output.
   for (const t of targets) {
-    console.log(`  row ${t.rowNum}: ${t.company} (${t.email})`);
-    console.log(`    stage : ${t.stage}`);
-    console.log(`    notes : ${JSON.stringify(t.notes)}`);
-    console.log(`    ->      ${JSON.stringify(CORRECTED_NOTE)}`);
+    console.log(`  row ${t.rowNum}: lead ${t.leadId} (stage ${t.stage})`);
   }
 
   if (!APPLY) {
@@ -87,7 +95,7 @@ async function run() {
       spreadsheetId:    SPREADSHEET_ID,
       range:            `${SHEET_NAME}!L${t.rowNum}`,
       valueInputOption: 'RAW',
-      requestBody:      { values: [[CORRECTED_NOTE]] },
+      requestBody:      { values: [[t.next]] },
     });
     console.log(`  ✓ row ${t.rowNum} cleared`);
   }
@@ -95,7 +103,11 @@ async function run() {
   console.log(`\nCleanup complete: ${targets.length} row(s) corrected.`);
 }
 
-run().catch(e => {
-  console.error('[FATAL]', e.message);
-  process.exit(1);
-});
+if (require.main === module) {
+  run().catch(e => {
+    console.error('[FATAL]', e.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { correctedNotes };

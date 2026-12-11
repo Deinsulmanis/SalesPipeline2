@@ -71,12 +71,12 @@ test('2. severity aggregation is deterministic and never averages away a critica
 
 test('3. a malformed address is detected using the sender\'s own classifier', () => {
   const input = healthyCrm();
-  // The real production value: an import fused a phone number onto the mailbox.
-  input.leads.push(lead('silver', { email: '-687-1887silverspringsspa@gmail.com' }));
+  // Synthetic, shaped like a real production value: an import fused a phone number onto the mailbox.
+  input.leads.push(lead('silver', { email: '-555-0100examplespa@example.com' }));
   const found = byId(buildCrmHealth(input), 'identity.malformed_email');
   assert.ok(found);
   assert.equal(found.affected, 1);
-  assert.equal(found.sample[0].email, '-687-1887silverspringsspa@gmail.com');
+  assert.equal(found.sample[0].email, '-555-0100examplespa@example.com');
   // Data quality, not an automation risk: the sender already refuses to mail it.
   assert.equal(found.severity, SEVERITY.WARNING);
   assert.equal(found.classification, 'data_quality');

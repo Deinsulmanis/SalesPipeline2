@@ -14,6 +14,7 @@ const {
   stageSequenceSuppressionReason, sequenceStopReason, deriveSequenceState,
   evaluateStageSequence, sequenceStepEventId, buildSequenceEmail,
   automaticEnrollmentDecision,
+  SEQUENCE_OPT_OUT_LINE, sequenceComplianceFooter, sequenceComplianceError,
 } = require('../integrations/stage-sequences');
 const {
   deriveNextAction, ACTION_TYPE, ACTION_OWNER, ACTION_STATUS, MANUAL_HOLD_TAG,
@@ -527,9 +528,53 @@ test('"Re:" is used ONLY when the message really goes into that thread', () => {
   assert.equal(buildSequenceEmail('hot_stale_v1', 1, lead).replyToThread, false, 'no options means no thread');
 });
 
+// ── Security audit 2026-12-06, M9: commercial follow-ups carry the footer ────
+const IDENTITY = Object.freeze({ companyName: 'ScaleLab AI', mailingAddress: '100 Example Street, Testville, BC V0V 0V0' });
+
+test('every sequence step ends with the sender, postal address and opt-out line', () => {
+  const lead = { contactName: 'Dr Sarah Chen', company: 'City Centre Dentistry' };
+  for (const [id, def] of Object.entries(SEQUENCES)) {
+    for (let step = 1; step <= def.maxSteps; step++) {
+      const plain = buildSequenceEmail(id, step, lead, copyOpts(id));
+      const mail = buildSequenceEmail(id, step, lead, { ...copyOpts(id), compliance: IDENTITY });
+      assert.ok(!mail.error, `${id} step ${step} builds`);
+      assert.equal(mail.body, `${plain.body}\n\n---\nScaleLab AI\n100 Example Street, Testville, BC V0V 0V0\n${SEQUENCE_OPT_OUT_LINE}`,
+        `${id} step ${step}: the copy is unchanged and the footer is appended`);
+      assert.equal(sequenceComplianceError(mail.body), null);
+      assert.equal(mail.subject, plain.subject, 'the subject is unchanged');
+    }
+  }
+});
+
+test('a missing or invalid mailing address refuses to build, never sends without it', () => {
+  const lead = { contactName: 'Dr Sarah Chen', company: 'City Centre Dentistry' };
+  for (const compliance of [{}, { companyName: 'ScaleLab AI' }, { companyName: 'ScaleLab AI', mailingAddress: 'New Westminster, BC' },
+    { companyName: '', mailingAddress: IDENTITY.mailingAddress }]) {
+    const built = buildSequenceEmail('hot_stale_v1', 1, lead, { compliance });
+    assert.match(built.error, /valid postal mailing address/);
+  }
+  assert.match(sequenceComplianceFooter({}).error, /COMMERCIAL_MAILING_ADDRESS/);
+  assert.match(sequenceComplianceError('Hi,\n\nNo footer here.\n\nDeins'), /missing the commercial notice/);
+});
+
+test('the agent refuses a follow-up without the footer and adds List-Unsubscribe', () => {
+  assert.match(pass, /const complianceGap = sequenceComplianceError\(built\.body\);\n\s*if \(complianceGap\) \{ console\.warn\([^)]*\); return; \}/);
+  assert.ok(pass.indexOf('sequenceComplianceError(built.body)') < pass.indexOf('recordColdCallActivityStrict(reservation)'),
+    'the footer is checked before anything is reserved or sent');
+  assert.match(pass, /extraHeaders: commercialListUnsubscribeHeaders\(\{ fromEmail: sender\.email \|\| FROM_EMAIL \}\),/);
+  assert.match(agent, /function sequenceComplianceIdentity\(\) \{\n  try \{\n    const identity = staffingSenderIdentity\(\);/);
+});
+
+test('the preview renders the same footer as the sender', () => {
+  assert.match(server, /buildSequenceEmail\(previewId, step, ctx\.lead, \{ thread, compliance: sequencePreviewIdentity\(\) \}\)/);
+  assert.match(server, /function sequencePreviewIdentity\(\) \{\n  try \{\n    const identity = require\('\.\/integrations\/staffing-compliance'\)\.staffingSenderIdentity\(\);/);
+});
+
 test('the agent sends into the thread and records it for the next step', () => {
   assert.match(pass, /resolveSequenceThread\(mine, \{ senderInboxId: sender\.id \}\)/);
-  assert.match(pass, /buildSequenceEmail\(verdict\.sequenceId, step, boardLead, \{ thread: verifiedThread \}\)/);
+  // Pin narrowed (security audit 2026-12-06, M9): the build also takes the
+  // compliance identity, so the sent email carries the postal address and opt-out line.
+  assert.match(pass, /buildSequenceEmail\(verdict\.sequenceId, step, boardLead, \{\s*thread: verifiedThread, compliance: sequenceComplianceIdentity\(\),\s*\}\)/);
   // Threading headers are passed ONLY when the message really is a reply.
   assert.match(pass, /\.\.\.\(built\.replyToThread \? \{/);
   assert.match(pass, /threadId: built\.threadId,/);
@@ -543,7 +588,9 @@ test('the preview resolves the same thread the sender would', () => {
   const route = server.slice(server.indexOf("app.get('/api/leads/:id/sequence'"));
   const body = route.slice(0, route.indexOf('\n});'));
   assert.match(body, /resolveSequenceThread\(ctx\.activities, \{ senderInboxId: senderProof\.senderInboxId \}\)/);
-  assert.match(body, /buildSequenceEmail\(previewId, step, ctx\.lead, \{ thread \}\)/);
+  // Pin narrowed (security audit 2026-12-06, M9): the preview also passes the
+  // compliance identity, so it shows the footer the sender appends.
+  assert.match(body, /buildSequenceEmail\(previewId, step, ctx\.lead, \{ thread, compliance: sequencePreviewIdentity\(\) \}\)/);
   assert.match(body, /replyToThread: preview\.replyToThread/);
   assert.match(body, /wouldSend: false/);
 });
