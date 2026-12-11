@@ -56,3 +56,18 @@ with the values from 2026-12-11:
 | all 238 HOLD leads | 238 | `ea063a39b888b3393c424b15da05eee0` |
 
 A difference means the pool moved: report it to the owner before importing.
+
+## The move (option A), 2026-12-11 06:55–06:58 UTC
+
+The production move (`POST /api/reengagement-staffing/leads/move`, four batches) took the 526 eligible ids above. It
+moved **524** and refused 2 as `replied`: both have a `pipeline_promoted` event in the app's activity log that the
+`crm_events` mirror does not hold, so the SQL above could not see it.
+
+| Bucket | Count | MD5 of sorted ids |
+|---|---:|---|
+| moved into `reengagement_staffing_campaign_1` | 524 | `ad9b10765b44dae809fc7c7829adc898` |
+| refused at the move (`replied`) | 2 | `mu5sratzcfciood6bar`, `mu69dn6y9hdwmnpvzh6` |
+
+Re-check with `GET /api/reengagement-staffing/status` (`leads`, `leadIdsMd5`) or in Supabase:
+`md5(string_agg(lead_id, ',' order by lead_id))` over rows whose `campaign_notes` carry
+`"schema":"reengagement_staffing_profile_v1"`.

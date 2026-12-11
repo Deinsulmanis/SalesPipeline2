@@ -1,4 +1,4 @@
-# Re-engagement Staffing Campaign: pool, copy, open decision, launch notes
+# Re-engagement Staffing Campaign: pool, move, copy, launch notes
 
 Owner brief 2026-12-10. Campaign key `reengagement_staffing_campaign_1`, display name "Re-engagement Staffing Campaign",
 client `scalelab` (ScaleLab's own outreach, not Jole). It re-mails staffing agencies that the first staffing campaign
@@ -9,9 +9,11 @@ HOLD, Canada, other exclusions) and the 5 previews are in
 [`scalelab-sourcing/runs/reengagement-pool-2026-12-11/`](scalelab-sourcing/runs/reengagement-pool-2026-12-11/README.md).
 The full files with contact columns are only in `runs-private/` (session-local, git-ignored).
 
-**State 2026-12-11 00:15 UTC:** pool reproduced read-only, copy module built and tested. **Nothing is written to
-production.** No lead was imported, moved, assigned, queued or sent; no cap, window or Railway variable changed; nothing
-was deployed. The import is blocked on an owner decision (below).
+**State 2026-12-11 07:00 UTC:** the owner chose option A (move the row). **524 leads are in the campaign, copy v1
+assigned, all `REVIEW_READY` ("Copy assigned, awaiting approval")**, held from every send path. Nothing was queued or
+sent; no cap, window or Railway variable changed. `crm_events` is untouched (0 events written; past events keep
+`campaign_version` = V1). Code `8f84d1c`, deployed to production 2026-12-11 06:50 UTC (Railway SUCCESS); full suite
+4,116 tests, 4,109 pass, 7 skipped, 0 fail.
 
 ## Step 1: the eligible pool (read-only, Supabase 2026-12-11)
 
@@ -30,6 +32,7 @@ Source: `outreach_leads` where `coalesce(intended_campaign_version, campaign) = 
 | Email domain sent to by Campaign 3 or Campaign 4 (HOLD list, ~Feb 2 pass) | 219 | **623** |
 | Canadian (CASL, parked) | 97 | **526** |
 | Already a lead in another campaign by email | 0 | **526** |
+| `pipeline_promoted` in the activity log, not mirrored to `crm_events` (found by the production dry run) | 2 | **524** |
 
 - Independent counts (a lead can match several): bounced 12, unsubscribed 7, replied 23, archived 68 of the sent leads
   (94 archived in all, 26 of them never sent), domain HOLD 238, Canadian 106.
@@ -42,26 +45,49 @@ Source: `outreach_leads` where `coalesce(intended_campaign_version, campaign) = 
   `client_id, email_normalized`): an address is one lead row.
 - **Cross-check with the app's own flags** (`GET /api/coldemail`, which applies the Suppression list): of the 526, 0
   suppressed, 0 `[MANUAL HOLD]`, 0 bounced, 0 with a reply category, 0 archived; automation stopped on all 526; one
-  contact per company domain; no personal mailbox. The 526 were mailed 2026-09-28 to 2026-10-22; 108 stopped after
-  Email 1 or 2 (V1 stage `Contacted`), 418 finished all three (`Done`).
+  contact per company domain; no personal mailbox. The 526 were mailed 2026-09-28 to 2026-10-22; by send count 108 got
+  only Email 1 or 2 and 418 all three. By the row's stage, the 524 moved are 439 `Done` and 85 `Contacted`.
+- **The 2 late exclusions.** The production move reads the app's activity log (the ColdCallActivity sheet), which
+  `crm_events` mirrors. Both leads have a `pipeline_promoted` event (2026-09-30 and 2026-10-10) that is in the sheet
+  but not in `crm_events` (the mirror holds only 6 `pipeline_promoted` events, the last on 2026-10-02). They are
+  excluded as replied, per the brief. Every other exclusion was re-checked against the sheet by the move itself.
 
-## The open decision: one row per address
+## Decision: one row per address, so the row moves (option A, owner 2026-12-11)
 
-The brief asks for the leads as **new** records in the new campaign while the V1 rows stay untouched. The database does
-not allow that: `email_normalized` is generated from `email` and is unique (globally and per client), and the app's
-email-scope rule (`integrations/clients/email-scope.js`) is "inside one client an address is exactly one lead, so no
-client can mail a person twice through two rows". Every import path refuses an address that is already a lead, including
-Campaign 4's (its 636 leads were all new addresses from earlier sourcing runs, never existing rows).
+`email_normalized` is unique (globally and per client) and the app's rule is "inside one client an address is exactly
+one lead" (`integrations/clients/email-scope.js`), so new rows beside the V1 rows were not possible without a schema
+change (option B) or a side table that would still need A or B at launch (option C). The owner chose **A: move the row**.
 
-Options for the owner:
+How the move works (`integrations/reengagement-staffing-move.js`, `POST /api/reengagement-staffing/leads/move`):
 
-| | What happens | Cost and risk |
-|---|---|---|
-| **A. Move the row** | Each of the 526 V1 rows takes the new campaign's identity and a sealed re-engagement profile (`source_campaign`, `original_lead_id` = the same id, `original_last_touch_date`, `reengagement: true`, plus a snapshot of the V1 row's stage, step, status and sender). Same pattern as the Campaign 3 conversion (`staffing-campaign-3-convert.js`) | Changes the 526 V1 rows (against the brief as written). `crm_events` history is untouched: every past event keeps `campaign_version` = V1, so V1's send, bounce and reply record is unchanged; only "current leads per campaign" counts move. Replies, opt-outs and bounces keep working because there is still one row per address |
-| B. Second row per address | New rows as the brief says | A production schema change dropping both unique indexes, and a change to the one-lead-per-address rule that reply routing, opt-out and bounce handling and the final gate rely on. A reply from such an address would match two rows and fail safe (not route). Not recommended |
-| C. Roster outside `outreach_leads` | A separate table holds the 526 with their copy until launch; V1 rows untouched | A new table (migration), not visible in the pipeline UI, and at launch the send path, reply routing and gates still work on `outreach_leads` rows, so A or B is still needed then |
+- Dry run by default. A live run takes the pool's lead ids with their md5, re-checks every lead against the current row
+  and the activity log, and writes through `applyLeadChanges` (compare-and-set on the row as read).
+- It writes exactly four columns: `campaign`, `intended_campaign_version`, `email_template_id` and `campaign_notes`.
+  Lead id, email, stage, send status, step, last-emailed time, sender and notes are unchanged.
+- `campaign_notes` holds the sealed profile (`reengagement_staffing_profile_v1`, SHA-256 digest): `source_campaign`,
+  `original_lead_id` (the same id), `original_last_touch_date`, `reengagement: true`, a snapshot of the V1 row (campaign,
+  template, stage, send status, step, last-emailed time, sender, and the V1 free-text notes verbatim), the merge
+  variables, the copy assignment and `review_status`. The profile is read-only after the move.
+- No `crm_events` write: V1's send, bounce and reply history keeps `campaign_version` = V1.
+- **Held everywhere** (`retiredOfferBlock` returns `campaign_not_live`, the same place V1's completion stop held these
+  rows): the final send gate (every purpose), routing, queueing (`stage = Queued` is refused on write), follow-up
+  selection, stage sequences, the queue page and both generic import paths. There is no send path for this campaign.
 
-## Copy (Step 3, built, not assigned)
+Result, 2026-12-11 06:55–06:58 UTC, four batches (150, 150, 150, 76 ids):
+
+| | Count |
+|---|---:|
+| Pool ids sent | 526 |
+| Moved (written, compare-and-set succeeded) | **524** |
+| Refused: `replied` (`pipeline_promoted` in the activity log) | 2 |
+| Lead-id md5 of the 524 (`md5` of the sorted ids joined by `,`) | `ad9b10765b44dae809fc7c7829adc898` |
+
+Re-read after the write (app status endpoint and Supabase, independently): 524 rows with the campaign, template and
+profile; 524 `REVIEW_READY`, copy `v1`; stage, send status, step, last-emailed time and sender equal to the snapshot on
+all 524; 0 queued, 0 sendable; 0 `crm_events` since the deploy; 441 V1 rows remain. A repeat dry run reports 524 already
+moved and writes nothing.
+
+## Copy (Step 3, assigned to the 524)
 
 `integrations/reengagement-staffing-copy.js`, version `v1`, the owner's exact wording; tests
 `test/reengagement-staffing-copy.test.js` (RS-C1 to RS-C8).
@@ -71,9 +97,9 @@ Options for the owner:
 - `{{first_name}}`: the first word of the stored contact name when it is a clean name; otherwise blank and the greeting
   is "hey there,". `{{metro}}`: the stored city in lowercase ("columbus", "new york"; a trailing "township" dropped),
   "your area" when there is no city. No company merge field.
-- Over the 526: all render all three emails; 125 use "your area" (108 with no location, 17 with a state or country
-  only); 1 uses "hey there," (a single initial).
-- Title for the profile: 249 leads carry an exact title in their V1 notes (`buyer=`), 147 a tier band only, 130 none.
+- Over the 524 moved: all render all three emails; 124 use "your area"; 1 uses "hey there," (a single initial).
+  The 5 previews (production render) are listed by lead id in the pool run folder; one has no first name, two no metro.
+- Title for the profile: 249 of the 524 carry an exact title in their V1 notes (`buyer=`); the rest have none stored.
 - The ScaleLab compliance footer (unchanged, "Ref: SA-48271" last) is appended at render, as for every ScaleLab
   campaign.
 
@@ -86,12 +112,16 @@ Options for the owner:
 
 ## Launch blockers (not built)
 
-1. The owner's decision above, then the campaign module, sealed profile, import (or move) path and copy assignment
-   (REVIEW_READY), deployed outside the send windows.
-2. GetLeads verification of every lead between Dec 22 and Jan 4 (the verify-within-14-days rule; GetLeads only).
-3. Reply handling for "more info", "yes" and "no".
-4. Which warmed inboxes send this campaign: not the domains burned in Sep–Oct.
-5. Send-path support for this campaign key: agent render branch, follow-up cadence, daily share. If the rows are moved
-   (option A), the send reservation ids (`gmail-cold:<lead>:step:<n>`) already exist for V1's steps on the same lead
-   id, so the new sequence needs its own reservation namespace.
-6. Owner SEND_READY approval per lead.
+1. GetLeads verification of every lead between Dec 22 and Jan 4 (the verify-within-14-days rule; GetLeads only, no
+   Apollo).
+2. Reply handling for "more info", "yes" and "no". The staffing reply overlay (`reply-decision.js`
+   `isStaffingCampaign`) does not apply to the moved rows, so a late reply to a V1 email now gets the generic
+   classification and human review.
+3. Which warmed inboxes send this campaign: not the domains burned in Sep–Oct. The rows still carry their V1
+   `sender_inbox_id`; the send path must assign the new inboxes, not reuse it.
+4. Send-path support for this campaign key: agent render branch, Email 2/3 cadence (3 and 4 business days), daily share
+   (~125 Email 1s a day Jan 5–9), and its own send reservation namespace. V1's `gmail-cold:<lead>:step:<n>` ids already
+   exist for these lead ids, so reusing them would read as "already sent".
+5. The owner's SEND_READY approval path per lead (the profile allows `SEND_READY`; no route sets it yet), then lifting
+   the `campaign_not_live` hold.
+6. LinkedIn: unchanged; the moved rows keep the V1 LinkedIn exclusion behaviour.
