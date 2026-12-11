@@ -14,7 +14,7 @@ const { delegatedMailbox } = require('./clients/sender-delegation');
 const { managedReplyNeedsHandler } = require('./clients/reply-pipeline');
 const { DELIVERY_CLASS, deliveryBlocksLaterTouches, DELIVERY_DEFERRED_EVENT, DELIVERY_FAILED_EVENT } = require('./delivery-status');
 const { classifyDeliveryStatus, isDeliveryNotice } = require('./delivery-status');
-const { scaleLabOwner, classifyScaleLabReply, verifiedContext, observationForIntent } = require('./scalelab-response-classification');
+const { scaleLabOwner, classifyScaleLabReply, verifiedContext, observationForIntent, MACHINE_HEADERS } = require('./scalelab-response-classification');
 const { needsScaleLabModel } = require('./scalelab-reply-haiku');
 const norm = value => String(value || '').trim().toLowerCase();
 
@@ -169,7 +169,8 @@ async function planMailboxEvents({ observation, gmail, leads, activities, sender
         const text = ownReplyText(message.payload, message.snippet);
         const verdict = classifyScaleLabReply({ text,
           currentEmail: lead.email, subject, occurredAt, context, delivery: providerNotice,
-          autoSubmitted: headerValue(message.payload, 'Auto-Submitted') });
+          autoSubmitted: headerValue(message.payload, 'Auto-Submitted'),
+          headers: Object.fromEntries(MACHINE_HEADERS.map(name => [name, headerValue(message.payload, name)])) });
         verdict.requiresModel = needsScaleLabModel(verdict, text);
         scaleLabVerdicts.set(leadId, verdict);
         if (verdict.intent !== 'delivery_failure') continue;

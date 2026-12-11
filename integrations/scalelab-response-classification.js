@@ -15,6 +15,16 @@ const INTENTS = Object.freeze([
   'acknowledgment', 'unclear', SAMPLE_LIST_INTENT,
 ]);
 const skillPath = join(__dirname, '..', 'docs', 'skills', 'scalelab-response-classification', 'SKILL.md');
+// Turns our sequence sent on its own. A person answering one of these takes
+// more than a minute: in the 120 days to 2026-12-11 every reply that arrived
+// inside 60 seconds of an Email 1 or follow-up was a machine (2-4 s), and the
+// first person came at 106 s. A reply to a message the owner wrote by hand can
+// be fast (30 s), so the window never applies to human_response_sent.
+const SEQUENCE_SEND_TYPES = Object.freeze(['initial_email_sent', 'follow_up_sent']);
+const MACHINE_REPLY_WINDOW_MS = 60 * 1000;
+// Headers an autoresponder sets and a person's mail client does not (RFC 3834
+// and the common vendor forms). Read case-insensitively from the Gmail message.
+const MACHINE_HEADERS = Object.freeze(['auto-submitted', 'x-autoreply', 'x-autorespond', 'precedence', 'return-path']);
 const loadClassificationSkill = () => readFileSync(skillPath, 'utf8');
 
 function scaleLabOwner(lead) {
@@ -39,21 +49,46 @@ function verifiedContext(activities, { leadId, threadId, senderInboxId, messageI
     // The offer can sit past the 500-character excerpt, so it is flagged
     // from the full text of our own turn.
     return [{ id: row.eventId, at: row.occurredAt, actor, text: text.slice(0, 500),
-      ...(actor === 'scalelab' && SAMPLE_OFFER.test(text) ? { offersSampleList: true } : {}) }];
+      ...(actor === 'scalelab' && SAMPLE_OFFER.test(text) ? { offersSampleList: true } : {}),
+      ...(actor === 'scalelab' && SEQUENCE_SEND_TYPES.includes(row.eventType) ? { sequenceSend: true } : {}) }];
   }).sort((a, b) => a.at.localeCompare(b.at)).slice(-4);
 }
 
-function classifyScaleLabReply({ text = '', subject = '', autoSubmitted = '', delivery = false,
+/**
+ * Evidence that no person wrote this reply: autoresponder headers, or an
+ * arrival inside MACHINE_REPLY_WINDOW_MS of the sequence send it answers (the
+ * latest verified turn). Empty when there is none. `headers` holds the values
+ * of MACHINE_HEADERS by lower-case name.
+ */
+function machineReplySignals({ autoSubmitted = '', headers = {}, occurredAt, context = [] } = {}) {
+  const header = name => String(headers?.[name] || '').trim();
+  const signals = [];
+  if (/^auto-(?:replied|generated|notified)\b/i.test(String(autoSubmitted || header('auto-submitted')).trim())) {
+    signals.push('auto_submitted_header');
+  }
+  if (header('x-autoreply') || header('x-autorespond')) signals.push('autoreply_header');
+  if (/^(?:auto[_-]?reply|junk)$/i.test(header('precedence'))) signals.push('precedence_header');
+  if (header('return-path') === '<>') signals.push('null_return_path');
+  const last = context[context.length - 1];
+  const gap = Date.parse(occurredAt) - Date.parse(last?.at || '');
+  if (last?.actor === 'scalelab' && last.sequenceSend && gap >= 0 && gap < MACHINE_REPLY_WINDOW_MS) {
+    signals.push('instant_reply');
+  }
+  return signals;
+}
+
+function classifyScaleLabReply({ text = '', subject = '', autoSubmitted = '', headers = {}, delivery = false,
   currentEmail = '', occurredAt, context = [] } = {}) {
   const own = scrubOwnOutboundCopy(stripQuotedReply(String(text)));
   const body = own.trim();
   const head = body.split(/\r?\n/).find(line => line.trim())?.trim() || '';
   const machine = /^(?:auto-replied|auto-generated)$/i.test(autoSubmitted);
+  const machineSignals = machineReplySignals({ autoSubmitted, headers, occurredAt, context });
   const legacy = classifyReplyText(body, { subject, currentEmail, now: occurredAt });
   const result = (intent, reason, extra = {}) => ({
     version: VERSION, intent, reason, evidenceRefs: context.map(turn => turn.id).filter(Boolean),
     revisitDate: legacy.revisitDate || null, returnDate: legacy.returnDate || null,
-    confidence: intent === 'unclear' ? 'low' : 'high', ...extra,
+    confidence: intent === 'unclear' ? 'low' : 'high', ...(machineSignals.length ? { machineSignals } : {}), ...extra,
   });
   if (delivery || (/^(?:undelivered mail|delivery status notification|mail delivery fail|undeliverable)/i.test(subject)
     && /could not be delivered|recipient address rejected|\b[45]\.[0-9]+\.[0-9]+\b/i.test(body))) {
@@ -83,7 +118,15 @@ function classifyScaleLabReply({ text = '', subject = '', autoSubmitted = '', de
   // referral: nobody handed us a buyer, and the forwarding address is never
   // mailed. Checked after opt-out so an opt-out still wins.
   if (legacy.subtype === 'contact_departed') return result('contact_change', 'contact_departed');
+  // Nobody reads this mailbox (canonical-reply.js MAILBOX_MIGRATION_MARKERS).
+  // A redirect a person writes ("my new address is ...") is not this, and still
+  // reaches the rules below.
+  if (legacy.subtype === 'mailbox_migration'
+      && legacy.signals?.some(signal => ['not_monitored', 'no_longer_monitored'].includes(signal))) {
+    return result('contact_change', 'mailbox_not_monitored');
+  }
   if (machine) return result('automated_acknowledgment', 'auto_submitted_header');
+  if (machineSignals.length) return result('automated_acknowledgment', machineSignals[0]);
   if (legacy.reason === 'explicit_rejection' || /\b(?:i(?:’|')?m|we(?:’|')?re|i am|we are)\s+go(?:ing|in)?\s+(?:to\s+)?pass on (?:your|the) (?:services|offer)\b/i.test(body)
       || /\b(?:will|going (?:to|o)) pass on (?:your|the) (?:services|offer)\b/i.test(body)) {
     return result('explicit_rejection', 'prospect_declined');
@@ -144,5 +187,5 @@ function observationForIntent(verdict, base) {
   return { ...base, state, reason, genuineHuman, subtype: subtype || null, classifierVersion: VERSION };
 }
 
-module.exports = { SCOPE, VERSION, INTENTS, loadClassificationSkill, scaleLabOwner, verifiedContext,
-  classifyScaleLabReply, observationForIntent };
+module.exports = { SCOPE, VERSION, INTENTS, MACHINE_HEADERS, MACHINE_REPLY_WINDOW_MS, SEQUENCE_SEND_TYPES,
+  loadClassificationSkill, scaleLabOwner, verifiedContext, machineReplySignals, classifyScaleLabReply, observationForIntent };

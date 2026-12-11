@@ -28,6 +28,7 @@ const {
 const { ACTION, POLICY_VERSION, POSITIVE_AUTOSEND_FLOOR } = require('./reply-response-policy');
 const { overlayStaffingReplyClassification } = require('./staffing-reply-policy');
 const { isStaffingCampaign } = require('./staffing-campaign');
+const { applyScaleLabVerdictsToReplyEvidence } = require('./scalelab-reply-evidence');
 
 const REPLY_DECISION_EVENT = 'reply_decision_recorded';
 const REPLY_DECISION_VERSION = 'reply_decision_v1';
@@ -551,7 +552,10 @@ function replyDecisionFor(activities = [], messageId = '', leadId = '') {
  * classifier's state stays on the row as ruleCanonicalState. Rows without a
  * decision (every reply before this record existed) are returned unchanged.
  */
-function applyReplyDecisionsToReplyEvidence(activities = []) {
+function applyReplyDecisionsToReplyEvidence(input = []) {
+  // A ScaleLab reply's final verdict first (scalelab-reply-evidence.js); a
+  // recorded decision, where one exists, is applied over it.
+  const activities = applyScaleLabVerdictsToReplyEvidence(input || []);
   const decisions = replyDecisionsByKey(activities);
   if (!decisions.size) return activities;
   return activities.map((row) => {

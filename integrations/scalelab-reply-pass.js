@@ -2,6 +2,7 @@
 const { createHash } = require('node:crypto');
 const { routingCandidate, planScaleLabRoute, executeScaleLabRoute, FINAL_STEPS } = require('./scalelab-reply-router');
 const { classifyScaleLabWithHaiku, modelReview } = require('./scalelab-reply-haiku');
+const { verdictActivity } = require('./scalelab-reply-evidence');
 
 const CLAIM_EXPIRY_MS = 60000;
 
@@ -39,7 +40,7 @@ async function resolveScaleLabVerdict(candidate, state, { store, classify = clas
 }
 
 async function runScaleLabReplyRouting({ config, activities, leads, store, readState, owns, hold, appendCard,
-  publishTask, onError, classify, now }) {
+  publishTask, publishVerdict = null, onError, classify, now }) {
   const known = new Map((await store.listSince(config.mode, new Date(config.since).toISOString()))
     .map(row => [row.action_id, row]));
   const byId = new Map(leads.map(lead => [lead.id, lead]));
@@ -64,6 +65,12 @@ async function runScaleLabReplyRouting({ config, activities, leads, store, readS
         let plan = planScaleLabRoute(candidate, state);
         if (state.unsafe) plan = { action: 'review', reason: state.unsafe };
         known.set(candidate.id, await store.record(candidate, plan, config.mode));
+        // The model's final answer, for analytics (scalelab-reply-evidence.js).
+        // Best effort, once: routing never waits on it or fails over it.
+        const verdictRow = config.mode === 'apply' && publishVerdict ? verdictActivity(candidate, candidate.verdict, lead) : null;
+        if (verdictRow && !activities.some(row => row.eventId === verdictRow.eventId)) {
+          await publishVerdict(verdictRow).catch(error => onError(candidate.id, new Error(`verdict not recorded: ${error.message}`)));
+        }
       } else candidate = { ...candidate, verdict: previous.verdict };
       if (config.mode === 'apply') {
         known.set(candidate.id, await executeScaleLabRoute(candidate, { store, readState, hold, appendCard, publishTask }));

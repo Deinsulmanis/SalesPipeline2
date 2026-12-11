@@ -34,7 +34,7 @@ test('the production departure notice is a contact change, not a human referral'
   assert.notEqual(result.reason, NEEDS_HUMAN_REASON.DECISION_MAKER_CONTACT_SUPPLIED);
   assert.equal(result.genuineHuman, false, 'a mailbox wrote this, not a person');
   assert.deepEqual(result.signals, ['departed:moved_on', 'notice:mail_forwarded']);
-  assert.equal(result.classifierVersion, 'reply_v4_departed_contact');
+  assert.equal(result.classifierVersion, 'reply_v5_unmonitored_mailbox');
 });
 
 test('the forwarding address is evidence only: never a proposed new address for this lead', () => {

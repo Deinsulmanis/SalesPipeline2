@@ -147,8 +147,8 @@ test('which human-review replies alert: not opt-outs, out of office, automated m
   assert.equal(fast.needsYouAlert(review(), BODY, { ...ENV, SCALELAB_NEEDS_YOU_SMS_ENABLED: 'false' }), false);
   // A buyer reply whose routing stopped (e.g. a board conflict) also needs the owner.
   assert.equal(fast.needsYouAlert(review({ verdict: { intent: 'information_request' }, plan: { action: 'review', reason: 'board_identity_conflict' } }), BODY, ENV), true);
-  // A decline is a human reply in review: the owner hears about it too.
-  assert.equal(fast.needsYouAlert(review({ verdict: { intent: 'explicit_rejection' }, plan: { action: 'review', reason: 'explicit_rejection' } }), 'No thanks.', ENV), true);
+  // A decline closes quietly since 2026-12-11 (owner decision): no needs-you text.
+  assert.equal(fast.needsYouAlert(review({ verdict: { intent: 'explicit_rejection' }, plan: { action: 'review', reason: 'explicit_rejection' } }), 'No thanks.', ENV), false);
 });
 
 test('a human-review reply is queued as "needs you" with no draft, and its SMS carries no message text or address', async () => {

@@ -16,6 +16,16 @@ const ALERT_INTENTS = Object.freeze(['interest', 'information_request', 'pricing
 const NEEDS_YOU_INTENT = 'needs_review';
 const NO_ALERT_INTENTS = Object.freeze(['opt_out', 'delivery_failure', 'calendar_notice', 'automated_acknowledgment', 'out_of_office']);
 const NO_ALERT_REASONS = Object.freeze(['client_scope', 'stale_or_recovered_message']);
+// Evidence of a person (2026-12-11). Both needs-you texts sent since Dec 2 were
+// machine mail: a "contact has left" notice and an unmonitored-mailbox notice
+// whose body the quote stripper emptied. A reply now texts only when the
+// prospect's own words are non-empty and nothing marks it as machine mail: an
+// autoresponder header, an arrival seconds after our send, a mailbox notice, or
+// the model saying no person wrote it. A decline the classifier or the model is
+// sure of closes quietly (owner decision, same day).
+const MACHINE_REASONS = Object.freeze(['contact_departed', 'mailbox_not_monitored', 'automated_contact_change',
+  'model_identified_automated']);
+const QUIET_INTENTS = Object.freeze(['explicit_rejection']);
 const OPT_OUT_TEXT = /^\W*(?:stop|unsubscribe|remove(?:\s+(?:me|us))?|opt[\s-]?out)\b|\b(?:unsubscribe|remove\s+(?:me|us)\s+from|stop\s+(?:email|contact|messag|send)\w*|take\s+(?:me|us)\s+off|opt[\s-]?out|do\s+not\s+(?:email|contact)|don'?t\s+(?:email|contact))\b/i;
 const TIMEZONE = OWNER_TIMEZONE;
 const ACTIVE_START_HOUR = 6;    // 06:00 Pacific
@@ -78,8 +88,12 @@ function needsYouAlert(record, text = '', env = process.env) {
   if ([verdict.intent, verdict.proposedIntent].some(intent => NO_ALERT_INTENTS.includes(intent))) return false;
   // "<name> has moved on, mail is forwarded to <name>": a mailbox notice, not a
   // person. The lead waits in the pipeline for a contact-change review instead.
-  if (verdict.reason === 'contact_departed') return false;
+  if (MACHINE_REASONS.includes(verdict.reason)) return false;
+  if (Array.isArray(verdict.machineSignals) && verdict.machineSignals.length) return false;
+  if (QUIET_INTENTS.includes(verdict.intent)) return false;
   if ([record.plan?.reason, record.outcome?.reason].some(reason => NO_ALERT_REASONS.includes(reason))) return false;
+  // Nothing the prospect wrote survived quote stripping: no evidence of a person.
+  if (!String(text || '').trim()) return false;
   return !OPT_OUT_TEXT.test(String(text || ''));
 }
 
@@ -146,7 +160,7 @@ function isRecent(receivedAt, now = new Date()) {
   return Number.isFinite(at) && new Date(now).getTime() - at <= RECENT_MS;
 }
 
-module.exports = { ALERT_INTENTS, NEEDS_YOU_INTENT, NO_ALERT_INTENTS, needsYouAlert,
+module.exports = { ALERT_INTENTS, NEEDS_YOU_INTENT, NO_ALERT_INTENTS, MACHINE_REASONS, needsYouAlert,
   TIMEZONE, ACTIVE_START_HOUR, ACTIVE_END_HOUR, PLACEHOLDER, DEFAULT_DASHBOARD_URL,
   fastReplyConfig, pacificParts, inActiveHours, nextAlertTime, replyLink, smsText, smsLeaksPersonal, hasPlaceholder,
   replyHeaders, replySubject, buildReplyRaw, isRecent };
