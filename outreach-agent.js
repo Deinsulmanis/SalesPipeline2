@@ -3499,9 +3499,14 @@ async function runScaleLabReplyCycle({ config, activities, leads, owns, failedSe
     if (!activities.some(row => row.eventId === event.eventId)) activities.push(event);
     mirrorEventsInBackground([event]);
   };
+  // One analytics row per final model verdict; the same append the sample-list pass uses.
+  const publishVerdict = async event => {
+    await recordColdCallActivityStrict(event);
+    if (!activities.some(row => row.eventId === event.eventId)) activities.push(event);
+  };
   return runScaleLabReplyRouting({ config, activities: [...activities], leads, store, readState,
     owns: (lead, senderInboxId) => !failedSenderIds.has(senderInboxId) && owns(lead, senderInboxId),
-    hold, appendCard, publishTask, onError: (id, error) =>
+    hold, appendCard, publishTask, publishVerdict, onError: (id, error) =>
       console.warn('[scalelab-reply] action pending', id, error.message) });
 }
 

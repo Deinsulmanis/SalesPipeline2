@@ -114,28 +114,65 @@ function scrubOwnOutboundCopy(text) {
  * "Reply "unsubscribe"" footer — through to the classifier. Flattened text (a
  * Gmail snippet) carries the attribution mid-line too.
  */
-function stripQuotedReply(text) {
-  let body = String(text || '').split('\r\n').join('\n');
-  if (looksLikeHtml(body)) body = htmlToText(stripQuotedHtml(body));
-  const markers = [
-    /^\s*On .{0,200}wrote:\s*$/m,          // Gmail / Apple Mail
-    /^\s*-{2,}\s*Original Message\s*-{2,}/im,
-    /^\s*From:\s.+$/m,                     // Outlook block
-    /^\s*_{10,}\s*$/m,                     // Outlook divider
-    /^\s*Sent from my /m,
-    /^>/m,                                  // classic quote prefix
-    // Mid-line attribution. It must name an address or a dated time, so prose
-    // such as "on Monday you wrote: …" is not mistaken for a quote.
-    /\bOn\s[^\n]{0,200}?(?:@[^\s>]+>?|\b\d{4}\b[^\n]{0,80}?\b\d{1,2}:\d{2}\b)[^\n]{0,120}?\bwrote:/,
-    /-{2,}\s*Original Message\s*-{2,}/i,
-    /\bFrom:\s[^\n]{1,200}?\bSent:\s/,
-  ];
+const QUOTE_PREFIX_MARKER = /^>/m;
+const QUOTE_MARKERS = [
+  /^\s*On .{0,200}wrote:\s*$/m,          // Gmail / Apple Mail
+  /^\s*-{2,}\s*Original Message\s*-{2,}/im,
+  /^\s*From:\s.+$/m,                     // Outlook block
+  /^\s*_{10,}\s*$/m,                     // Outlook divider
+  /^\s*Sent from my /m,
+  QUOTE_PREFIX_MARKER,                    // classic quote prefix
+  // Mid-line attribution. It must name an address or a dated time, so prose
+  // such as "on Monday you wrote: …" is not mistaken for a quote.
+  /\bOn\s[^\n]{0,200}?(?:@[^\s>]+>?|\b\d{4}\b[^\n]{0,80}?\b\d{1,2}:\d{2}\b)[^\n]{0,120}?\bwrote:/,
+  /-{2,}\s*Original Message\s*-{2,}/i,
+  /\bFrom:\s[^\n]{1,200}?\bSent:\s/,
+];
+// A header line a mail client or an autoresponder prints above a message.
+const HEADER_LINE = /^\s*(?:From|To|Cc|Bcc|Subject|Sent|Date|Reply-To):[ \t]/i;
+// A quoted message's header names when it was sent; a notice's preamble does not.
+const DATED_HEADER_LINE = /^\s*(?:Sent|Date):[ \t]/i;
+
+function cutAtFirstMarker(body, markers) {
   let cut = body.length;
   for (const marker of markers) {
     const match = marker.exec(body);
     if (match && match.index < cut) cut = match.index;
   }
-  return scrubOwnOutboundCopy(body.slice(0, cut)).trim();
+  return body.slice(0, cut);
+}
+
+/**
+ * The sender's words when the normal cut leaves nothing although the message
+ * has text of its own. Two real shapes (2026-12-11):
+ *  - A notice that opens by echoing a header block. "From: <address> /
+ *    Subject: Email not Monitored / This email is not monitored." was cut at
+ *    its first line, read as an empty reply, treated as a person and texted
+ *    to the owner as "needs you". A leading block with no Sent: or Date: line
+ *    is skipped; one with them is a quoted message and still yields ''.
+ *  - An inline reply, whose own lines sit between quoted (">") lines.
+ * Quoted lines and our own outbound copy are still never returned.
+ */
+function textBesideQuote(body) {
+  const lines = body.split('\n');
+  let start = 0;
+  while (start < lines.length && !lines[start].trim()) start += 1;
+  let end = start;
+  while (end < lines.length && HEADER_LINE.test(lines[end])) end += 1;
+  if (end > start && /^\s*From:/i.test(lines[start])) {
+    if (lines.slice(start, end).some(line => DATED_HEADER_LINE.test(line))) return '';
+    start = end;
+  }
+  const rest = cutAtFirstMarker(lines.slice(start).join('\n'), QUOTE_MARKERS.filter(marker => marker !== QUOTE_PREFIX_MARKER));
+  const own = rest.split('\n').filter(line => !/^\s*>/.test(line)).join('\n');
+  return scrubOwnOutboundCopy(own).trim();
+}
+
+function stripQuotedReply(text) {
+  let body = String(text || '').split('\r\n').join('\n');
+  if (looksLikeHtml(body)) body = htmlToText(stripQuotedHtml(body));
+  const own = scrubOwnOutboundCopy(cutAtFirstMarker(body, QUOTE_MARKERS)).trim();
+  return own || textBesideQuote(body);
 }
 
 /**

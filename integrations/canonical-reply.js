@@ -77,7 +77,7 @@ const EVIDENCE_SOURCE = Object.freeze({
 
 // Bumped whenever the rules below change meaning, so a stored classification
 // can always be traced to the logic that produced it.
-const CLASSIFIER_VERSION = 'reply_v4_departed_contact';
+const CLASSIFIER_VERSION = 'reply_v5_unmonitored_mailbox';
 
 /**
  * The instant canonical reply ingestion became LIVE in production.
@@ -203,6 +203,11 @@ const TEMPORARY_CLOSURE_MARKERS = [
 // contact-change review — a redirect claim has to be about a MAILBOX.
 const MAILBOX_MIGRATION_MARKERS = [
   ['no_longer_monitored', /\b(?:this (?:e-?mail|address|inbox) is no longer (?:monitored|in use|active)|we will no longer (?:reply|respond) from this)\b/i],
+  // An unmonitored mailbox (2026-12-11): "Subject: Email not Monitored / This
+  // email is not monitored." answered an Email 1 three seconds after it was
+  // sent. Nobody reads the address, so it is the same dead end as "no longer
+  // monitored": a contact-change review, never a person to text.
+  ['not_monitored', /\b(?:e-?mail(?: address)?|address|inbox|mailbox|account)\s+(?:is\s+not|isn['’]t|is\s+un|not|un)\s*(?:being\s+)?monitored\b|\bunmonitored\s+(?:e-?mail|address|inbox|mailbox|account)\b/i],
   ['address_changed', /\b(?:new (?:e-?mail|email) address|(?:e-?mail|email) address has changed|we (?:have )?moved|now reach us at|(?:write to|contact) us at)\b/i],
 ];
 
@@ -681,7 +686,7 @@ function classifyReplyText(text, { subject = '', currentEmail = '', year = null,
   // A redirect claim needs corroboration: either a replacement address to point
   // at, or an explicit statement that this mailbox is dead. Otherwise it is
   // just a sentence, and treating it as a contact change would strand the lead.
-  if (migration && (proposedEmail || migration === 'no_longer_monitored')) {
+  if (migration && (proposedEmail || ['no_longer_monitored', 'not_monitored'].includes(migration))) {
     signals.push(migration);
     return result(REPLY_STATE.CONTACT_CHANGE_REVIEW, {
       subtype: AUTOMATED_SUBTYPE.MAILBOX_MIGRATION,
