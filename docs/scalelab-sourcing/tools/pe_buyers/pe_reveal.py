@@ -5,8 +5,9 @@ Usage:
                           [--max <attempts this call>] [--execute]
 
 Without --execute it only prints the plan (no calls). Picks:
-  stage1 / stage2  the seeded pilot firms in <run>/pilot_plan.json, 1 reveal each (top-ranked contact)
-  T1 / T2 / T3     every enrichable kept firm in that tier not yet revealed, up to 2 contacts each
+  stage1 / stage2  the seeded pilot firms in <run>/pilot_fit.json (built from ICP-fit firms), 1 reveal each (top contact)
+  T1 / T2 / T3     every enrichable ICP-fit firm in that tier not yet revealed, up to 2 contacts each
+Only firms labeled "fit" in <run>/icp_review/labels.json are ever revealed.
 Guards (fail closed):
   - first spend: refuses more than 100 attempts while the ledger is empty;
   - hard cap: stops before cumulative credits (whole ledger) would pass --cap;
@@ -47,20 +48,28 @@ def ledger():
     return [json.loads(x) for x in open(p)] if os.path.exists(p) else []
 
 
+def fit_keys():
+    labels = load_json(os.path.join(RUN, "icp_review", "labels.json"), {})
+    return {k for k, v in labels.items() if v.get("fit") == "fit"}
+
+
 def plan(done_keys):
+    """(key, slot, contact, domain) to try, ICP-fit firms only (icp_review/labels.json)."""
     fc = load_json(os.path.join(RUN, "firm_contacts.json"))
+    fit = fit_keys()
     if STAGE in ("stage1", "stage2"):
-        pp = load_json(os.path.join(RUN, "pilot_plan.json"))
+        pp = load_json(os.path.join(RUN, "pilot_fit.json"))
         keys = [k for p in pp.values() for k in p[f"{STAGE}_keys"]]
-        return [(k, fc[k]["picked"][0], fc[k]["domain"]) for k in keys if fc.get(k, {}).get("picked") and (k, 0) not in done_keys]
+        return [(k, 0, fc[k]["picked"][0], fc[k]["domain"]) for k in keys
+                if k in fit and fc.get(k, {}).get("picked") and (k, 0) not in done_keys]
     cl = load_json(os.path.join(RUN, "classified.json"))
     out = []
-    for f in cl:
-        if f["exclusions"] or f["tier"] != STAGE or not fc.get(f["key"], {}).get("picked"):
+    for f in sorted(cl, key=lambda x: x["key"]):
+        if f["exclusions"] or f["tier"] != STAGE or f["key"] not in fit or not fc.get(f["key"], {}).get("picked"):
             continue
         for i, c in enumerate(fc[f["key"]]["picked"][:2]):
             if (f["key"], i) not in done_keys:
-                out.append((f["key"], c, fc[f["key"]]["domain"]))
+                out.append((f["key"], i, c, fc[f["key"]]["domain"]))
     return out
 
 
@@ -102,8 +111,7 @@ def main():
     out = open(os.path.join(RUN, "reveal", "ledger.jsonl"), "a")
     n = usable = credits = 0
     stop = None
-    slots = {}
-    for key, c, dom in todo:
+    for key, slot, c, dom in todo:
         if spent + credits + 1 > CAP:
             stop = f"hard cap {CAP} reached"
             break
@@ -113,9 +121,7 @@ def main():
         email = (data.get("email") or "").strip().lower()
         edom = email.split("@")[-1] if email else ""
         used = meta.get("credits_used") or 0
-        slot = slots.get(key, 0)
-        slots[key] = slot + 1
-        rec = {"key": key, "slot": slot if STAGE.startswith("T") else 0, "stage": STAGE, "emp_id": c.get("emp_id"),
+        rec = {"key": key, "slot": slot, "stage": STAGE, "emp_id": c.get("emp_id"),
                "first_name": c.get("first_name"), "last_name": c.get("last_name"), "title": c.get("title"), "domain": dom,
                "email": email, "personal_email": edom in PERSONAL, "on_domain": bool(email) and domain(edom) == dom,
                "email_verification_date": data.get("email_verification_date"), "credits_used": used,
