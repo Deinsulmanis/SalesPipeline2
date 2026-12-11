@@ -10,7 +10,8 @@ Usage:
 Auth for app.getleads.io is injected by the proxy. Emails already in <run>/verification.json are skipped before upload, so an
 address is never paid for twice. Merges one record per email into <run>/verification.json:
 {validity, is_domain_catchall, is_disposable, is_consumer, validated_at, job_id, status} where status is one of
-valid | catch_all | ambiguous | invalid | temp_error | disposable | consumer. Prints counts only, never emails.
+valid | catch_all | ambiguous | greylisted | invalid | temp_error | disposable | consumer. Prints counts only, never emails.
+  python3 -I pe_verify.py <run> recheck --max-usd <usd>   re-verifies greylisted / temp_error addresses (paid)
 """
 import csv
 import io
@@ -69,6 +70,8 @@ def status_of(rec):
         return "invalid"
     if v in ("temp_error", "unknown", ""):
         return "temp_error"
+    if v == "greylisted":
+        return "greylisted"  # the server deferred the check: temporary, re-check with `recheck`
     if rec["is_domain_catchall"]:
         return "catch_all"
     return "valid" if v == "valid" else "ambiguous"
@@ -112,7 +115,13 @@ def ingest(jobs):
 def main():
     if CMD == "ingest":
         return ingest(A)
-    emails = new_emails(A[0])
+    if CMD == "recheck":
+        # re-verify only addresses whose last result was temporary (greylisted / temp_error); results override
+        ver = load_json(VPATH, {})
+        emails = sorted(e for e, r in ver.items() if r.get("status") in ("greylisted", "temp_error"))
+        A[:0] = ["(recheck)"]
+    else:
+        emails = new_emails(A[0])
     if not emails:
         print(json.dumps({"new_emails": 0}))
         return
@@ -121,6 +130,8 @@ def main():
     print(json.dumps({"new_emails": len(emails), "quote": {k: q.get(k) for k in ("email_count", "will_verify",
                       "skipped_for_wallet", "cost_usd", "wallet_balance_usd", "rate_usd")}}))
     if CMD == "quote":
+        return
+    if not emails:
         return
     max_usd = float(A[A.index("--max-usd") + 1])
     if float(q.get("cost_usd") or 0) > max_usd or (q.get("skipped_for_wallet") or 0) > 0:
