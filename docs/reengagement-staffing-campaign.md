@@ -224,7 +224,10 @@ sent. Fixed in reporting only, no data change:
   its earlier sends, and its reply and bounce until this campaign sends to it. This campaign's row counts the lead,
   and its sends, reply, bounce and opens only once the journey has sent. First campaign, recomputed on the live rows:
   873 leads, 1.05% reply rate, 1.38% bounce rate, as before the move.
-- Clicking the first campaign lists every lead it mailed, the moved ones included.
+- Clicking the first campaign lists every lead it mailed, the moved ones included, and the campaign filter's count
+  says the same (873): both the unscoped facet in `server.js` and the client view's facet
+  (`integrations/clients/outreach-view.js`, which the dashboard reads) count a moved lead on both campaigns.
+- Live since 2026-12-12 05:10 UTC (deployment of fb0eac3; the filter-count fix followed in the next deploy).
 - Unchanged and already by event: the Analytics funnel (each send and reply carries its own campaign version, and the
   first campaign's events were never rewritten), per-inbox stats, and `crm_events`.
 

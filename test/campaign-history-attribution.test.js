@@ -102,3 +102,16 @@ test('CH3. the server marks the moved rows from the sealed profile and the journ
   assert.match(html, /WorkspaceShared\.campaignStatsEntries\(l, key\)/);
   assert.match(html, /if \(l\.noOpens\) continue;/);
 });
+
+test('CH4. the client view\'s campaign filter counts a moved lead on both campaigns, as the filter lists it', () => {
+  const { clientOutreachView } = require('../integrations/clients/outreach-view');
+  const lead = (id, campaign) => ({ id, client_id: 'scalelab', campaign, stage: 'Done', email: `p${id}@example.test` });
+  const leads = [lead('1', V1), lead('2', V1), lead('3', RS), lead('4', RS), lead('5', 'C3')];
+  const rows = [
+    { id: '1', campaign: V1 }, { id: '2', campaign: V1 },
+    { id: '3', campaign: RS, sourceCampaign: V1 }, { id: '4', campaign: RS, sourceCampaign: V1 },
+    { id: '5', campaign: 'C3', sourceCampaign: '' },
+  ];
+  const { campaigns } = clientOutreachView({ leads, rows, archivedRows: [], activities: [], replyRecords: [] }, 'scalelab').facets;
+  assert.deepEqual(campaigns, { [V1]: 4, [RS]: 2, C3: 1 });
+});

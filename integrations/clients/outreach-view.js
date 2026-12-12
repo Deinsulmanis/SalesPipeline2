@@ -68,7 +68,13 @@ function clientOutreachView(dataset, clientId, senders = [], timezone = BUSINESS
       return { niche: raw.includes('roof') ? 'roofing' : raw.includes('staffing') ? 'industrial_staffing'
         : raw.includes('dent') ? 'dental' : raw };
     }), 'niche'),
-    campaigns: count(rows.map(row => ({ campaign: row.campaign || 'Unlabeled' })), 'campaign'),
+    // A moved lead is also one of the leads its earlier campaign mailed, and
+    // filtering by that campaign lists it (filterOutreachRows), so it counts there too.
+    campaigns: count(rows.flatMap(row => {
+      const campaign = row.campaign || 'Unlabeled';
+      return row.sourceCampaign && row.sourceCampaign !== campaign
+        ? [{ campaign }, { campaign: row.sourceCampaign }] : [{ campaign }];
+    }), 'campaign'),
     campaignVersions: count(rows, 'campaignVersion'),
     senders: count(rows.map(row => ({ sender: ['unknown', 'conflict'].includes(row.senderState)
       ? row.senderState : row.senderInboxId })), 'sender'),
