@@ -21,6 +21,12 @@ the owner's SEND_READY approval step are built and tested, full suite 4,152 test
 **Nothing can send:** no inbox is chosen, the journey is not armed (its variables are unset), no lead is approved, and
 the Dec 11 verification is too old for a Jan 5 Email 1.
 
+**Update 2026-12-12 05:24 UTC:** code `65b6288` is live (Railway deployments of `fb0eac3` at 05:10 and `65b6288` at
+05:21 UTC; the production branch push did not start a build, so each commit was deployed as a one-off Railway deploy of
+that exact commit, outside every send window, agent idle). The verification outcomes are written: 524 of 524 rows,
+0 refused (record 392, send last 129, hold 3). Still nothing can send: journey not armed, 0 inboxes, 0 approved,
+0 queued. Full suite 4,153 tests, 4,146 pass, 7 skipped, 0 fail.
+
 ## Step 1: the eligible pool (read-only, Supabase 2026-12-11)
 
 Source: `outreach_leads` where `coalesce(intended_campaign_version, campaign) = 'industrial_staffing_employer_acquisition_v1'`
@@ -129,7 +135,10 @@ All 524 addresses, one GetLeads job (`01M9K4V08441J6WJK9V4RWC2KH`), completed 18
 | invalid (2 not catch-all, 1 catch-all) | 3 | hold: `[MANUAL HOLD]`, excluded |
 
 The outcomes are written to the rows' `notes` through `POST /api/email-verification/outcomes` (the campaign is on its
-allow list since this change), dry run first. **This verification is too old for a Jan 5 Email 1**: the journey needs
+allow list since this change), dry run first. **Written 2026-12-12 05:21–05:24 UTC:** dry run 524 planned, 0 refused;
+live 524 written (one compare-and-set each), 0 refused, 0 failed. Supabase check: 524 rows carry exactly one
+`[EMAIL VERIFY: getleads 2026-12-11 …]` tag, 129 "send last", 3 `[MANUAL HOLD]` (the 3 invalid), stages unchanged,
+0 queued. Only `notes` changed; `campaign_notes`, stage, status, step and sender are untouched. **This verification is too old for a Jan 5 Email 1**: the journey needs
 one at most 14 days old, so every lead is verified again between 2026-12-22 and 2027-01-04 (a lead whose record is
 older is held, not sent).
 
